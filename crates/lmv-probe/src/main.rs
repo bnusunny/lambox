@@ -28,11 +28,19 @@ struct Args {
     /// Answer the first N calls to /ready with 503.
     #[arg(long, default_value_t = 0)]
     ready_fail_first: u32,
+    /// Anything after `--`. Ignored and logged, so an image can use this binary as
+    /// `ENTRYPOINT [probe, "--"]` with a `CMD`, and the test can see how the platform
+    /// assembled the arguments.
+    #[arg(last = true)]
+    app_args: Vec<String>,
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
     let args = Args::parse();
+    if !args.app_args.is_empty() {
+        eprintln!("lmv-probe: ignoring app arguments {:?}", args.app_args);
+    }
 
     let mut listeners = Vec::new();
     for port in &args.ports {

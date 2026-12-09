@@ -1,2 +1,10 @@
 [alias]
 xtask = "run --package xtask --quiet --"
+
+# The musl targets link without a C toolchain or sysroot, so the probe and the daemon build
+# as static binaries for either architecture from any Linux host.
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
