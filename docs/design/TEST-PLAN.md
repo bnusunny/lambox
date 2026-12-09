@@ -50,16 +50,46 @@ Priority: A = blocks the protocol freeze, B = blocks the base image or CLI, C = 
 | T20 | The shell endpoint requires `HTTP_INGRESS` plus `SHELL_INGRESS`, behaves as the third-party notes describe, and the session does or does not survive a dropped socket | Shell decision (research README §9) | Run with each connector combination (including `ALL_INGRESS` plus `SHELL_INGRESS`). Connect a WebSocket client, run commands, resize, disconnect and reconnect to the same session id if possible | Matches the notes. Record reattach behavior | Shell choice option B (daemon PTY) becomes more attractive | B |
 | T21 | The overhead of the daemon is acceptable | Baseline size and run latency | Compare, on the smallest size class, an image with the probe only and one with the real daemon (when it exists): memory in the snapshot, time to `RUNNING`, time to first request | Daemon adds under 20 MiB resident and under 100 ms to `run` to first request (proposed budget) | Trim the dependencies. Reconsider features | C |
 | T22 | Identity repair behavior: machine-id and hostname are shared across clones and repair is possible | Clone safety, whether v1 includes repair | Run two VMs from one image and compare `machine-id`, hostname and `boot_id`. Repeat on an image with `additionalOsCapabilities: ["ALL"]` and attempt each repair step at `/run` | Matches the third-party notes, or differences recorded | Decide v1 scope on repair | C |
+| T23 | The hook port is not reachable from outside the guest except through the platform's authenticated endpoint with a token that covers that port. A listener that binds `0.0.0.0` is no more exposed than one that binds `127.0.0.1` | Whether `lmv-init` can own the hook port safely (supervisor design, section 10), what a customer app gets by binding its hook listener to `0.0.0.0` (for example a KiroCrew-style `hooks.py` that binds `0.0.0.0` on `SMC_HOOK_PORT`, default 8080, as reported by the owner and not read by us), and whether the guidance to keep hook ports out of customer tokens is enough | See "T23 in detail" below | Only `hook` and `all` reach the probe. `mismatch`, `badtoken` and `none` do not. The probe's log, not the proxy's status code, is the evidence. The result is the same whether the probe binds `127.0.0.1` or `0.0.0.0` through the endpoint | If a request without a covering token reaches the probe, the hook port is an unauthenticated control surface for anyone who can reach the endpoint: the daemon must authenticate hook calls itself. If a wildcard bind changes what the endpoint reaches, document it and make `lmv-init` bind loopback only | A |
+
+### T23 in detail: hook-port exposure
+
+Reuses `lmv-probe` and the driver check `hook-exposure` (`python -m lmv_probe_driver check --only hook-exposure`). New driver and probe pieces: the probe reports its `bind` address and local addresses in `/_probe/state`, `LMV_PROBE_BIND` sets the bind address from an image environment variable, and the AWS target can produce five kinds of credential.
+
+What the check does, for each credential kind, against the hook port (9100):
+- POST each of the six lifecycle hook routes, with a unique `X-Exposure-Test` header and body.
+- Read `/_probe/seen` with the legitimate credential and keep only the events carrying this run's header. Those events, with their source address, say which requests reached the guest.
+
+| Credential kind | How it is made | Expected |
+|---|---|---|
+| `hook` | Token scoped to the hook port, request for the hook port | reaches (the legitimate path) |
+| `all` | Token for all ports | reaches. This is the case the AWS guide warns about: hook routes are not filtered by path, so any holder of an all-ports token can call them |
+| `mismatch` | Token scoped to the next port, request for the hook port | blocked |
+| `badtoken` | A made-up token | blocked |
+| `none` | No token | blocked |
+
+Run it twice, once per bind address:
+1. `lmv-probe-arm64`: binds `127.0.0.1` (the default). Also tells us whether the platform reaches a loopback-only listener. Evidence already in hand: the image build with `ready` enabled succeeded against this listener, which implies the platform's build hooks reach a loopback-only listener. This is inferred from the build succeeding, since the probe's events from the build VM cannot be read.
+2. `lmv-probe-arm64-open`: the same zip, with `LMV_PROBE_BIND=0.0.0.0` set as an image environment variable (`LMV_PROBE_IMAGE_ENV='{"LMV_PROBE_BIND":"0.0.0.0"}' image/probe/create-image.sh arm64 lmv-probe-arm64-open`). Binds the wildcard address, like the KiroCrew hook server described to us.
+
+Also record for each run: the source address the probe sees for the platform's own hook calls and for outside calls (`peers`), and the guest's local addresses (`addrs`), to know what an outside host would have to reach.
+
+Not covered, and why:
+- Reaching the guest's own address from another host. A MicroVM has no public address, and a host in a customer VPC could reach it only if the VM has a VPC egress connector (an ENI in that VPC). That needs a connector created through the separate `lambda-core` service and a peer host in the same subnet. Phase two, once the connector API is confirmed (open item L).
+- What an outside hook call does to the platform. The probe only records and answers, so the check shows reachability, not impact. Do not point this check at a daemon or app whose hook handlers have side effects.
+- Reaching a VM from another MicroVM in the account without a token. Same boundary as `none`, so covered by it.
+
+Result handling: the `hook-exposure` result lists, per credential kind, how many of six hooks arrived and from which address. Any unexpected `reached` is a finding for the security model, not just a test failure.
 
 ## 4. Order of work
 
 1. Build `lmv-probe` and the client driver (no daemon needed).
-2. Round one, on one image with hooks pointed at the probe: T6, T7, T8, T9, T10, T12, T13.
+2. Round one, on one image with hooks pointed at the probe: T6, T7, T8, T9, T10, T12, T13, T23.
 3. Round two, data plane: T1, T2, T3, T4, T5, T11, T20.
 4. Round three, image and registry: T14, T15, T16 (needs a published test image).
 5. Round four, with the real daemon: T17, T18, T19, T21, T22.
 
-Gate: T1 to T8 must be understood before the protocol is frozen for v1. Any result that changes the protocol draft updates it with the measurement and the date, and the old text is marked superseded in place.
+Gate: T1 to T8 and T23 must be understood before the protocol is frozen for v1. Any result that changes the protocol draft updates it with the measurement and the date, and the old text is marked superseded in place.
 
 ## 5. What will be set up before running
 

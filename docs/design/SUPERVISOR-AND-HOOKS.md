@@ -173,7 +173,7 @@ The app's lifetime is not tied to exec requests. Execs run beside the app under 
 
 ## 10. Security notes specific to this design
 
-- Hook routes are unauthenticated and reachable from any guest process. A process can call `/suspend`, `/resume` or `/terminate` and make the daemon forward them to the app, quiesce, or send TERM to children. This needs no new capability beyond what such a process already has, but state checks apply: `/terminate` is honored only in `READY`, `/resume` only after `/suspend`, and `/suspend` only in `READY`. Out-of-order calls return 409 and change nothing. Documented as a limit, not a defense.
+- Hook routes are unauthenticated and reachable from any guest process (and, per T23, possibly from outside the guest through an all-ports token). A process can call `/suspend`, `/resume` or `/terminate` and make the daemon forward them to the app, quiesce, or send TERM to children. This needs no new capability beyond what such a process already has, but state checks apply: `/terminate` is honored only in `READY`, `/resume` only after `/suspend`, and `/suspend` only in `READY`. Out-of-order calls return 409 and change nothing. Documented as a limit, not a defense.
 - The `/run` claim races any process that gets there before the platform. The image must not start workloads before the daemon (the unenforced invariant from the protocol draft). The base image's `ENTRYPOINT` makes that the default.
 - Forwarding makes the daemon an HTTP client to loopback only. It must refuse non-loopback targets and must not follow redirects.
 - Forwarded request and response sizes are bounded (default 64 KiB for bodies).

@@ -58,3 +58,20 @@ def test_websocket_subprotocols_carry_the_token_and_the_port():
     assert target.ws_subprotocols() == [
         "lambda-microvms.authentication.token-1", "lambda-microvms", "lambda-microvms.port.9100",
     ]
+
+
+def test_exposure_variants_use_the_credentials_each_one_names():
+    target, client, _ = make()
+    assert target.expected_exposure() == {"hook": True, "all": True, "mismatch": False, "badtoken": False, "none": False}
+
+    all_ports = target.variant("all")
+    assert client.last_token_call["allowedPorts"] == [{"allPorts": {}}]
+    assert all_ports.headers()["X-aws-proxy-port"] == "9100"
+
+    mismatch = target.variant("mismatch")
+    assert client.last_token_call["allowedPorts"] == [{"port": 9101}]
+    assert mismatch.headers()["X-aws-proxy-port"] == "9100"
+
+    assert target.variant("badtoken").headers()["X-aws-proxy-auth"] == "not-a-valid-token"
+    assert "X-aws-proxy-auth" not in target.variant("none").headers()
+    assert target.variant("nonsense") is None

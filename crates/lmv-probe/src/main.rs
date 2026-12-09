@@ -16,8 +16,10 @@ use tokio::task::JoinSet;
     about = "Throwaway test server for the live platform tests"
 )]
 struct Args {
-    /// Address to bind. Loopback by default, which is what the platform proxy connects to.
-    #[arg(long, default_value = "127.0.0.1")]
+    /// Address to bind. Loopback by default. Use 0.0.0.0 to test what a wildcard listener
+    /// exposes (the hook-port exposure check, T23). An image can set it with the
+    /// `LMV_PROBE_BIND` environment variable.
+    #[arg(long, env = "LMV_PROBE_BIND", default_value = "127.0.0.1")]
     bind: String,
     /// Port to serve on. Repeat to serve the same app on several ports. 0 picks a free port.
     #[arg(long = "port", default_values_t = [9100u16])]
@@ -71,7 +73,11 @@ async fn main() -> ExitCode {
         }
     }
 
-    let probe = Probe::new(addrs.iter().map(SocketAddr::port).collect(), specs);
+    let probe = Probe::new(
+        &args.bind,
+        addrs.iter().map(SocketAddr::port).collect(),
+        specs,
+    );
     let app = router(probe);
 
     let mut servers = JoinSet::new();

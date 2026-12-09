@@ -28,6 +28,26 @@ class Target:
         scheme = "wss" if self.base_url.startswith("https://") else "ws"
         return f"{scheme}://{self.base_url.split('://', 1)[1].rstrip('/')}{path}"
 
+    # Ways of reaching the same probe with different credentials, for the exposure check (T23).
+    def expected_exposure(self) -> Dict[str, bool]:
+        """Variant name -> whether a request made that way should reach the probe. Empty when
+        this target cannot vary its credentials."""
+        return {}
+
+    def variant(self, name: str) -> Optional["Target"]:
+        return None
+
+
+class FixedTarget(Target):
+    """A base URL with exactly these headers, for one variant of a request."""
+
+    def __init__(self, base_url: str, headers: Dict[str, str]):
+        self.base_url = base_url
+        self._headers = dict(headers)
+
+    def headers(self) -> Dict[str, str]:
+        return dict(self._headers)
+
 
 class StaticTarget(Target):
     def __init__(self, base_url: str, extra_headers: Optional[Dict[str, str]] = None):
@@ -36,6 +56,17 @@ class StaticTarget(Target):
 
     def headers(self) -> Dict[str, str]:
         return dict(self._headers)
+
+    def expected_exposure(self) -> Dict[str, bool]:
+        # Locally there is no authentication layer, so every way of asking reaches the probe.
+        return {"hook": True, "all": True, "none": True}
+
+    def variant(self, name: str) -> Optional[Target]:
+        if name in ("hook", "all"):
+            return self
+        if name == "none":
+            return FixedTarget(self.base_url, {})
+        return None
 
 
 class AwsTarget(Target):
@@ -78,6 +109,35 @@ class AwsTarget(Target):
 
     def headers(self) -> Dict[str, str]:
         return {"X-aws-proxy-auth": self._fresh_token(), "X-aws-proxy-port": str(self._port)}
+
+    def _mint(self, allowed_ports: List[Dict]) -> str:
+        response = self._client.create_microvm_auth_token(
+            microvmIdentifier=self._microvm_id,
+            expirationInMinutes=self._minutes,
+            allowedPorts=allowed_ports,
+        )
+        return response["authToken"]["X-aws-proxy-auth"]
+
+    # What the platform should do for each way of reaching the hook port. `hook` is the
+    # legitimate path. The others are the question T23 asks.
+    def expected_exposure(self) -> Dict[str, bool]:
+        return {"hook": True, "all": True, "mismatch": False, "badtoken": False, "none": False}
+
+    def variant(self, name: str) -> Optional[Target]:
+        port = str(self._port)
+        if name == "hook":
+            return self
+        if name == "all":
+            return FixedTarget(self.base_url, {"X-aws-proxy-auth": self._mint([{"allPorts": {}}]), "X-aws-proxy-port": port})
+        if name == "mismatch":
+            # A token for another port, used to ask for this one.
+            other = self._port + 1
+            return FixedTarget(self.base_url, {"X-aws-proxy-auth": self._mint([{"port": other}]), "X-aws-proxy-port": port})
+        if name == "badtoken":
+            return FixedTarget(self.base_url, {"X-aws-proxy-auth": "not-a-valid-token", "X-aws-proxy-port": port})
+        if name == "none":
+            return FixedTarget(self.base_url, {"X-aws-proxy-port": port})
+        return None
 
     def ws_subprotocols(self) -> List[str]:
         return [

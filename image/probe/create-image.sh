@@ -14,6 +14,11 @@ account=$(aws sts get-caller-identity --query Account --output text)
 bucket=${LMV_PROBE_BUCKET:-lmv-probe-$account-$region}
 role=arn:aws:iam::$account:role/lmv-probe-build-role
 name=${2:-lmv-probe-$arch}
+# Environment variables baked into the image, as a JSON object. For example the open-bind
+# variant of T23: LMV_PROBE_IMAGE_ENV='{"LMV_PROBE_BIND":"0.0.0.0"}'
+image_env=${LMV_PROBE_IMAGE_ENV:-"{}"}
+# GetMicrovmImage takes the image ARN, not the name (measured 2026-12-09).
+image_arn=arn:aws:lambda:$region:$account:microvm-image:$name
 input=$(mktemp)
 trap 'rm -f "$input"' EXIT
 cat >"$input" <<JSON
@@ -37,18 +42,19 @@ cat >"$input" <<JSON
       "validate": "ENABLED", "validateTimeoutInSeconds": 300
     }
   },
-  "tags": { "project": "lmv-probe" }
+  "tags": { "project": "lmv-probe" },
+  "environmentVariables": $image_env
 }
 JSON
 aws lambda-microvms create-microvm-image --region "$region" --cli-input-json "file://$input"
 echo "waiting for the build of $name ..."
 while :; do
-  state=$(aws lambda-microvms get-microvm-image --region "$region" --image-identifier "$name" --query state --output text)
+  state=$(aws lambda-microvms get-microvm-image --region "$region" --image-identifier "$image_arn" --query state --output text)
   echo "  state: $state"
   case "$state" in
     CREATING|UPDATING) sleep 15 ;;
     *) break ;;
   esac
 done
-aws lambda-microvms get-microvm-image --region "$region" --image-identifier "$name" --output json
+aws lambda-microvms get-microvm-image --region "$region" --image-identifier "$image_arn" --output json
 echo "build logs: /aws/lambda-microvms/$name"

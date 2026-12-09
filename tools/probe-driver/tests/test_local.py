@@ -111,3 +111,27 @@ def test_echo_headers_shows_what_arrived(probe):
 def test_unsatisfiable_range_is_416(probe):
     status, _ = call(probe.url + "/echo/download?bytes=10", headers={"Range": "bytes=10-"})
     assert status == 416
+
+
+def test_hook_exposure_reports_every_variant_as_reaching_a_local_probe(probe):
+    (result,) = run_checks(StaticTarget(probe.url), Options(), ["hook-exposure"])
+    assert result.ok, result.detail
+    assert set(result.data["reached"]) == {"hook", "all", "none"}
+    assert all(len(routes) == 6 for routes in result.data["reached"].values())
+    assert result.data["bind"] == "127.0.0.1"
+
+
+def test_hook_exposure_fails_when_a_request_reaches_the_probe_that_should_not(probe):
+    class StrictLocal(StaticTarget):
+        def expected_exposure(self):
+            return {"hook": True, "none": False}  # but a local probe has no authentication layer
+
+    (result,) = run_checks(StrictLocal(probe.url), Options(), ["hook-exposure"])
+    assert not result.ok
+    assert "none: reached the probe, expected not to reach" in result.detail
+
+
+def test_the_probe_reports_how_it_is_bound(start_probe):
+    wide = start_probe("--bind", "0.0.0.0")
+    state = json.loads(call(wide.url + "/_probe/state")[1])
+    assert state["bind"] == "0.0.0.0" and isinstance(state["addrs"], list)

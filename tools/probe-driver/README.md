@@ -35,6 +35,7 @@ python -m lmv_probe_driver state --microvm-id <id> --region <region>            
 | `upload`, `download`, `download-range`, `download-ttfb` | T3: streaming, chunking, `Range`, buffering, size limits (raise `--sizes`) |
 | `ws-echo`, `ws-idle` | T3, T4: message size limits, idle behavior (raise `--idle-seconds`) |
 | `seen --hooks-only` | T6, T7, T9, T12, T13: what the platform called, when, with what body and from where |
+| `hook-exposure` | T23: which credentials reach the hook port from outside the guest (the probe log is the evidence) |
 
 Token expiry mid-connection (T4), port scoping (T5) and the capability checks (T17) need extra steps that are not in the driver yet.
 

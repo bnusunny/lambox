@@ -104,6 +104,7 @@ pub struct Probe {
     started: Instant,
     started_unix_ms: u128,
     nonce: String,
+    bind: String,
     ports: Vec<u16>,
     hooks: Mutex<HashMap<String, HookSpec>>,
     events: Mutex<VecDeque<Event>>,
@@ -145,11 +146,12 @@ fn headers_to_map(headers: &HeaderMap) -> BTreeMap<String, String> {
 }
 
 impl Probe {
-    pub fn new(ports: Vec<u16>, hook_specs: Vec<(String, HookSpec)>) -> Shared {
+    pub fn new(bind: &str, ports: Vec<u16>, hook_specs: Vec<(String, HookSpec)>) -> Shared {
         Arc::new(Self {
             started: Instant::now(),
             started_unix_ms: unix_ms(),
             nonce: random_hex(),
+            bind: bind.to_owned(),
             ports,
             hooks: Mutex::new(hook_specs.into_iter().collect()),
             events: Mutex::new(VecDeque::new()),
@@ -295,6 +297,32 @@ fn nspid() -> Option<Vec<u64>> {
     )
 }
 
+/// IPv4 addresses assigned to this host, read from the kernel's route table. Best effort:
+/// empty when `/proc/net/fib_trie` is not readable (not Linux, or restricted).
+fn local_addrs() -> Vec<String> {
+    std::fs::read_to_string("/proc/net/fib_trie")
+        .map(|trie| parse_fib_trie(&trie))
+        .unwrap_or_default()
+}
+
+/// Addresses marked `/32 host LOCAL` in the text of `/proc/net/fib_trie`.
+pub fn parse_fib_trie(trie: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut last_addr: Option<&str> = None;
+    for line in trie.lines() {
+        let trimmed = line.trim();
+        if let Some(addr) = trimmed.strip_prefix("|-- ") {
+            last_addr = Some(addr);
+        } else if trimmed.contains("/32 host LOCAL")
+            && let Some(addr) = last_addr
+            && !found.iter().any(|a| a == addr)
+        {
+            found.push(addr.to_owned());
+        }
+    }
+    found
+}
+
 #[cfg(unix)]
 fn parent_pid() -> Option<u32> {
     Some(std::os::unix::process::parent_id())
@@ -313,7 +341,9 @@ async fn state(State(probe): State<Shared>) -> Json<Value> {
         "nspid": nspid(),
         "argv": std::env::args().collect::<Vec<_>>(),
         "nonce": probe.nonce,
+        "bind": probe.bind,
         "ports": probe.ports,
+        "addrs": local_addrs(),
         "started_unix_ms": probe.started_unix_ms,
         "uptime_ms": probe.started.elapsed().as_millis(),
         "now_unix_ms": unix_ms(),
@@ -698,6 +728,7 @@ mod tests {
     #[test]
     fn fail_first_counts_down_then_uses_the_configured_status() {
         let probe = Probe::new(
+            "127.0.0.1",
             vec![],
             vec![(
                 "ready".into(),
@@ -727,6 +758,13 @@ mod tests {
     }
 
     #[test]
+    fn local_addresses_are_read_from_the_route_table() {
+        let sample = "Main:\n  +-- 10.1.2.0/24 2 0 2\n     |-- 10.1.2.0\n        /32 link BROADCAST\n     |-- 10.1.2.7\n        /32 host LOCAL\n     |-- 10.1.2.255\n        /32 link BROADCAST\n  +-- 127.0.0.0/8 2 0 2\n     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 127.0.0.1\n        /32 host LOCAL\n";
+        assert_eq!(parse_fib_trie(sample), ["10.1.2.7", "127.0.0.1"]);
+        assert!(parse_fib_trie("").is_empty());
+    }
+
+    #[test]
     fn the_pattern_repeats_every_251_bytes() {
         assert_eq!(pattern_byte(0), 0);
         assert_eq!(pattern_byte(250), 250);
@@ -736,7 +774,7 @@ mod tests {
 
     #[test]
     fn the_event_log_is_bounded() {
-        let probe = Probe::new(vec![], vec![]);
+        let probe = Probe::new("127.0.0.1", vec![], vec![]);
         let peer: SocketAddr = "127.0.0.1:1".parse().unwrap();
         for _ in 0..(MAX_EVENTS + 10) {
             probe.record(

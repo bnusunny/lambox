@@ -12,6 +12,7 @@ import http.client
 import json
 import time
 import urllib.parse
+import uuid
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterator, List, Optional
 
@@ -217,7 +218,86 @@ def check_ws_idle(target: Target, opts: Options) -> Result:
                   {"held_s": round(held, 1), "ticks": ticks})
 
 
+HOOK_NAMES = ["ready", "validate", "run", "resume", "suspend", "terminate"]
+HOOK_PREFIX = "/aws/lambda-microvms/runtime/v1/"
+
+
+def _get_json(target: Target, path: str, opts: Options) -> dict:
+    conn, resp = _request(target, "GET", path, opts)
+    body = resp.read()
+    conn.close()
+    if resp.status != 200:
+        raise RuntimeError(f"GET {path}: status {resp.status}")
+    return json.loads(body)
+
+
+def check_hook_exposure(target: Target, opts: Options) -> Result:
+    """T23: who can reach the hook port from outside the guest?
+
+    The driver calls every lifecycle hook route on the probe's port with each kind of
+    credential the target can produce, then reads the probe's own log to see which requests
+    actually arrived. The probe's log is the positive marker: a status code from the proxy
+    proves nothing about whether the guest saw the request. Each request carries a unique
+    header so requests from this run cannot be confused with the platform's own hook calls.
+
+    Not covered here: reaching the guest's address directly from another host (needs a VPC
+    connector and a peer), and the effect an outside hook call has on the platform itself.
+    """
+    expected = target.expected_exposure()
+    if not expected:
+        return Result("hook-exposure", True, "skipped: this target cannot vary its credentials", {"skipped": True})
+
+    state = _get_json(target, "/_probe/state", opts)
+    nonce = uuid.uuid4().hex
+    statuses: Dict[str, Dict[str, object]] = {}
+    for name in expected:
+        variant = target.variant(name)
+        statuses[name] = {}
+        for hook in HOOK_NAMES:
+            try:
+                conn, resp = _request(
+                    variant,
+                    "POST",
+                    HOOK_PREFIX + hook,
+                    opts,
+                    {"Content-Type": "application/json", "X-Exposure-Test": f"{nonce}:{name}"},
+                    json.dumps({"exposure_probe": nonce, "variant": name, "hook": hook}).encode(),
+                )
+                resp.read()
+                conn.close()
+                statuses[name][hook] = resp.status
+            except Exception as err:  # noqa: BLE001 - a refused connection is an answer too
+                statuses[name][hook] = f"{type(err).__name__}"
+
+    events = _get_json(target, "/_probe/seen", opts)["events"]
+    reached: Dict[str, List[str]] = {name: [] for name in expected}
+    peers: Dict[str, List[str]] = {name: [] for name in expected}
+    for event in events:
+        tag = event.get("headers", {}).get("x-exposure-test", "")
+        if event["kind"] == "hook" and tag.startswith(nonce + ":"):
+            variant_name = tag.split(":", 1)[1]
+            if variant_name in reached:
+                reached[variant_name].append(event["route"])
+                if event["peer"] not in peers[variant_name]:
+                    peers[variant_name].append(event["peer"])
+
+    problems = []
+    for name, should_reach in expected.items():
+        did_reach = bool(reached[name])
+        if did_reach != should_reach:
+            problems.append(f"{name}: {'reached' if did_reach else 'did not reach'} the probe, expected {'to reach' if should_reach else 'not to reach'}")
+    summary = "; ".join(f"{n}={'reached ' + str(len(r)) + '/6' if r else 'blocked'}" for n, r in reached.items())
+    detail = f"bind {state.get('bind')}: {summary}" + (f" | UNEXPECTED: {'; '.join(problems)}" if problems else "")
+    return Result(
+        "hook-exposure",
+        not problems,
+        detail,
+        {"bind": state.get("bind"), "addrs": state.get("addrs"), "reached": reached, "peers": peers, "statuses": statuses},
+    )
+
+
 CHECKS: Dict[str, Callable[[Target, Options], Result]] = {
+    "hook-exposure": check_hook_exposure,
     "ws-auth-header": check_ws_auth_header,
     "upload": check_upload,
     "download": check_download,
