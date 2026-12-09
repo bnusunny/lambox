@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Health",
+  "description": "Body of the unauthenticated `GET /v1/health`.",
+  "type": "object",
+  "properties": {
+    "daemon": {
+      "type": "string"
+    },
+    "features": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "string"
+      }
+    },
+    "proto": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "resumed": {
+      "type": "boolean",
+      "default": false
+    },
+    "state": {
+      "$ref": "#/$defs/DaemonState"
+    }
+  },
+  "required": [
+    "proto",
+    "daemon",
+    "state"
+  ],
+  "$defs": {
+    "DaemonState": {
+      "description": "The daemon's lifecycle as reported by `GET /v1/health`.",
+      "oneOf": [
+        {
+          "description": "Started, no per-VM bootstrap yet.",
+          "type": "string",
+          "const": "waiting"
+        },
+        {
+          "description": "Bootstrapped by the platform's run hook.",
+          "type": "string",
+          "const": "ready"
+        }
+      ]
+    }
+  }
+}

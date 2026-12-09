@@ -1,0 +1,15 @@
+{
+  "type": "ApiError",
+  "cases": [
+    {"name": "exec-not-found", "valid": true,
+     "value": {"code": "E_EXEC_NOT_FOUND", "message": "no exec with that id", "retryable": false}},
+    {"name": "exec-limit-is-retryable", "valid": true,
+     "value": {"code": "E_EXEC_LIMIT", "message": "too many running execs", "retryable": true}},
+    {"name": "unknown-code", "valid": false,
+     "value": {"code": "E_NOPE", "message": "m", "retryable": false}},
+    {"name": "missing-retryable", "valid": false,
+     "value": {"code": "E_EXEC_EVICTED", "message": "m"}},
+    {"name": "retryable-is-a-string", "valid": false,
+     "value": {"code": "E_FS_LIMIT", "message": "m", "retryable": "false"}}
+  ]
+}

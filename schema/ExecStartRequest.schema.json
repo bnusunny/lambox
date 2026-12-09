@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecStartRequest",
+  "description": "Body of `POST /v1/exec`.",
+  "type": "object",
+  "properties": {
+    "argv": {
+      "description": "The program and its arguments. The daemon never invokes a shell on its own.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "cwd": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "env": {
+      "description": "Added to an otherwise empty environment.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
+    "group": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "id": {
+      "description": "Client-chosen id. Repeating an identical request returns the existing exec.",
+      "type": "string"
+    },
+    "inherit_image_env": {
+      "type": "boolean",
+      "default": false
+    },
+    "kill_grace_sec": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "stdin": {
+      "type": "boolean",
+      "default": false
+    },
+    "timeout_sec": {
+      "description": "Enforced by the daemon, so a client disconnect never leaves an unbounded process.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "user": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "argv"
+  ]
+}

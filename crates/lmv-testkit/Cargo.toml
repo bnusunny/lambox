@@ -8,7 +8,10 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+jsonschema.workspace = true
 lambda-microvm-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

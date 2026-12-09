@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ApiError",
+  "description": "Body of every non-2xx response under `/v1/`.",
+  "type": "object",
+  "properties": {
+    "code": {
+      "$ref": "#/$defs/ErrorCode"
+    },
+    "message": {
+      "type": "string"
+    },
+    "retryable": {
+      "description": "Whether repeating the same request unchanged may succeed.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "code",
+    "message",
+    "retryable"
+  ],
+  "$defs": {
+    "ErrorCode": {
+      "description": "Stable error codes. Clients branch on these, never on the message.",
+      "type": "string",
+      "enum": [
+        "E_EXEC_NOT_FOUND",
+        "E_EXEC_EVICTED",
+        "E_EXEC_LIMIT",
+        "E_FS_LIMIT"
+      ]
+    }
+  }
+}

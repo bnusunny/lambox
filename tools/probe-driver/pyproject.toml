@@ -1,0 +1,13 @@
+[project]
+name = "lmv-probe-driver"
+version = "0.0.1"
+description = "Test driver for lmv-probe: runs the platform checks against any base URL"
+requires-python = ">=3.10"
+dependencies = ["websockets>=13"]
+
+[project.optional-dependencies]
+aws = ["boto3>=1.43"]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

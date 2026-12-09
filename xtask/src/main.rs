@@ -1,0 +1,90 @@
+//! `cargo xtask schema [--check]`: write or verify `schema/<Type>.schema.json`.
+//!
+//! The schemas are generated from the types in `lambda-microvm-proto` and committed.
+//! `--check` fails when a committed file differs from what the types produce, so a type
+//! change without a regenerated schema cannot merge.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use lambda_microvm_proto as proto;
+use schemars::schema_for;
+
+/// Every protocol type that has a schema, in a fixed order.
+fn schemas() -> Vec<(&'static str, String)> {
+    fn render<T: schemars::JsonSchema>() -> String {
+        let mut text = serde_json::to_string_pretty(&schema_for!(T)).expect("a schema serializes");
+        text.push('\n');
+        text
+    }
+    vec![
+        ("Health", render::<proto::Health>()),
+        ("ApiError", render::<proto::ApiError>()),
+        ("RunEnvelope", render::<proto::RunEnvelope>()),
+        ("ExecStartRequest", render::<proto::ExecStartRequest>()),
+        ("ExecInfo", render::<proto::ExecInfo>()),
+    ]
+}
+
+fn schema_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("schema")
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["schema"] => write(),
+        ["schema", "--check"] => check(),
+        _ => {
+            eprintln!("usage: cargo xtask schema [--check]");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn write() -> ExitCode {
+    let dir = schema_dir();
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        eprintln!("cannot create {}: {err}", dir.display());
+        return ExitCode::FAILURE;
+    }
+    for (name, text) in schemas() {
+        let path = dir.join(format!("{name}.schema.json"));
+        if let Err(err) = std::fs::write(&path, text) {
+            eprintln!("cannot write {}: {err}", path.display());
+            return ExitCode::FAILURE;
+        }
+        println!("wrote {}", path.display());
+    }
+    ExitCode::SUCCESS
+}
+
+fn check() -> ExitCode {
+    let dir = schema_dir();
+    let mut stale = Vec::new();
+    for (name, text) in schemas() {
+        let file = format!("{name}.schema.json");
+        match std::fs::read_to_string(dir.join(&file)) {
+            Ok(on_disk) if on_disk == text => {}
+            Ok(_) => stale.push(format!("{file} differs from the types")),
+            Err(err) => stale.push(format!("{file} cannot be read: {err}")),
+        }
+    }
+    if stale.is_empty() {
+        println!("schemas are up to date");
+        ExitCode::SUCCESS
+    } else {
+        for line in &stale {
+            eprintln!("{line}");
+        }
+        eprintln!("run `cargo xtask schema` and commit the result");
+        ExitCode::FAILURE
+    }
+}

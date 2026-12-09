@@ -1,0 +1,19 @@
+{
+  "type": "Health",
+  "cases": [
+    {"name": "waiting-full", "valid": true,
+     "value": {"proto": 1, "daemon": "0.1.0", "state": "waiting", "resumed": false, "features": ["exec", "fs", "tcp"]}},
+    {"name": "ready-minimal", "valid": true,
+     "value": {"proto": 1, "daemon": "0.1.0", "state": "ready"}},
+    {"name": "unknown-field-is-ignored", "valid": true,
+     "value": {"proto": 1, "daemon": "0.1.0", "state": "ready", "added_in_a_later_minor": 7}},
+    {"name": "missing-proto", "valid": false,
+     "value": {"daemon": "0.1.0", "state": "ready"}},
+    {"name": "unknown-state", "valid": false,
+     "value": {"proto": 1, "daemon": "0.1.0", "state": "starting"}},
+    {"name": "proto-is-a-string", "valid": false,
+     "value": {"proto": "1", "daemon": "0.1.0", "state": "ready"}},
+    {"name": "negative-proto", "valid": false,
+     "value": {"proto": -1, "daemon": "0.1.0", "state": "ready"}}
+  ]
+}

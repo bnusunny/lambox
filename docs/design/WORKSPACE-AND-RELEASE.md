@@ -26,6 +26,7 @@ lmv/
                                 validate, NDJSON events. Small. Shared with ldk if it can be factored.
     lmv/                        The CLI (binary `lmv`): clap commands, config, plugin and
                                 standalone modes, terminal handling, local port-forward listener.
+    lmv-probe/                  Throwaway test server for the live platform tests (built, not shipped).
     lmv-testkit/                Conformance runner. Loads schema/vectors, starts a local daemon,
                                 drives any SDK through a small harness protocol.
   sdks/
@@ -39,7 +40,8 @@ lmv/
   docs/
     PROTOCOL.md                 From design/sam-microvm-agent/PROTOCOL-DRAFT.md.
     SECURITY.md, THREAT-MODEL.md, STABILITY.md
-  xtask/                        `cargo xtask` for schema generation, type generation, release steps.
+  xtask/                        `cargo xtask schema [--check]` (built). Type generation and release steps come later.
+  tools/probe-driver/           Python driver for lmv-probe (built). See TEST-PLAN.md.
 ```
 
 Notes:

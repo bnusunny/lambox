@@ -18,3 +18,16 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # Fails when a committed schema differs from what the protocol types produce.
+      - run: cargo xtask schema --check
+
+  probe-driver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - run: cargo build -p lmv-probe
+      - run: python3 -m venv tools/probe-driver/.venv
+      - run: tools/probe-driver/.venv/bin/pip install -e 'tools/probe-driver[test]'
+      - run: tools/probe-driver/.venv/bin/python -m pytest -q
+        working-directory: tools/probe-driver

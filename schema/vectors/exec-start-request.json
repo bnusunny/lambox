@@ -1,0 +1,21 @@
+{
+  "type": "ExecStartRequest",
+  "cases": [
+    {"name": "id-and-argv-only", "valid": true,
+     "value": {"id": "01JX0000000000000000000000", "argv": ["echo", "hi"]}},
+    {"name": "every-field", "valid": true,
+     "value": {"id": "01JX0000000000000000000001", "argv": ["/bin/sh", "-c", "make test"], "cwd": "/workspace",
+               "env": {"K": "V"}, "inherit_image_env": false, "user": "app", "group": "app", "stdin": true,
+               "timeout_sec": 300, "kill_grace_sec": 5}},
+    {"name": "missing-argv", "valid": false,
+     "value": {"id": "01JX0000000000000000000002"}},
+    {"name": "argv-is-a-string", "valid": false,
+     "value": {"id": "01JX0000000000000000000003", "argv": "echo hi"}},
+    {"name": "argv-has-a-number", "valid": false,
+     "value": {"id": "01JX0000000000000000000004", "argv": ["echo", 1]}},
+    {"name": "negative-timeout", "valid": false,
+     "value": {"id": "01JX0000000000000000000005", "argv": ["true"], "timeout_sec": -1}},
+    {"name": "env-value-is-a-number", "valid": false,
+     "value": {"id": "01JX0000000000000000000006", "argv": ["true"], "env": {"K": 1}}}
+  ]
+}

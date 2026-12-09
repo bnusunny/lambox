@@ -1,0 +1,21 @@
+{
+  "type": "ExecInfo",
+  "cases": [
+    {"name": "running", "valid": true,
+     "value": {"id": "01JX0000000000000000000000", "state": "running", "started_at": "2026-12-09T22:00:00Z"}},
+    {"name": "exited-with-result", "valid": true,
+     "value": {"id": "01JX0000000000000000000000", "state": "exited",
+               "result": {"kind": "exited", "code": 0, "stdout_bytes": 123, "stderr_bytes": 0, "truncated": false}}},
+    {"name": "killed-by-signal", "valid": true,
+     "value": {"id": "01JX0000000000000000000000", "state": "exited",
+               "result": {"kind": "signaled", "signal": "KILL", "stdout_bytes": 0, "stderr_bytes": 0}}},
+    {"name": "unknown-state", "valid": false,
+     "value": {"id": "01JX0000000000000000000000", "state": "paused"}},
+    {"name": "unknown-result-kind", "valid": false,
+     "value": {"id": "x", "state": "exited", "result": {"kind": "vanished", "stdout_bytes": 0, "stderr_bytes": 0}}},
+    {"name": "missing-id", "valid": false,
+     "value": {"state": "running"}},
+    {"name": "result-missing-byte-counts", "valid": false,
+     "value": {"id": "x", "state": "exited", "result": {"kind": "exited", "code": 0}}}
+  ]
+}

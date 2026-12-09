@@ -1,8 +1,17 @@
 //! Wire types for the `lmv-init` protocol (draft v0, see `docs/design/PROTOCOL-DRAFT.md`).
 //!
 //! This crate does no I/O. Every other crate depends on it, so the daemon, the SDK and the
-//! CLI agree on one definition of each request, response and error.
+//! CLI agree on one definition of each request, response and error. The JSON Schemas under
+//! `schema/` are generated from these types (`cargo xtask schema`), and the Python and Node.js
+//! SDKs generate their types from those schemas.
+//!
+//! Compatibility rule (protocol draft section 4): within a major version only additive
+//! changes, so no type here uses `deny_unknown_fields`, and every new field must be optional
+//! or defaulted.
 
+use std::collections::BTreeMap;
+
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The protocol major version this workspace speaks.
@@ -16,7 +25,7 @@ pub const PROTO_HEADER: &str = "X-Lmv-Proto";
 pub const WS_AUTH_SUBPROTOCOL_PREFIX: &str = "lmv.token.";
 
 /// The daemon's lifecycle as reported by `GET /v1/health`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum DaemonState {
     /// Started, no per-VM bootstrap yet.
@@ -26,7 +35,7 @@ pub enum DaemonState {
 }
 
 /// Body of the unauthenticated `GET /v1/health`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Health {
     pub proto: u32,
     pub daemon: String,
@@ -38,7 +47,7 @@ pub struct Health {
 }
 
 /// Stable error codes. Clients branch on these, never on the message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum ErrorCode {
     #[serde(rename = "E_EXEC_NOT_FOUND")]
     ExecNotFound,
@@ -51,12 +60,106 @@ pub enum ErrorCode {
 }
 
 /// Body of every non-2xx response under `/v1/`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ApiError {
     pub code: ErrorCode,
     pub message: String,
     /// Whether repeating the same request unchanged may succeed.
     pub retryable: bool,
+}
+
+/// Optional limits the client asks the daemon to apply for this VM.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunLimits {
+    /// Maximum concurrently running execs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exec_max: Option<u32>,
+}
+
+/// The JSON string a client puts in `runHookPayload` (supervisor design, section 6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunEnvelope {
+    /// Envelope version.
+    pub v: u32,
+    /// Lowercase hex SHA-256 of the daemon bearer token. The token itself is never sent.
+    pub token_sha256: String,
+    /// The customer's own payload, forwarded to the app's `/run` hook unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<RunLimits>,
+}
+
+/// Body of `POST /v1/exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecStartRequest {
+    /// Client-chosen id. Repeating an identical request returns the existing exec.
+    pub id: String,
+    /// The program and its arguments. The daemon never invokes a shell on its own.
+    pub argv: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// Added to an otherwise empty environment.
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub inherit_image_env: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub stdin: bool,
+    /// Enforced by the daemon, so a client disconnect never leaves an unbounded process.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_sec: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kill_grace_sec: Option<u32>,
+}
+
+/// Coarse state of an exec.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ExecState {
+    Running,
+    Exited,
+    Failed,
+}
+
+/// How a finished exec ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ExecResultKind {
+    Exited,
+    Signaled,
+    Timeout,
+    Killed,
+}
+
+/// The result of a finished exec.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecResult {
+    pub kind: ExecResultKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<i32>,
+    /// Signal name without the `SIG` prefix, for example `TERM`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<String>,
+    pub stdout_bytes: u64,
+    pub stderr_bytes: u64,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
+/// Body of `GET /v1/exec/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecInfo {
+    pub id: String,
+    pub state: ExecState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<ExecResult>,
 }
 
 #[cfg(test)]
@@ -95,5 +198,28 @@ mod tests {
     fn unknown_error_code_is_rejected_rather_than_guessed() {
         let body = r#"{"code":"E_NOPE","message":"m","retryable":false}"#;
         assert!(serde_json::from_str::<ApiError>(body).is_err());
+    }
+
+    #[test]
+    fn run_envelope_omits_absent_optional_fields() {
+        let env = RunEnvelope {
+            v: 1,
+            token_sha256: "ab".into(),
+            app: None,
+            limits: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&env).unwrap(),
+            r#"{"v":1,"token_sha256":"ab"}"#
+        );
+    }
+
+    #[test]
+    fn exec_request_needs_only_id_and_argv() {
+        let req: ExecStartRequest =
+            serde_json::from_str(r#"{"id":"01J","argv":["echo","hi"]}"#).unwrap();
+        assert!(req.env.is_empty());
+        assert!(!req.stdin && !req.inherit_image_env);
+        assert_eq!(req.timeout_sec, None);
     }
 }
