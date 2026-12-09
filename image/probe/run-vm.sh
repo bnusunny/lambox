@@ -5,6 +5,11 @@
 set -euo pipefail
 region=${AWS_REGION:-us-west-2}
 image=${1:-lmv-probe-arm64}
+# RunMicrovm takes the image ARN, not the name (measured 2026-12-09).
+case "$image" in
+  arn:*) ;;
+  *) image=arn:aws:lambda:$region:$(aws sts get-caller-identity --query Account --output text):microvm-image:$image ;;
+esac
 http_ingress=arn:aws:lambda:$region:aws:network-connector:aws-network-connector:HTTP_INGRESS
 out=$(aws lambda-microvms run-microvm --region "$region" --image-identifier "$image" \
   --ingress-network-connectors "$http_ingress" \

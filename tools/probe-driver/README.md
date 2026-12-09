@@ -16,7 +16,7 @@ The local run proves the probe and the driver work. It says nothing about the pl
 
 ## Against a probe in a MicroVM
 
-Not run yet. It needs a test account, an image built from the probe, and a running MicroVM (see `TEST-PLAN.md`, sections 1 and 5). Then:
+Run once on 2026-12-09 (results in `docs/design/PLATFORM-FINDINGS.md`). It needs a test account, an image built from `image/probe`, and a running MicroVM (see `TEST-PLAN.md`, sections 1 and 5). Then:
 
 ```sh
 pip install -e '.[aws]'
@@ -25,7 +25,7 @@ python -m lmv_probe_driver seen  --microvm-id <id> --region <region> --hooks-onl
 python -m lmv_probe_driver state --microvm-id <id> --region <region>                 # argv, pid, namespace pid, nonce
 ```
 
-`AwsTarget` calls `get_microvm` for the endpoint and `create_microvm_auth_token` with `allowedPorts=[{"port": N}]`, and reads the token from `authToken["X-aws-proxy-auth"]`. That response shape comes from third-party notes and the CLI help. Confirm it on the first live call.
+`AwsTarget` calls `get_microvm` for the endpoint and `create_microvm_auth_token` with `allowedPorts=[{"port": N}]`, and reads the token from `authToken["X-aws-proxy-auth"]`. Confirmed against the live service on 2026-12-09.
 
 ## What each check answers
 

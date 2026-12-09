@@ -1,0 +1,93 @@
+# Platform findings
+
+Measured results from the live rounds of `TEST-PLAN.md`. Each entry says what was observed, how, and what it does not show. A newer measurement replaces the entry it contradicts and the old text stays in git history.
+
+## Round 1: 2026-12-09
+
+Setup: account 048972532408 (profile `harold`), `us-west-2`, MicroVM API 2025-09-09, managed base image `al2023-1` version 4.2, ARM_64, 512 MiB, probe built from commit `cd336d2`. Three images were built (`lmv-probe-arm64`, `lmv-probe-arm64-loopback`, `lmv-probe-arm64-open`) and five MicroVMs were run. All five are terminated. The images remain.
+
+Not yet run: T9, T10, T12, T14 to T22. Several tests below are partial and say so.
+
+### Account facts
+- Applied quotas in `us-west-2`: `RunMicrovm` 5 requests per second, total allocated ARM_64 MicroVM memory 2048 MiB, 10 concurrent image builds, 8 hours maximum execution.
+- Each image version has two builds, one per Graviton generation (3 and 4), from `ListMicrovmImageBuilds`. A VM presumably restores from the build that matches its host (inferred from the two builds and the clone evidence below).
+- An image build took about 107 seconds (CREATING to CREATED, one image). Two builds in parallel finished in about the same time.
+- `CreateMicrovmImage` added the `INTERNET_EGRESS` connector to the image although the request named none (seen in the response).
+
+### API behavior
+- `GetMicrovmImage` and `RunMicrovm` reject an image name. They need the image ARN: `Invalid ARN format: <name>` and `Malformed ARN - doesn't start with 'arn:'`. The AWS tutorial shows the name. The scripts now build the ARN.
+- Hooks are `ENABLED` or `DISABLED` per hook in `hooks`, with a single `port`. They are not paths.
+
+### T1: `Authorization` on a WebSocket upgrade. Pass.
+The probe received the exact `Authorization` header sent on an upgrade made through the endpoint with the platform's authentication subprotocols. The protocol draft's fallback subprotocol for the daemon credential is not needed on this evidence. Tested once, `us-west-2`.
+
+### T2: run-hook payload. Partial.
+- Limit: 4096 bytes is accepted (the request reached the image lookup), and 4097 and 16384 are rejected by validation (`runHookPayload ... length less than or equal to ...`; the number was cut off in the message I kept). The AWS guide's 16 KB figure is wrong for this API version.
+- Shape: with a payload, the run hook's body is `{"microvmId":"<id>","runHookPayload":"<the string>"}`. Without a payload the body is `{"microvmId":"<id>"}`. So the VM learns its own id from the run hook.
+- Exposure: a marker payload did not appear in the `RunMicrovm` response or in `GetMicrovm`.
+- Not answered: CloudTrail. A lookup for `RunMicrovm` events returned nothing right after the run. Repeat after about 15 minutes.
+
+### T3: transfer through the endpoint. Pass for the sizes tried.
+- Upload of 1 MiB and 10 MiB arrived intact (SHA-256 match) with `Content-Length` and with chunked encoding. The probe saw `Content-Length` for the first and `Transfer-Encoding: chunked` for the second, so the proxy did not rewrite either.
+- Download of 1 MiB and 10 MiB intact, with and without `Content-Length`.
+- `Range` requests returned 206 with the right bytes and `Content-Range`, and an unsatisfiable range returned 416.
+- A slow response is streamed, not buffered: first byte at 0.23 s of 1.84 s.
+- Not tested: 100 MiB and larger, a request-size or time limit.
+- Unexplained: a 10 MiB chunked upload took 4.6 s against 0.9 s with `Content-Length`. The driver generates the body the same way in both, so this might be per-chunk cost in the proxy or in the client. Do not quote throughput from this run: the download check verifies every byte in Python and is client-bound.
+
+### T4: WebSocket. Partial.
+Echo of 1 KiB, 64 KiB and 1 MiB messages worked. A connection held for 30 s with a server message every second and a ping every 5 s. Not tested: long idle periods, and behavior when the proxy token expires during a connection.
+
+### T5: port scoping. Partial.
+A token scoped to port 9101, used to ask for port 9100, returned 403. A token for all ports reached the probe. Not tested: the reverse (a 9100 token against another port).
+
+### T6, T7: what the platform calls. Partial.
+Recorded by the probe:
+- `ready` (build time, kept in the snapshot's log): the request carried the build VM's endpoint host name in `Host` and the user agent `smithy-java/1.8.0`. It reached a listener bound to `127.0.0.1`, and the build then succeeded, so build hooks reach a loopback-only listener. `validate` runs on a different VM and was not seen.
+- `run`: `Host: localhost:9100`, `Content-Type: application/json`, no user agent, body as in T2.
+- `suspend`, `resume`: `Host: localhost:9100`, empty body, same connection.
+- `terminate`: not observed (the VM ends first and its log is gone).
+- Every call came from `127.0.0.1`. Builds with `ready` and `validate` enabled succeeded with the listener bound to `127.0.0.1` and to `0.0.0.0`.
+
+### T8: ENTRYPOINT and CMD. Pass.
+With `ENTRYPOINT ["/usr/local/bin/lmv-probe","--"]` and `CMD ["cmd-arg-1","cmd-arg-2"]` the process saw `argv = [/usr/local/bin/lmv-probe, --, cmd-arg-1, cmd-arg-2]`. So they are joined as in Docker. The probe was PID 1 of its namespace (`NSpid: 1`, parent 0). The daemon must therefore reap orphans.
+
+### T11: suspend and resume. Partial.
+After `suspend-microvm` and `resume-microvm` the probe kept its process id and its start-time nonce. The platform called the `suspend` hook and then the `resume` hook. Not measured: latency (my timing helper was missing), whether a running exec survives, and tunnels.
+
+### T13: who the hook callers look like. Partial.
+A request through the endpoint with a covering token arrives from `127.0.0.1` on the same connection the platform used for its own `ready` call (`127.0.0.1:54412` for both). Source address cannot tell an outside caller from the platform. Not tested: calls made from another process inside the guest.
+
+### T23: hook-port exposure. Pass.
+Through the endpoint, against a probe on port 9100:
+
+| Credential | Result | Status |
+|---|---|---|
+| Token for the hook port | reached, 6 of 6 hooks | 200 |
+| Token for all ports | reached, 6 of 6 hooks | 200 |
+| Token for another port, asking for the hook port | blocked | 403 |
+| Made-up token | blocked | 403 |
+| No token | blocked | 403 |
+
+The result was identical with the probe bound to `127.0.0.1` and to `0.0.0.0`. The guest's own addresses were only `127.0.0.1`, `169.254.0.2` and `169.254.53.53`, so without a VPC connector there is no routable address for a host to reach. Not tested: a VM with a VPC connector reached from a peer in that VPC, and what an outside hook call does to the platform. Meaning for the design: whoever holds a token that covers the hook port can invoke every hook route, and the guest cannot tell them from the platform. The daemon must treat hook calls as untrusted input and keep tokens for the hook port away from customers (the AWS guide's own advice).
+
+### Clone safety. Pass (a design-relevant finding, not a planned test).
+Three VMs from one image version:
+
+| VM | Process nonce (made at process start) | Start time |
+|---|---|---|
+| 1 | 44ac38f9abad... | 23:08:26.171 |
+| 2 | c79fef030dc7... | 23:08:26.392 |
+| 3 | c79fef030dc7... | 23:08:26.392 |
+
+VMs 2 and 3 are separate VMs with the same process state, including a value that was random at process start. VM 1 differs, which is consistent with it restoring from the other build (Graviton generation). I did not confirm which host generation each VM ran on. So a random value created before the snapshot is shared by every VM restored from that snapshot. `lmv-init` must create nothing per-VM before `/run` and must reseed after it, as the supervisor design already says.
+
+The process's monotonic clock did not count the time the snapshot was frozen: 65 s of wall-clock time after the recorded start, the monotonic uptime was 13.9 s. Timers in the daemon must not assume the two clocks agree.
+
+## Repeat or extend next
+1. CloudTrail check for T2 after about 15 minutes.
+2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
+3. T9, T10, T12 (exit behavior, idle timer, a slow `/resume`).
+4. T13 from inside the guest, which needs the shell or an exec route.
+5. T23 with a VPC connector and a peer host.
+6. Timing of suspend, resume and run, measured in the driver.

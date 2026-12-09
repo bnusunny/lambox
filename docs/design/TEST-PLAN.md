@@ -13,7 +13,7 @@ Purpose: answer, with live MicroVMs, the assumptions that `PROTOCOL-DRAFT.md`, `
 
 ## 2. The probe
 
-Built 2026-12-09 (`crates/lmv-probe`, driver in `tools/probe-driver`, both passing their local tests; nothing run against a MicroVM yet). A small throwaway binary, `lmv-probe`, built from the workspace and never shipped. It is the stand-in for the daemon and serves:
+Built 2026-12-09 (`crates/lmv-probe`, driver in `tools/probe-driver`). First live round the same day: results in `PLATFORM-FINDINGS.md`. A small throwaway binary, `lmv-probe`, built from the workspace and never shipped. It is the stand-in for the daemon and serves:
 - the six hook routes, recording each call (time, headers, body, source address) and answering with a configurable status and delay,
 - an echo HTTP endpoint with body size and chunking controls (upload and download of N bytes, optional `Range`),
 - a WebSocket echo endpoint with configurable ping interval, message sizes and a long-lived idle mode,

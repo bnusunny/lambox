@@ -10,7 +10,7 @@ CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Design stage: nothing 
 | Protocol types | `lambda-microvm-proto` | draft v0 types, JSON Schemas generated into `schema/` |
 | Plugin contract | `lmv-plugin` | manifest and schema check |
 | Conformance runner | `lmv-testkit` | runs `schema/vectors` against the schemas and the Rust types |
-| Live-test server | `lmv-probe` | built, runs locally. Not yet run against a MicroVM |
+| Live-test server | `lmv-probe` | built. Ran in MicroVMs in the first live round |
 | Live-test driver | `tools/probe-driver` | Python, runs the checks against any probe URL |
 | Python and Node.js SDKs | `lambda-microvms` | not started |
 | Base image | `lmv-base` | not started |
@@ -55,4 +55,4 @@ cd tools/probe-driver && python3 -m venv .venv && .venv/bin/pip install -e '.[te
 .venv/bin/python -m pytest
 ```
 
-Nothing has been run against a real MicroVM yet, and there is no probe image (Dockerfile and static build) yet. See `tools/probe-driver/README.md`.
+The probe image and static builds exist (`image/probe`). The first live round ran on 2026-12-09, see `docs/design/PLATFORM-FINDINGS.md`.
