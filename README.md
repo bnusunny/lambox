@@ -35,6 +35,6 @@ The toolchain is pinned in `rust-toolchain.toml`.
 
 ## Status notes
 
-- No license file yet. The license is undecided.
+- License: Apache-2.0, see [`LICENSE`](LICENSE).
 - `unsafe_code` is forbidden workspace-wide. `lmv-init` will need a small reviewed exception for system calls.
 - The CI workflow uses a tag-pinned `actions/checkout`. Pin it by commit before the repository becomes public.
