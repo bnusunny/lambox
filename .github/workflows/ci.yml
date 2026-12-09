@@ -29,5 +29,5 @@ jobs:
       - run: cargo build -p lmv-probe
       - run: python3 -m venv tools/probe-driver/.venv
       - run: tools/probe-driver/.venv/bin/pip install -e 'tools/probe-driver[test]'
-      - run: tools/probe-driver/.venv/bin/python -m pytest -q
+      - run: .venv/bin/python -m pytest -q
         working-directory: tools/probe-driver
