@@ -1,0 +1,14 @@
+[package]
+name = "lmv-plugin"
+description = "The plugin side of SAM CLI's launch contract: manifest, context schema check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+
+[workspace.dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+lambda-microvm-proto = { path = "crates/lambda-microvm-proto" }
+lambda-microvm = { path = "crates/lambda-microvm" }
+lmv-plugin = { path = "crates/lmv-plugin" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+strip = true
+# lmv-init must never exit on a request error, so it relies on unwinding to catch a
+# panic in a request task. Do not set `panic = "abort"`.

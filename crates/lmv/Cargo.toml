@@ -1,0 +1,15 @@
+[package]
+name = "lmv"
+description = "CLI for Lambda MicroVMs; also a SAM CLI plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+lambda-microvm.workspace = true
+lmv-plugin.workspace = true
+
+[lints]
+workspace = true

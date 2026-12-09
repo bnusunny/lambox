@@ -1,0 +1,13 @@
+[package]
+name = "lmv-init"
+description = "The in-guest daemon: container entrypoint, app supervisor and control API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+lambda-microvm-proto.workspace = true
+
+[lints]
+workspace = true
