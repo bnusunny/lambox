@@ -273,6 +273,20 @@ Question: with `additionalOsCapabilities: ["ALL"]`, can `lmv-init` stop unprivil
   - The rule and the route survived a suspend and resume, and both results were the same afterwards.
 - **A network namespace** (`ip netns add`) also works as root in the privileged image and has no route to the metadata service. It has no route to anything else either: NAT would need netfilter. That fits a code-mode script whose only way out is the functions socket, and nothing else.
 
+What the source says (read 2026-12-10):
+- **Privileged mode is a runc flag set by KCOA.** `additionalOsCapabilities` reaches the in-guest container agent's `RunContainer` (KeplerContainerOrchestrationAgent `src/handlers/run_container.rs`). `Capability::All` adds five spec options: `Privileged`, `AllDevices`, the host's device nodes, a cgroup namespace, and a writable cgroupfs at `/sys/fs/cgroup`. Every container gets `HostNetworking`, which is why the routing rule covers the app and the VM alike.
+- **What `Privileged` does** (KeplerContainerUtilities-Rust `crates/containerd/src/oci/spec_opts.rs`, `apply_privileged`): it grants all capabilities, clears masked and read-only paths, removes the seccomp profile, empties the AppArmor and SELinux labels, and makes sysfs and cgroup mounts writable. It does not touch `noNewPrivileges`.
+- **`NoNewPrivs: 1` comes from the default spec** (`crates/containerd/src/oci/spec.rs`, `default_process`): `no_new_privileges(true)`, with containerd's 14 default capabilities. Those are exactly the 14 measured in the default image. The container keeps its own PID, mount, IPC and UTS namespaces.
+- **The guest kernel is Firecracker's CI config.** `microvm-kernel-ci-aarch64-6.1.config` (copies in EC2SidecarFirecracker and EC2CTS-Firecracker) matches everything measured:
+  - `NF_TABLES=y` and `NF_TABLES_IPV4=y`, but `NF_TABLES_INET` and `NF_TABLES_IPV6` are not set, and neither is `NFT_REJECT`.
+  - `NFT_COMPAT=y` and legacy `IP_NF_IPTABLES`, `IP_NF_FILTER` and `IP_NF_TARGET_REJECT` are built in, but `NETFILTER_XT_MATCH_OWNER` is not set.
+  - `MODULES` and `IKCONFIG` are not set, so nothing can be loaded and there is no `/proc/config.gz`.
+  - `IP_MULTIPLE_TABLES=y`, which is why the uid routing rule works.
+  - `CGROUP_BPF=y` and `BPF_SYSCALL=y`, so a `cgroup/connect4` program is another possible fence.
+- **The same kernel family, probed by another team.** LNCEgressControlsPOC (`gateway-poc/evidence/m1a/SUMMARY.md`) probed the fleet guest kernels 6.1.188 and 6.18.51 and found the same base: an `ip`-family nft rule with `meta mark set` passes, and `inet` fails. Since `meta` works in the `ip` family, `ip daddr 169.254.169.254 meta skuid != 0 drop` in an `ip`-family output chain should work. It must use `drop`, since `reject` is not built. Not tested.
+- **Another team's notes on the same kernel** (AWSWaypointIsobarMetaRepo `docs/NOTES.md`, kernel `6.1.189-236.400.amzn2023.aarch64.microvm`): Landlock ABI 2, so no network rules; no `/dev/net/tun`; and "credentials resolved before a MicroVM snapshot survive it. The first MicroVM read S3 as the *build* role". So the metadata service serves the build role's credentials during the image build. Anything that caches credentials before the snapshot keeps the wrong identity.
+- Not found: the MicroVMs guest kernel's own config or build package. The match with Firecracker's CI config rests on the measured behaviour and on the LNC team's statement that the fleet kernels come from that base.
+
 Meaning for the design: in a privileged image, `lmv-init` can install the routing rule at boot, before the snapshot, so that only root reaches the execution role's credentials. Agent code then runs as a non-root uid, and the dispatcher becomes a real boundary. Not checked yet, and needing an execution role: that the credentials do appear at `iam/security-credentials/` and refresh; that runtime log delivery to CloudWatch still works with the rule in place (the routing rule applies to the whole VM network namespace, including any non-root platform agent that reads MMDS); and whether MMDS also answers on an IPv6 address.
 
 ## Repeat or extend next
