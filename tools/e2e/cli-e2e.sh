@@ -12,7 +12,6 @@ set -uo pipefail
 image=${1:?usage: cli-e2e.sh <image-name> [lmv-binary]}
 lmv=${2:-target/release/lmv}
 work=$(mktemp -d)
-export LMV_STATE_DIR="$work/state"
 failures=0
 id=""
 
@@ -24,6 +23,7 @@ check() { # name, then a command that must succeed
 
 cleanup() {
   [ -n "${pf_pid:-}" ] && kill "$pf_pid" 2>/dev/null
+  [ -n "${pf2_pid:-}" ] && kill "$pf2_pid" 2>/dev/null
   [ -n "${exec_pid:-}" ] && kill "$exec_pid" 2>/dev/null
   if [ -n "$id" ]; then "$lmv" terminate "$id" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
@@ -35,7 +35,6 @@ id=$("$lmv" run "$image" 2>"$work/run.err")
 echo "run: ${id:-none} in $(($(date +%s) - started)) s ($(tail -1 "$work/run.err"))"
 [ -n "$id" ] || { cat "$work/run.err"; exit 1; }
 
-check "token file is private" test "$(stat -c %a "$LMV_STATE_DIR/$id.json")" = 600
 check "get reports RUNNING" sh -c "'$lmv' get '$id' | grep -q RUNNING"
 check "health lists exec fs tcp" sh -c "'$lmv' health '$id' | grep -q 'features exec,fs,tcp'"
 
@@ -86,8 +85,48 @@ check "a long exec survives suspend and resume" test "$status" = 0
 check "its output is complete and in order" test "$(tr '\n' ' ' <"$work/long.out")" = "$(seq 1 30 | tr '\n' ' ')"
 echo "long exec: $(cat "$work/long.err")"
 
+# The daemon serves no unprivileged process in the guest. A second probe runs as nobody on
+# 9200 and calls the daemon from inside; the app (root, on 9101) makes the same call.
+"$lmv" exec "$id" --user nobody -- /usr/local/bin/lmv-probe --port 9200 >/dev/null 2>&1 &
+exec_pid=$!
+"$lmv" port-forward "$id" 0:9200 2>"$work/pf2.err" &
+pf_pid=$!
+"$lmv" port-forward "$id" 0:9101 2>"$work/pf3.err" &
+pf2_pid=$!
+for _ in $(seq 1 50); do grep -q Forwarding "$work/pf2.err" && grep -q Forwarding "$work/pf3.err" && break; sleep 0.2; done
+nobody_addr=$(sed -n 's/^Forwarding \([0-9.:]*\) .*/\1/p' "$work/pf2.err")
+root_addr=$(sed -n 's/^Forwarding \([0-9.:]*\) .*/\1/p' "$work/pf3.err")
+for _ in $(seq 1 25); do curl -s --max-time 5 "http://$nobody_addr/healthz" | grep -q ok && break; sleep 0.4; done
+selfcall='/_probe/selfcall?port=9100&path=/v1/ping&count=1&every_ms=10'
+curl -s --max-time 20 -X POST "http://$nobody_addr$selfcall" >/dev/null
+curl -s --max-time 20 -X POST "http://$root_addr$selfcall" >/dev/null
+sleep 1
+curl -s --max-time 20 "http://$nobody_addr/_probe/seen?since=0" >"$work/nobody.json"
+curl -s --max-time 20 "http://$root_addr/_probe/seen?since=0" >"$work/root.json"
+check "a guest process as nobody is refused (403 E_FORBIDDEN_PEER)" sh -c "grep -q 'selfcall_result' '$work/nobody.json' && grep -q '403' '$work/nobody.json' && grep -q E_FORBIDDEN_PEER '$work/nobody.json'"
+check "the root app in the guest is served" sh -c "grep -q 'selfcall_result' '$work/root.json' && grep -q '200 OK' '$work/root.json'"
+kill "$pf_pid" "$pf2_pid" 2>/dev/null
+pf_pid=""
+pf2_pid=""
+kill "$exec_pid" 2>/dev/null
+exec_pid=""
+
 "$lmv" terminate "$id"
-check "terminate forgets the token" test ! -e "$LMV_STATE_DIR/$id.json"
+check "terminate ends the VM" sh -c "sleep 3; '$lmv' get '$id' | grep -Eq 'TERMINAT'"
+id=""
+
+# A VM started without lmv (the AWS CLI, no run hook payload) is just as usable.
+region=${AWS_REGION:-us-west-2}
+account=$(aws sts get-caller-identity --query Account --output text)
+other=$(aws lambda-microvms run-microvm --region "$region" \
+  --image-identifier "arn:aws:lambda:$region:$account:microvm-image:$image" \
+  --ingress-network-connectors "arn:aws:lambda:$region:aws:network-connector:aws-network-connector:HTTP_INGRESS" \
+  --maximum-duration-in-seconds 600 --query microvmId --output text)
+id=$other
+for _ in $(seq 1 60); do "$lmv" get "$id" | grep -q RUNNING && break; sleep 1; done
+out=$("$lmv" exec "$id" -- echo started-elsewhere 2>&1)
+check "lmv exec works on a VM the AWS CLI started" test "$out" = started-elsewhere
+"$lmv" terminate "$id"
 id=""
 echo "failures: $failures"
 exit "$failures"

@@ -71,7 +71,6 @@ pub fn check_vector_file(schema_dir: &Path, file: &VectorFile) -> Vec<String> {
     match file.type_name.as_str() {
         "Health" => check::<proto::Health>(schema_dir, file),
         "ApiError" => check::<proto::ApiError>(schema_dir, file),
-        "RunEnvelope" => check::<proto::RunEnvelope>(schema_dir, file),
         "ExecStartRequest" => check::<proto::ExecStartRequest>(schema_dir, file),
         "ExecInfo" => check::<proto::ExecInfo>(schema_dir, file),
         "ExecList" => check::<proto::ExecList>(schema_dir, file),

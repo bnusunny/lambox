@@ -6,7 +6,6 @@ use aws_sdk_lambdamicrovms::types::{IdlePolicy, MicrovmState};
 
 use crate::daemon::Daemon;
 use crate::error::{Error, Result, aws};
-use crate::token;
 
 /// Options for [`Microvms::run`].
 #[derive(Debug, Clone)]
@@ -19,7 +18,6 @@ pub struct RunOptions {
     pub suspended_seconds: i32,
     pub auto_resume: bool,
     pub max_duration_seconds: i32,
-    pub exec_max: Option<u32>,
 }
 
 impl RunOptions {
@@ -31,18 +29,16 @@ impl RunOptions {
             suspended_seconds: 300,
             auto_resume: true,
             max_duration_seconds: 3600,
-            exec_max: None,
         }
     }
 }
 
-/// A started VM and the token for its daemon. Keep the token: it is not stored anywhere else.
+/// A started VM.
 #[derive(Debug, Clone)]
 pub struct Started {
     pub microvm_id: String,
     pub endpoint: String,
     pub image_arn: String,
-    pub token: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +57,9 @@ pub struct Microvms {
     client: aws_sdk_lambdamicrovms::Client,
     region: String,
 }
+
+/// The platform limits `runHookPayload` to 4096 bytes (measured, `PLATFORM-FINDINGS.md` T2).
+pub const RUN_HOOK_PAYLOAD_MAX: usize = 4096;
 
 fn ingress_connector(region: &str) -> String {
     format!("arn:aws:lambda:{region}:aws:network-connector:aws-network-connector:HTTP_INGRESS")
@@ -122,11 +121,18 @@ impl Microvms {
         }
     }
 
-    /// Start a VM with a fresh daemon token. Returns as soon as the platform accepts it; use
+    /// Start a VM. `app_payload` is the run-hook payload, delivered to the app unchanged.
+    /// Returns as soon as the platform accepts the VM; use
     /// [`Microvms::wait`] and [`Daemon::wait_ready`] to wait for it.
     pub async fn run(&self, options: &RunOptions) -> Result<Started> {
-        let token = token::generate()?;
-        let payload = token::envelope(&token, options.app_payload.clone(), options.exec_max)?;
+        if let Some(p) = &options.app_payload
+            && p.len() > RUN_HOOK_PAYLOAD_MAX
+        {
+            return Err(Error::Invalid(format!(
+                "the run hook payload is {} bytes; the platform accepts {RUN_HOOK_PAYLOAD_MAX}",
+                p.len()
+            )));
+        }
         let image_arn = self.image_arn(&options.image).await?;
         let idle = IdlePolicy::builder()
             .max_idle_duration_seconds(options.max_idle_seconds)
@@ -141,7 +147,7 @@ impl Microvms {
             .ingress_network_connectors(ingress_connector(&self.region))
             .idle_policy(idle)
             .maximum_duration_in_seconds(options.max_duration_seconds)
-            .run_hook_payload(payload)
+            .set_run_hook_payload(options.app_payload.clone())
             .send()
             .await
             .map_err(aws)?;
@@ -149,7 +155,6 @@ impl Microvms {
             microvm_id: out.microvm_id,
             endpoint: out.endpoint,
             image_arn,
-            token,
         })
     }
 
@@ -257,11 +262,11 @@ impl Microvms {
     }
 
     /// The daemon of VM `id`, through the platform endpoint.
-    pub async fn daemon(&self, id: &str, token: &str) -> Result<Daemon> {
+    pub async fn daemon(&self, id: &str) -> Result<Daemon> {
         let info = self.get(id).await?;
         let endpoint = info.endpoint.ok_or_else(|| {
             Error::Invalid(format!("{id} has no endpoint (state {})", info.state))
         })?;
-        Ok(Daemon::platform(self.client.clone(), id, &endpoint, token))
+        Ok(Daemon::platform(self.client.clone(), id, &endpoint))
     }
 }

@@ -1,8 +1,9 @@
 """Live smoke test of lmv-init in a MicroVM (image built from image/probe/variants/init).
 
-Starts a VM with a bootstrap envelope as the run hook payload, then checks health, the token
-gate on /v1/ping, the hooks the app (the probe on 9101) received, suspend and resume, and
-terminate. Prints one JSON report. Costs money: one 512 MiB VM for a few minutes.
+Starts a VM with a run hook payload for the app, then checks health, /v1/ping with only the
+platform token, that a second /run from outside is not forwarded, the hooks the app (the probe
+on 9101) received, suspend and resume, and terminate. Prints one JSON report. Costs money: one
+512 MiB VM for a few minutes.
 
     python -m lmv_probe_driver.init_smoke --image lmv-init-smoke-arm64 --profile harold
 """
@@ -10,9 +11,7 @@ terminate. Prints one JSON report. Costs money: one 512 MiB VM for a few minutes
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import secrets
 import time
 import urllib.error
 import urllib.request
@@ -58,8 +57,6 @@ def main() -> int:
     from .lifecycle import image_arn
 
     client = boto3.Session(profile_name=args.profile, region_name=args.region).client("lambda-microvms")
-    token = secrets.token_urlsafe(32)
-    envelope = {"v": 1, "token_sha256": hashlib.sha256(token.encode()).hexdigest(), "app": "tenant-42"}
     ingress = f"arn:aws:lambda:{args.region}:aws:network-connector:aws-network-connector:HTTP_INGRESS"
     report: dict = {"steps": {}}
     steps = report["steps"]
@@ -70,7 +67,7 @@ def main() -> int:
         ingressNetworkConnectors=[ingress],
         idlePolicy={"autoResumeEnabled": True, "maxIdleDurationSeconds": 900, "suspendedDurationSeconds": 300},
         maximumDurationInSeconds=900,
-        runHookPayload=json.dumps(envelope),
+        runHookPayload="tenant-42",
     )["microvmId"]
     report["microvm"] = vm
     try:
@@ -80,13 +77,11 @@ def main() -> int:
         app = AwsTarget(client, vm, APP_PORT)
 
         steps["health"] = _call(daemon, "/v1/health")
-        steps["ping_token"] = _call(daemon, "/v1/ping", {"Authorization": f"Bearer {token}"})
-        steps["ping_wrong"] = _call(daemon, "/v1/ping", {"Authorization": "Bearer wrong"})
-        steps["ping_none"] = _call(daemon, "/v1/ping")
+        # The daemon has no token: the platform token for port 9100 is the only credential.
+        steps["ping"] = _call(daemon, "/v1/ping")
         # A hook call from outside, with a token that covers the hook port (T23): the daemon
-        # must refuse a second bootstrap with another token.
-        other = {"v": 1, "token_sha256": hashlib.sha256(b"attacker").hexdigest()}
-        body = json.dumps({"microvmId": vm, "runHookPayload": json.dumps(other)}).encode()
+        # replays the first /run's result and does not forward it to the app again.
+        body = json.dumps({"microvmId": vm, "runHookPayload": "from-outside"}).encode()
         req = urllib.request.Request(
             daemon.base_url + "/aws/lambda-microvms/runtime/v1/run", data=body, headers=daemon.headers(), method="POST"
         )
@@ -101,7 +96,7 @@ def main() -> int:
         client.resume_microvm(microvmIdentifier=vm)
         steps["resume_state"] = _wait_state(client, vm, {"RUNNING", "TERMINATED", "FAILED"})
         steps["health_after_resume"] = _call(daemon, "/v1/health")
-        steps["ping_after_resume"] = _call(daemon, "/v1/ping", {"Authorization": f"Bearer {token}"})
+        steps["ping_after_resume"] = _call(daemon, "/v1/ping")
 
         req = urllib.request.Request(app.base_url + "/_probe/seen?since=0", headers=app.headers())
         with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310

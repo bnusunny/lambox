@@ -49,6 +49,8 @@ pub struct Config {
     pub fs_max_bytes: u64,
     /// Most TCP tunnels open at once.
     pub tcp_max_tunnels: usize,
+    /// Most execs running at once.
+    pub exec_max: usize,
 }
 
 impl Default for Config {
@@ -67,6 +69,7 @@ impl Default for Config {
             fs_max_members: 1_000_000,
             fs_max_bytes: 8 * 1024 * 1024 * 1024,
             tcp_max_tunnels: 64,
+            exec_max: 16,
         }
     }
 }
@@ -139,6 +142,9 @@ impl Config {
         }
         if let Some(v) = get("FS_MAX_BYTES") {
             config.fs_max_bytes = number("FS_MAX_BYTES", &v)?;
+        }
+        if let Some(v) = get("EXEC_MAX") {
+            config.exec_max = number("EXEC_MAX", &v)?;
         }
         if let Some(v) = get("TCP_MAX_TUNNELS") {
             config.tcp_max_tunnels = number("TCP_MAX_TUNNELS", &v)?;

@@ -59,7 +59,9 @@ With `ENTRYPOINT ["/usr/local/bin/lmv-probe","--"]` and `CMD ["cmd-arg-1","cmd-a
 After `suspend-microvm` and `resume-microvm` the probe kept its process id and its start-time nonce. The platform called the `suspend` hook and then the `resume` hook. Not measured: latency (my timing helper was missing), whether a running exec survives, and tunnels.
 
 ### T13: who the hook callers look like. Partial.
-A request through the endpoint with a covering token arrives from `127.0.0.1` on the same connection the platform used for its own `ready` call (`127.0.0.1:54412` for both). Source address cannot tell an outside caller from the platform. Not tested: calls made from another process inside the guest.
+A request through the endpoint with a covering token arrives from `127.0.0.1` on the same connection the platform used for its own `ready` call (`127.0.0.1:54412` for both). Source address cannot tell an outside caller from the platform.
+
+Added 2026-12-10 (`tools/e2e/peer-sockets.sh`, run with `lmv exec`): in `/proc/net/tcp`, the platform's side of each connection to the daemon port is a socket owned by uid 991 or 994, and no process in the container runs as those uids or holds those sockets, so the platform's proxy runs in the guest kernel but outside the container's PID namespace. A process in the container connects with its own uid (a probe running as `nobody` showed as 65534). Root in the container has `CapEff` `00000000a80425fb`, without `CAP_SYS_PTRACE`, and cannot read another user's `/proc/<pid>/fd` links ("Permission denied"); `/proc/<pid>/status` is readable. The daemon's peer check is built on these facts (protocol draft, section 3).
 
 ### T23: hook-port exposure. Pass.
 Through the endpoint, against a probe on port 9100:
@@ -229,6 +231,14 @@ A second VM that started with a 32 MiB upload ran at 2.7 MiB/s up and 1.9 to 3.7
 `tools/e2e/cli-e2e.sh lmv-init-tcp-arm64` with the release `lmv` binary: 18 of 18 checks passed against one VM. `lmv run` returned a ready VM in 3 s (RUNNING, then the daemon's health and a token check). Checked: the token file is `0600`; `get` and `health`; `exec` output, exit status (7), separate stderr, `-i` stdin, `-e`, `--timeout` exiting 124; `cp` of a tree with a symlink up and back down, identical by `diff -r`; `port-forward` listening on `127.0.0.1` and reaching the app on 9101; a 30-second `exec` across `suspend --wait` and `resume --wait` exiting 0 with all 30 lines in order, after one automatic reconnect of its output stream; `terminate` deleting the token file.
 
 A first run failed every WebSocket step: the AWS SDK enables rustls with `aws-lc-rs` and `tokio-tungstenite` enables `ring`, so rustls could not pick a process-wide provider and panicked. The SDK now gives its WebSocket connector an explicit `aws-lc-rs` config and installs no global provider (a unit test covers both).
+
+## Daemon without a token: 2026-12-10. Pass, on the second design.
+The daemon's per-VM bearer token was dropped. The platform's auth token for port 9100 is now the only credential, and the daemon checks who is on the other end of each connection (protocol draft, section 3). `tools/e2e/cli-e2e.sh lmv-init-peer2-arm64`: 21 of 21 checks pass. Beyond the earlier 18:
+
+- A probe running as `nobody` inside the guest called `GET /v1/ping` on the daemon and got `403 E_FORBIDDEN_PEER`, "the connection belongs to uid 65534, which a process in this guest runs as (pid 11, lmv-probe)". The root app made the same call and got `200`. (`tools/e2e/peer-check.sh` shows both answers.)
+- A VM started with the plain AWS CLI and no run hook payload took `lmv exec` without any setup.
+
+The first design failed open, and only the live run showed it. It refused a peer whose socket a process in the container held, and served one no process held, on the reasoning that the platform's proxy is outside the container. In the VM, root cannot read other users' `/proc/<pid>/fd` (no `CAP_SYS_PTRACE`), so the `nobody` probe's socket looked unheld and was served (`200 OK`, image `lmv-init-peer-arm64`). The local tests passed because there the daemon and its callers ran as one user. The rule now uses process uids from `/proc/<pid>/status`, which every user can read, and unit tests cover a container that runs a process as the proxy's uid.
 
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.

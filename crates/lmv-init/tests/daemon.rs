@@ -4,32 +4,27 @@
 use std::sync::Arc;
 
 use lmv_init::config::Config;
-use lmv_init::state::{Shared, sha256_hex};
+use lmv_init::state::Shared;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-async fn start() -> (u16, Arc<Shared>) {
+async fn start_with(config: Config) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let shared = Arc::new(Shared::new(Config::default()));
-    tokio::spawn(lmv_init::serve(shared.clone(), listener));
-    (port, shared)
+    let config = Config { port, ..config };
+    tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
+    port
+}
+
+async fn start() -> u16 {
+    start_with(Config::default()).await
 }
 
 /// Send one request and return the status and body.
-async fn call(
-    port: u16,
-    method: &str,
-    path: &str,
-    auth: Option<&str>,
-    body: &str,
-) -> (u16, String) {
+async fn call(port: u16, method: &str, path: &str, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let auth = auth
-        .map(|t| format!("Authorization: Bearer {t}\r\n"))
-        .unwrap_or_default();
     let request = format!(
-        "{method} {path} HTTP/1.1\r\nHost: x\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(request.as_bytes()).await.unwrap();
@@ -40,20 +35,21 @@ async fn call(
     (status, body)
 }
 
-fn run_body(token: &str) -> String {
-    let envelope = format!(
-        r#"{{"v":1,"token_sha256":"{}"}}"#,
-        sha256_hex(token.as_bytes())
-    );
-    serde_json::json!({ "microvmId": "microvm-test", "runHookPayload": envelope }).to_string()
+fn run_body(payload: Option<&str>) -> String {
+    match payload {
+        Some(p) => {
+            serde_json::json!({ "microvmId": "microvm-test", "runHookPayload": p }).to_string()
+        }
+        None => serde_json::json!({ "microvmId": "microvm-test" }).to_string(),
+    }
 }
 
 const RUN: &str = "/aws/lambda-microvms/runtime/v1/run";
 
 #[tokio::test]
-async fn health_needs_no_token_and_reports_waiting_before_bootstrap() {
-    let (port, _) = start().await;
-    let (status, body) = call(port, "GET", "/v1/health", None, "").await;
+async fn health_reports_waiting_before_the_run_hook() {
+    let port = start().await;
+    let (status, body) = call(port, "GET", "/v1/health", "").await;
     assert_eq!(status, 200);
     let health: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(health["state"], "waiting");
@@ -62,86 +58,119 @@ async fn health_needs_no_token_and_reports_waiting_before_bootstrap() {
 }
 
 #[tokio::test]
-async fn authenticated_routes_answer_503_before_bootstrap() {
-    let (port, _) = start().await;
-    let (status, body) = call(port, "GET", "/v1/ping", Some("anything"), "").await;
+async fn api_routes_answer_503_before_the_run_hook() {
+    let port = start().await;
+    let (status, body) = call(port, "GET", "/v1/ping", "").await;
     assert_eq!(status, 503);
     assert!(body.contains("E_NOT_READY"));
 }
 
 #[tokio::test]
-async fn run_installs_the_token_then_ping_checks_it() {
-    let (port, _) = start().await;
+async fn after_the_run_hook_the_api_needs_no_token() {
+    let port = start().await;
     assert_eq!(
-        call(port, "POST", RUN, None, &run_body("s3cret")).await.0,
+        call(port, "POST", RUN, &run_body(Some("anything the app wants")))
+            .await
+            .0,
         200
     );
-
-    let (status, body) = call(port, "GET", "/v1/ping", Some("s3cret"), "").await;
+    let (status, body) = call(port, "GET", "/v1/ping", "").await;
     assert_eq!((status, body.as_str()), (200, r#"{"ok":true}"#));
-
-    let (status, body) = call(port, "GET", "/v1/ping", Some("wrong"), "").await;
-    assert_eq!(status, 401);
-    assert!(body.contains("E_UNAUTHORIZED"));
-    assert_eq!(call(port, "GET", "/v1/ping", None, "").await.0, 401);
-
-    let (_, body) = call(port, "GET", "/v1/health", None, "").await;
+    let (_, body) = call(port, "GET", "/v1/health", "").await;
     assert!(body.contains(r#""state":"ready""#));
 }
 
 #[tokio::test]
-async fn a_replayed_run_is_accepted_and_a_different_token_is_refused() {
-    let (port, _) = start().await;
-    assert_eq!(call(port, "POST", RUN, None, &run_body("one")).await.0, 200);
-    assert_eq!(call(port, "POST", RUN, None, &run_body("one")).await.0, 200);
-    assert_eq!(call(port, "POST", RUN, None, &run_body("two")).await.0, 409);
-    // The first token still works.
-    assert_eq!(call(port, "GET", "/v1/ping", Some("one"), "").await.0, 200);
-    assert_eq!(call(port, "GET", "/v1/ping", Some("two"), "").await.0, 401);
+async fn a_caller_the_peer_check_cannot_place_is_refused() {
+    // The daemon looks callers up by its configured port. Here the configured port is not
+    // the one it listens on, so no caller can be found in /proc/net/tcp: every API call must
+    // fail closed. Health and hooks stay open.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = Config {
+        port: port.wrapping_add(1).max(1),
+        ..Config::default()
+    };
+    tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
+    assert_eq!(call(port, "POST", RUN, &run_body(None)).await.0, 200);
+    let (status, body) = call(port, "GET", "/v1/ping", "").await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("E_FORBIDDEN_PEER"), "{body}");
+    assert_eq!(call(port, "GET", "/v1/health", "").await.0, 200);
 }
 
 #[tokio::test]
-async fn a_run_without_the_bootstrap_envelope_is_a_400() {
-    let (port, _) = start().await;
-    assert_eq!(call(port, "POST", RUN, None, "{}").await.0, 400);
+async fn any_payload_or_none_starts_the_vm() {
+    for body in [
+        run_body(None),
+        run_body(Some("")),
+        run_body(Some(r#"{"tenant":7}"#)),
+        "{}".to_string(),
+    ] {
+        let port = start().await;
+        assert_eq!(call(port, "POST", RUN, &body).await.0, 200, "{body}");
+    }
+    let port = start().await;
+    assert_eq!(call(port, "POST", RUN, "not json").await.0, 400);
+}
+
+#[tokio::test]
+async fn the_app_gets_the_run_body_unchanged_and_only_once() {
+    // A stand-in app hook server that records every request body.
+    let app = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app_port = app.local_addr().unwrap().port();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        loop {
+            let (mut s, _) = app.accept().await.unwrap();
+            let tx = tx.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).await.unwrap();
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                let _ = tx.send(text.split("\r\n\r\n").nth(1).unwrap_or("").to_string());
+                let _ = s
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            });
+        }
+    });
+    let port = start_with(Config {
+        app_hook_port: Some(app_port),
+        ..Config::default()
+    })
+    .await;
+    let body = run_body(Some(r#"{"tenant":"t-42"}"#));
+    assert_eq!(call(port, "POST", RUN, &body).await.0, 200);
+    assert_eq!(rx.recv().await.unwrap(), body);
+    // A second /run (a platform retry, or a caller with a token for the hook port) replays
+    // the first result without reaching the app again.
     assert_eq!(
-        call(port, "POST", RUN, None, r#"{"runHookPayload":"not json"}"#)
-            .await
-            .0,
-        400
+        call(port, "POST", RUN, &run_body(Some("other"))).await.0,
+        200
     );
-    let bad =
-        serde_json::json!({ "runHookPayload": r#"{"v":1,"token_sha256":"ABC"}"# }).to_string();
-    assert_eq!(call(port, "POST", RUN, None, &bad).await.0, 400);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(rx.try_recv().is_err(), "the app saw a second /run");
 }
 
 #[tokio::test]
 async fn out_of_order_lifecycle_hooks_are_refused() {
-    let (port, _) = start().await;
+    let port = start().await;
     let hook = |name: &str| format!("/aws/lambda-microvms/runtime/v1/{name}");
-    assert_eq!(
-        call(port, "POST", &hook("suspend"), None, "{}").await.0,
-        409
-    );
-    assert_eq!(call(port, "POST", &hook("resume"), None, "{}").await.0, 409);
-    assert_eq!(
-        call(port, "POST", &hook("terminate"), None, "{}").await.0,
-        409
-    );
+    assert_eq!(call(port, "POST", &hook("suspend"), "{}").await.0, 409);
+    assert_eq!(call(port, "POST", &hook("resume"), "{}").await.0, 409);
+    assert_eq!(call(port, "POST", &hook("terminate"), "{}").await.0, 409);
 
-    assert_eq!(call(port, "POST", RUN, None, &run_body("t")).await.0, 200);
-    assert_eq!(
-        call(port, "POST", &hook("suspend"), None, "{}").await.0,
-        200
-    );
-    assert_eq!(call(port, "POST", &hook("resume"), None, "{}").await.0, 200);
-    let (_, body) = call(port, "GET", "/v1/health", None, "").await;
+    assert_eq!(call(port, "POST", RUN, &run_body(None)).await.0, 200);
+    assert_eq!(call(port, "POST", &hook("suspend"), "{}").await.0, 200);
+    assert_eq!(call(port, "POST", &hook("resume"), "{}").await.0, 200);
+    let (_, body) = call(port, "GET", "/v1/health", "").await;
     assert!(body.contains(r#""resumed":true"#));
-    assert_eq!(call(port, "POST", &hook("ready"), None, "").await.0, 200);
+    assert_eq!(call(port, "POST", &hook("ready"), "").await.0, 200);
 }
 
 #[tokio::test]
 async fn unknown_routes_are_404() {
-    let (port, _) = start().await;
-    assert_eq!(call(port, "GET", "/nope", None, "").await.0, 404);
+    let port = start().await;
+    assert_eq!(call(port, "GET", "/nope", "").await.0, 404);
 }

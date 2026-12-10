@@ -53,10 +53,12 @@ pub struct Health {
 /// Stable error codes. Clients branch on these, never on the message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum ErrorCode {
-    /// The bearer token is missing or wrong. HTTP 401.
-    #[serde(rename = "E_UNAUTHORIZED")]
-    Unauthorized,
-    /// The VM has not been bootstrapped by a `/run` yet. HTTP 503, retryable.
+    /// The connection comes from a process inside the guest that is neither root nor the
+    /// daemon's own user, or from an address the daemon does not serve. HTTP 403. The daemon
+    /// never does for a caller what the caller could not do itself.
+    #[serde(rename = "E_FORBIDDEN_PEER")]
+    ForbiddenPeer,
+    /// The VM has not been started yet (no `/run` hook). HTTP 503, retryable.
     #[serde(rename = "E_NOT_READY")]
     NotReady,
     /// The request is malformed or names something the daemon does not support. HTTP 400.
@@ -108,28 +110,6 @@ pub struct ApiError {
     pub message: String,
     /// Whether repeating the same request unchanged may succeed.
     pub retryable: bool,
-}
-
-/// Optional limits the client asks the daemon to apply for this VM.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RunLimits {
-    /// Maximum concurrently running execs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub exec_max: Option<u32>,
-}
-
-/// The JSON string a client puts in `runHookPayload` (supervisor design, section 6).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct RunEnvelope {
-    /// Envelope version.
-    pub v: u32,
-    /// Lowercase hex SHA-256 of the daemon bearer token. The token itself is never sent.
-    pub token_sha256: String,
-    /// The customer's own payload, forwarded to the app's `/run` hook unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub app: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub limits: Option<RunLimits>,
 }
 
 /// Body of `POST /v1/exec`.
@@ -308,20 +288,6 @@ mod tests {
     fn unknown_error_code_is_rejected_rather_than_guessed() {
         let body = r#"{"code":"E_NOPE","message":"m","retryable":false}"#;
         assert!(serde_json::from_str::<ApiError>(body).is_err());
-    }
-
-    #[test]
-    fn run_envelope_omits_absent_optional_fields() {
-        let env = RunEnvelope {
-            v: 1,
-            token_sha256: "ab".into(),
-            app: None,
-            limits: None,
-        };
-        assert_eq!(
-            serde_json::to_string(&env).unwrap(),
-            r#"{"v":1,"token_sha256":"ab"}"#
-        );
     }
 
     #[test]

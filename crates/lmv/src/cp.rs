@@ -282,9 +282,9 @@ pub async fn download(daemon: &Daemon, remote: &str, local: &Path) -> Result<()>
 pub(crate) mod testing {
     use std::sync::Arc;
 
-    use lambda_microvm::{Daemon, token};
+    use lambda_microvm::Daemon;
 
-    /// A bootstrapped lmv-init in this process, and a direct client for it.
+    /// A started lmv-init in this process, and a direct client for it.
     pub async fn local_daemon() -> Daemon {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -296,8 +296,7 @@ pub(crate) mod testing {
             Arc::new(lmv_init::state::Shared::new(config)),
             listener,
         ));
-        let secret = token::generate().unwrap();
-        let body = serde_json::json!({"microvmId": "m", "runHookPayload": token::envelope(&secret, None, None).unwrap()});
+        let body = serde_json::json!({"microvmId": "m"});
         reqwest::Client::new()
             .post(format!(
                 "http://127.0.0.1:{port}/aws/lambda-microvms/runtime/v1/run"
@@ -306,7 +305,7 @@ pub(crate) mod testing {
             .send()
             .await
             .unwrap();
-        Daemon::direct(&format!("http://127.0.0.1:{port}"), &secret)
+        Daemon::direct(&format!("http://127.0.0.1:{port}"))
     }
 
     pub fn scratch(name: &str) -> std::path::PathBuf {

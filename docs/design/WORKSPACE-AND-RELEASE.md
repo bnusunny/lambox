@@ -18,8 +18,7 @@ lmv/
                                 Derives JSON Schema (schemars). Generates schema/*.json.
     lambda-microvm/             The Rust SDK (public API).
                                 - control plane over aws-sdk-lambdamicrovms
-                                - daemon client (HTTP + WebSocket), token refresh, retry, offsets
-                                - state store (token and alias files), behind a feature
+                                - daemon client (HTTP + WebSocket), platform token refresh, retry, offsets
     lmv-init/                 The in-guest daemon (binary). Exec, files, tunnel, hooks.
                                 Targets aarch64 and x86_64 linux-musl, static.
     lmv-plugin/                 Plugin side of SAM CLI's contract: manifest, context parse and
@@ -49,7 +48,7 @@ Notes:
 - The CLI never calls SAM CLI. Plugin mode only reads a context file and environment variables (research README §14).
 - No protobuf and no `protoc`. This avoids the toolchain gap on the Cloud Desktop (protoc is not installed there).
 - Python and Node types are generated from `schema/*.schema.json`, never hand-written. `xtask` regenerates them, CI fails on drift.
-- A separate `lmv-state` crate is not proposed. The state file format is part of the protocol docs and each SDK implements it, with the Rust implementation inside `lambda-microvm` behind a feature.
+- No client-side state: the daemon has no token (dropped 2026-12-10), so the SDKs need nothing on disk to reach a VM. A shared state format is needed only if aliases are added.
 
 ### Build choices
 - Edition and MSRV: pick one stable toolchain, pin it, and bump deliberately. No nightly.
@@ -136,7 +135,7 @@ Customers pin by digest in the generated Dockerfile. Customers in private or res
 | M0 | Decision on `lmv` naming, and an optional courtesy ask to the MicroVMs team (does not block anything) | Brand review |
 | M1 | Protocol freeze for v1, `lambda-microvm-proto`, `lmv-init`, the Rust SDK, conformance vectors, local test loop | M0 naming only |
 | M2 | `lmv` CLI: `run`, `list`, `get`, `suspend`, `resume`, `terminate`, `token`, `call`, `exec`, `cp`, `port-forward`, `connect`, standalone and plugin modes, base image published to a test registry | M1 |
-| M3 | Python and Node SDKs passing the same vectors, token store format shared by all three | M1 |
+| M3 | Python and Node SDKs passing the same vectors | M1 |
 | M4 | SAM CLI side: `sam microvm` launch, the `microvm_images` context addition, `sam build` Dockerfile validation | M2, plugin system discovery (or the `PATH` approach) |
 | M5 | Security review, threat model, platform tests green on a schedule, public release of all units | M2 to M4 |
 

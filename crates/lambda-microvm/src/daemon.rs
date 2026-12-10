@@ -2,7 +2,8 @@
 //!
 //! A [`Daemon`] reaches one VM's daemon, either through the platform endpoint (minting and
 //! refreshing a proxy token scoped to the daemon port) or directly at a base URL (a local
-//! daemon in tests). Every request carries the VM's bearer token and the protocol version.
+//! daemon in tests). Every request carries the protocol version. The daemon has no token of
+//! its own: the platform's endpoint and its IAM-controlled auth token are the gate.
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -91,7 +92,6 @@ pub struct Daemon {
     http: reqwest::Client,
     /// `https://<endpoint>` or `http://127.0.0.1:<port>`, no trailing slash.
     base: String,
-    token: String,
     access: Access,
     port: u16,
 }
@@ -119,11 +119,10 @@ fn encode(value: &str) -> String {
 
 impl Daemon {
     /// A daemon at a plain base URL, with no platform in front (a local daemon).
-    pub fn direct(base_url: &str, token: &str) -> Self {
+    pub fn direct(base_url: &str) -> Self {
         Self {
             http: reqwest::Client::new(),
             base: base_url.trim_end_matches('/').to_string(),
-            token: token.to_string(),
             access: Access::Direct,
             port: DAEMON_PORT,
         }
@@ -134,7 +133,6 @@ impl Daemon {
         client: aws_sdk_lambdamicrovms::Client,
         microvm_id: &str,
         endpoint: &str,
-        token: &str,
     ) -> Self {
         let host = endpoint
             .trim_start_matches("https://")
@@ -142,7 +140,6 @@ impl Daemon {
         Self {
             http: reqwest::Client::new(),
             base: format!("https://{host}"),
-            token: token.to_string(),
             access: Access::Platform(Arc::new(PlatformAccess {
                 client,
                 microvm_id: microvm_id.to_string(),
@@ -161,10 +158,7 @@ impl Daemon {
     }
 
     async fn headers(&self, fresh: bool) -> Result<Vec<(&'static str, String)>> {
-        let mut headers = vec![
-            ("Authorization", format!("Bearer {}", self.token)),
-            (PROTO_HEADER, PROTO_VERSION.to_string()),
-        ];
+        let mut headers = vec![(PROTO_HEADER, PROTO_VERSION.to_string())];
         if let Some(proxy) = self.proxy_token(fresh).await? {
             headers.push(("X-aws-proxy-auth", proxy));
             headers.push(("X-aws-proxy-port", self.port.to_string()));
@@ -247,14 +241,14 @@ impl Daemon {
         Ok(health)
     }
 
-    /// Check that the token is the one this VM was started with.
+    /// Check that the API answers (the VM started, and this caller is served).
     pub async fn ping(&self) -> Result<()> {
         self.retrying(Method::GET, "/v1/ping", None)
             .await
             .map(|_| ())
     }
 
-    /// Wait until the daemon reports `ready` and accepts the token.
+    /// Wait until the daemon reports `ready` and serves this caller.
     pub async fn wait_ready(&self, timeout: Duration) -> Result<Health> {
         let deadline = Instant::now() + timeout;
         loop {

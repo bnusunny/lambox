@@ -7,12 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lmv_init::config::Config;
-use lmv_init::state::{Shared, sha256_hex};
+use lmv_init::state::Shared;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-
-const TOKEN: &str = "fs-test-token";
 
 struct Daemon {
     port: u16,
@@ -36,17 +34,16 @@ impl Reply {
 async fn daemon_with(config: Config) -> Daemon {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
+    let config = Config { port, ..config };
     tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
     let d = Daemon { port };
-    let envelope = json!({"v": 1, "token_sha256": sha256_hex(TOKEN.as_bytes())}).to_string();
-    let body = json!({"microvmId": "m", "runHookPayload": envelope}).to_string();
+    let body = json!({"microvmId": "m"}).to_string();
     let r = d
         .request(
             "POST",
             "/aws/lambda-microvms/runtime/v1/run",
             &[],
             body.as_bytes(),
-            false,
         )
         .await;
     assert_eq!(r.status, 200);
@@ -71,16 +68,12 @@ impl Daemon {
         path: &str,
         extra: &[(&str, &str)],
         body: &[u8],
-        auth: bool,
     ) -> Reply {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
         let mut head = format!(
             "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n",
             body.len()
         );
-        if auth {
-            head.push_str(&format!("Authorization: Bearer {TOKEN}\r\n"));
-        }
         for (k, v) in extra {
             head.push_str(&format!("{k}: {v}\r\n"));
         }
@@ -110,11 +103,11 @@ impl Daemon {
     }
 
     async fn get(&self, path: &str, extra: &[(&str, &str)]) -> Reply {
-        self.request("GET", path, extra, b"", true).await
+        self.request("GET", path, extra, b"").await
     }
 
     async fn put(&self, path: &str, body: &[u8]) -> Reply {
-        self.request("PUT", path, &[], body, true).await
+        self.request("PUT", path, &[], body).await
     }
 }
 
@@ -263,7 +256,7 @@ async fn an_upload_replaces_the_target_atomically_and_a_broken_one_leaves_nothin
     // Promise 100 bytes, send 5, then hang up.
     let mut stream = TcpStream::connect(("127.0.0.1", d.port)).await.unwrap();
     let head = format!(
-        "PUT /v1/fs/file?path={} HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: 100\r\n\r\nhello",
+        "PUT /v1/fs/file?path={} HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nhello",
         q(&target)
     );
     stream.write_all(head.as_bytes()).await.unwrap();
@@ -309,16 +302,6 @@ async fn bad_file_requests_are_refused() {
         .get(&format!("/v1/fs/file?path={}", q(&s.path("missing"))), &[])
         .await;
     assert_eq!((r.status, r.code().as_str()), (404, "E_FS_NOT_FOUND"));
-    let r = d
-        .request(
-            "GET",
-            &format!("/v1/fs/stat?path={}", q(&s.0)),
-            &[],
-            b"",
-            false,
-        )
-        .await;
-    assert_eq!(r.status, 401);
 }
 
 #[tokio::test]
@@ -521,6 +504,6 @@ async fn tar_limits_stop_the_upload() {
 #[tokio::test]
 async fn health_advertises_fs() {
     let d = daemon().await;
-    let r = d.request("GET", "/v1/health", &[], b"", false).await;
+    let r = d.request("GET", "/v1/health", &[], b"").await;
     assert!(String::from_utf8_lossy(&r.body).contains(r#""features":["exec","fs","tcp"]"#));
 }

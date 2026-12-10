@@ -11,9 +11,7 @@ resume. Prints one JSON report. Costs money: one 512 MiB VM for a few minutes.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import secrets
 import time
 import urllib.error
 import urllib.request
@@ -27,14 +25,11 @@ DAEMON_PORT = 9100
 
 
 class Daemon:
-    def __init__(self, target: AwsTarget, token: str):
+    def __init__(self, target: AwsTarget):
         self.target = target
-        self.token = token
 
     def headers(self) -> dict:
-        h = dict(self.target.headers())
-        h["Authorization"] = f"Bearer {self.token}"
-        return h
+        return dict(self.target.headers())
 
     def call(self, method: str, path: str, body=None):
         data = None if body is None else json.dumps(body).encode()
@@ -105,8 +100,6 @@ def main() -> int:
     from .lifecycle import image_arn
 
     client = boto3.Session(profile_name=args.profile, region_name=args.region).client("lambda-microvms")
-    token = secrets.token_urlsafe(32)
-    envelope = {"v": 1, "token_sha256": hashlib.sha256(token.encode()).hexdigest()}
     ingress = f"arn:aws:lambda:{args.region}:aws:network-connector:aws-network-connector:HTTP_INGRESS"
     report: dict = {}
 
@@ -115,12 +108,11 @@ def main() -> int:
         ingressNetworkConnectors=[ingress],
         idlePolicy={"autoResumeEnabled": True, "maxIdleDurationSeconds": 900, "suspendedDurationSeconds": 300},
         maximumDurationInSeconds=900,
-        runHookPayload=json.dumps(envelope),
     )["microvmId"]
     report["microvm"] = vm
     try:
         report["run_state"] = _wait_state(client, vm, {"RUNNING", "TERMINATED", "FAILED"})
-        d = Daemon(AwsTarget(client, vm, DAEMON_PORT), token)
+        d = Daemon(AwsTarget(client, vm, DAEMON_PORT))
         report["health"] = d.call("GET", "/v1/health")
 
         # 1. A command with output on both channels and an exit code.

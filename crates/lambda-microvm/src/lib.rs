@@ -1,16 +1,17 @@
 //! Rust SDK for Lambda MicroVMs.
 //!
 //! - [`Microvms`]: the control plane (run, get, list, suspend, resume, terminate), over
-//!   `aws-sdk-lambdamicrovms`. `run` creates the VM's daemon token and sends only its hash.
+//!   `aws-sdk-lambdamicrovms`.
 //! - [`Daemon`]: the client for the `lmv-init` daemon in a VM: exec with output that follows
 //!   reconnects, files and tar, and TCP tunnels.
-//! - [`store::Store`]: where a VM's token is kept between processes.
+//!
+//! Access to a VM's daemon is access to its platform endpoint: an auth token from
+//! `CreateMicrovmAuthToken`, which IAM controls. Any VM whose image runs `lmv-init` can be
+//! used, whoever started it.
 
 pub mod control;
 pub mod daemon;
 pub mod error;
-pub mod store;
-pub mod token;
 
 use std::fmt;
 use std::ops::RangeInclusive;

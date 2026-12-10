@@ -36,8 +36,6 @@ use crate::ring::Ring;
 use crate::state::Shared;
 use crate::{api_error, users};
 
-/// Running execs allowed when the bootstrap envelope sets no limit.
-pub const DEFAULT_EXEC_MAX: u32 = 16;
 /// Finished, unacknowledged execs kept at most.
 pub const RETAIN_MAX: usize = 64;
 /// How long a finished, unacknowledged exec is kept.
@@ -416,12 +414,7 @@ impl Registry {
         if request.argv.is_empty() || request.argv[0].is_empty() {
             return Err(bad(ErrorCode::BadRequest, "argv must name a program"));
         }
-        let exec_max = shared
-            .boot
-            .lock()
-            .expect("boot lock")
-            .exec_max
-            .unwrap_or(DEFAULT_EXEC_MAX) as usize;
+        let exec_max = shared.config.exec_max;
 
         let mut table = self.table();
         if let Some(existing) = table.execs.get(&request.id) {

@@ -6,7 +6,7 @@ CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, 
 |---|---|---|
 | CLI (also a SAM CLI plugin) | `lmv` | `run`, `list`, `get`, `health`, `suspend`, `resume`, `terminate`, `exec`, `cp`, `port-forward`, `plugin-manifest`. Plugin mode (reading SAM CLI's context) not wired yet |
 | In-guest daemon (container entrypoint) | `lmv-init` | supervisor, hooks, health, exec, files, TCP tunnel. Verified in MicroVMs |
-| Rust SDK | `lambda-microvm` | control plane, daemon client (exec that follows reconnects, files, tar, tunnels), token store |
+| Rust SDK | `lambda-microvm` | control plane, daemon client (exec that follows reconnects, files, tar, tunnels) |
 | Protocol types | `lambda-microvm-proto` | v1 types, JSON Schemas generated into `schema/` |
 | Plugin contract | `lmv-plugin` | manifest and schema check |
 | Conformance runner | `lmv-testkit` | runs `schema/vectors` against the schemas and the Rust types |
@@ -48,7 +48,7 @@ lmv port-forward "$id" 15432:5432       # 127.0.0.1:15432 here -> 5432 in the VM
 lmv terminate "$id"
 ```
 
-`lmv run` creates a token for the VM's daemon, sends the VM only its SHA-256, and keeps the token in `$LMV_STATE_DIR` (default `~/.local/state/lmv`, mode `0700`, one `0600` file per VM). Other commands for that VM read it from there, so they work only on the machine that started it. `lmv exec` reconnects its output stream when a suspend and resume drops it, from the last byte it received. Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB (`docs/design/PLATFORM-FINDINGS.md`).
+Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it: the CLI mints a token for the daemon's port (9100) through the platform endpoint, and the daemon has no token of its own. So the commands work on any VM whose image runs `lmv-init`, from any machine, whoever started it. Inside the VM the daemon serves root and refuses unprivileged processes (403 `E_FORBIDDEN_PEER`), so it is never a way to gain root there. `lmv exec` reconnects its output stream when a suspend and resume drops it, from the last byte it received. Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB (`docs/design/PLATFORM-FINDINGS.md`).
 
 ## Status notes
 

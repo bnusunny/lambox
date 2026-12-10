@@ -6,33 +6,29 @@ use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
 use lmv_init::config::Config;
-use lmv_init::state::{Shared, sha256_hex};
+use lmv_init::state::Shared;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-const TOKEN: &str = "exec-test-token";
-
 struct Daemon {
     port: u16,
 }
 
-async fn daemon_with(config: Config, limits: Option<Value>) -> Daemon {
+async fn daemon_with(config: Config) -> Daemon {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let shared = Arc::new(Shared::new(config));
+    // As in production, the configured port is the one the daemon listens on (the peer
+    // check looks connections up by it).
+    let shared = Arc::new(Shared::new(Config { port, ..config }));
     let _ = lmv_init::reaper::Reaper::global();
     tokio::spawn(lmv_init::serve(shared, listener));
     let d = Daemon { port };
-    let mut envelope = json!({"v": 1, "token_sha256": sha256_hex(TOKEN.as_bytes())});
-    if let Some(limits) = limits {
-        envelope["limits"] = limits;
-    }
-    let body = json!({"microvmId": "m", "runHookPayload": envelope.to_string()}).to_string();
+    let body = json!({"microvmId": "m"}).to_string();
     assert_eq!(
-        d.raw("POST", "/aws/lambda-microvms/runtime/v1/run", None, &body)
+        d.raw("POST", "/aws/lambda-microvms/runtime/v1/run", &body)
             .await
             .0,
         200
@@ -41,23 +37,14 @@ async fn daemon_with(config: Config, limits: Option<Value>) -> Daemon {
 }
 
 async fn daemon() -> Daemon {
-    daemon_with(Config::default(), None).await
+    daemon_with(Config::default()).await
 }
 
 impl Daemon {
-    async fn raw(
-        &self,
-        method: &str,
-        path: &str,
-        token: Option<&str>,
-        body: &str,
-    ) -> (u16, String) {
+    async fn raw(&self, method: &str, path: &str, body: &str) -> (u16, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", self.port)).await.unwrap();
-        let auth = token
-            .map(|t| format!("Authorization: Bearer {t}\r\n"))
-            .unwrap_or_default();
         let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: x\r\n{auth}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         stream.write_all(request.as_bytes()).await.unwrap();
@@ -77,7 +64,7 @@ impl Daemon {
         } else {
             body.to_string()
         };
-        let (status, body) = self.raw(method, path, Some(TOKEN), &text).await;
+        let (status, body) = self.raw(method, path, &text).await;
         (status, serde_json::from_str(&body).unwrap_or(Value::Null))
     }
 
@@ -105,12 +92,9 @@ impl Daemon {
         id: &str,
         query: &str,
     ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>> {
-        let mut request = format!("ws://127.0.0.1:{}/v1/exec/{id}/stream{query}", self.port)
+        let request = format!("ws://127.0.0.1:{}/v1/exec/{id}/stream{query}", self.port)
             .into_client_request()
             .unwrap();
-        request
-            .headers_mut()
-            .insert("Authorization", format!("Bearer {TOKEN}").parse().unwrap());
         tokio_tungstenite::connect_async(request)
             .await
             .expect("the stream upgrades")
@@ -246,7 +230,7 @@ async fn output_past_the_ring_is_reported_as_a_gap_and_truncated() {
         exec_ring_bytes: 4,
         ..Config::default()
     };
-    let d = daemon_with(config, None).await;
+    let d = daemon_with(config).await;
     d.start(sh("g", "printf 0123456789")).await;
     d.wait_done("g").await;
     let t = read_all(d.connect("g", "").await).await;
@@ -414,7 +398,11 @@ async fn ack_releases_a_finished_exec_only() {
 
 #[tokio::test]
 async fn admission_follows_the_envelope_limit() {
-    let d = daemon_with(Config::default(), Some(json!({"exec_max": 1}))).await;
+    let d = daemon_with(Config {
+        exec_max: 1,
+        ..Config::default()
+    })
+    .await;
     assert_eq!(d.start(sh("one", "sleep 5")).await.0, 201);
     let (status, body) = d.start(sh("two", "sleep 5")).await;
     assert_eq!(
@@ -462,11 +450,8 @@ async fn start_failures_are_reported_and_leave_nothing_behind() {
 }
 
 #[tokio::test]
-async fn exec_routes_need_the_token_and_the_list_shows_argv() {
+async fn the_exec_list_shows_argv_and_unknown_ids_are_404() {
     let d = daemon().await;
-    let body = sh("l", "true").to_string();
-    assert_eq!(d.raw("POST", "/v1/exec", Some("wrong"), &body).await.0, 401);
-    assert_eq!(d.raw("POST", "/v1/exec", None, &body).await.0, 401);
     d.start(sh("l", "true")).await;
     let (status, list) = d.call("GET", "/v1/exec", Value::Null).await;
     assert_eq!(status, 200);
@@ -481,6 +466,6 @@ async fn exec_routes_need_the_token_and_the_list_shows_argv() {
 #[tokio::test]
 async fn health_advertises_exec() {
     let d = daemon().await;
-    let (_, body) = d.raw("GET", "/v1/health", None, "").await;
+    let (_, body) = d.raw("GET", "/v1/health", "").await;
     assert!(body.contains(r#""features":["exec","#), "{body}");
 }

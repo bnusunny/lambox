@@ -1,9 +1,8 @@
 //! `lmv`: the standalone CLI for Lambda MicroVMs, and the binary SAM CLI launches for
 //! `sam microvm`.
 //!
-//! `lmv run` starts a VM from an image built on the lmv base image (with `lmv-init`), creates
-//! a token for the VM's daemon and keeps it in a private file on this machine (see
-//! `lambda_microvm::store`). Later commands for that VM read the token from there.
+//! The VM commands work on any MicroVM whose image runs `lmv-init`, whoever started it.
+//! Reaching a VM takes the same AWS permissions as `CreateMicrovmAuthToken` for that VM.
 
 mod cp;
 mod exec;
@@ -14,7 +13,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
-use lambda_microvm::store::{Entry, Store};
 use lambda_microvm::{Daemon, Error, Info, Microvms, Result, RunOptions};
 
 #[derive(Debug, Parser)]
@@ -28,7 +26,7 @@ struct Cli {
 
 #[derive(Debug, Args)]
 struct Global {
-    /// AWS region. Defaults to the AWS configuration, or the region the VM was started in.
+    /// AWS region. Defaults to the AWS configuration.
     #[arg(long, global = true)]
     region: Option<String>,
     /// AWS profile.
@@ -82,7 +80,7 @@ enum Command {
         #[arg(long)]
         wait: bool,
     },
-    /// Terminate a MicroVM and forget its token.
+    /// Terminate a MicroVM.
     Terminate { id: String },
     /// Run a command in a MicroVM. Exits with the command's status.
     Exec {
@@ -155,20 +153,13 @@ fn print_info(info: &Info, json: bool) {
     }
 }
 
-/// The control plane, in the region the VM was started in unless `--region` says otherwise.
-async fn control(global: &Global, region: Option<&str>) -> Result<Microvms> {
-    Microvms::from_env(
-        global.profile.as_deref(),
-        global.region.as_deref().or(region),
-    )
-    .await
+async fn control(global: &Global) -> Result<Microvms> {
+    Microvms::from_env(global.profile.as_deref(), global.region.as_deref()).await
 }
 
-/// The daemon of a VM this machine started, with its stored token.
+/// The daemon of VM `id`, through its platform endpoint.
 async fn daemon_for(global: &Global, id: &str) -> Result<Daemon> {
-    let entry = Store::default_location()?.load(id)?;
-    let microvms = control(global, Some(&entry.region)).await?;
-    microvms.daemon(id, &entry.token).await
+    control(global).await?.daemon(id).await
 }
 
 fn parse_env(pairs: &[String]) -> Result<Vec<(String, String)>> {
@@ -198,23 +189,16 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             max_duration,
             no_wait,
         } => {
-            let microvms = control(g, None).await?;
+            let microvms = control(g).await?;
             let options = RunOptions {
                 app_payload: payload,
                 max_idle_seconds: idle_timeout,
                 suspended_seconds: suspended_for,
                 auto_resume: !no_auto_resume,
                 max_duration_seconds: max_duration,
-                ..RunOptions::new(image.clone())
+                ..RunOptions::new(image)
             };
             let started = microvms.run(&options).await?;
-            // Store the token first: without it nobody can reach the daemon again.
-            Store::default_location()?.save(&Entry {
-                microvm_id: started.microvm_id.clone(),
-                region: microvms.region().to_string(),
-                token: started.token.clone(),
-                image: Some(image),
-            })?;
             if !no_wait {
                 eprintln!("Waiting for {} ...", started.microvm_id);
                 microvms
@@ -224,7 +208,6 @@ async fn dispatch(cli: Cli) -> Result<i32> {
                     microvms.client().clone(),
                     &started.microvm_id,
                     &started.endpoint,
-                    &started.token,
                 );
                 let health = daemon.wait_ready(Duration::from_secs(120)).await?;
                 eprintln!(
@@ -244,11 +227,11 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::List => {
-            for info in control(g, None).await?.list().await? {
+            for info in control(g).await?.list().await? {
                 print_info(&info, g.json);
             }
         }
-        Command::Get { id } => print_info(&control(g, None).await?.get(&id).await?, g.json),
+        Command::Get { id } => print_info(&control(g).await?.get(&id).await?, g.json),
         Command::Health { id } => {
             let health = daemon_for(g, &id).await?.health().await?;
             if g.json {
@@ -267,7 +250,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::Suspend { id, wait } => {
-            let microvms = control(g, None).await?;
+            let microvms = control(g).await?;
             microvms.suspend(&id).await?;
             if wait {
                 microvms
@@ -276,7 +259,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::Resume { id, wait } => {
-            let microvms = control(g, None).await?;
+            let microvms = control(g).await?;
             microvms.resume(&id).await?;
             if wait {
                 microvms
@@ -285,8 +268,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::Terminate { id } => {
-            control(g, None).await?.terminate(&id).await?;
-            Store::default_location()?.remove(&id)?;
+            control(g).await?.terminate(&id).await?;
         }
         Command::Exec {
             id,

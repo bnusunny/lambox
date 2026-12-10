@@ -13,9 +13,7 @@ few minutes.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -106,8 +104,6 @@ def main() -> int:
     from .lifecycle import image_arn
 
     client = boto3.Session(profile_name=args.profile, region_name=args.region).client("lambda-microvms")
-    token = secrets.token_urlsafe(32)
-    envelope = {"v": 1, "token_sha256": hashlib.sha256(token.encode()).hexdigest()}
     ingress = f"arn:aws:lambda:{args.region}:aws:network-connector:aws-network-connector:HTTP_INGRESS"
     report: dict = {}
     vm = client.run_microvm(
@@ -115,12 +111,11 @@ def main() -> int:
         ingressNetworkConnectors=[ingress],
         idlePolicy={"autoResumeEnabled": True, "maxIdleDurationSeconds": 900, "suspendedDurationSeconds": 300},
         maximumDurationInSeconds=900,
-        runHookPayload=json.dumps(envelope),
     )["microvmId"]
     report["microvm"] = vm
     try:
         _wait_state(client, vm, {"RUNNING", "TERMINATED", "FAILED"})
-        d = Daemon(AwsTarget(client, vm, 9100), token)
+        d = Daemon(AwsTarget(client, vm, 9100))
         report["features"] = d.call("GET", "/v1/health")[1].get("features")
 
         # 1. One HTTP request through the tunnel, then a clean double half-close.

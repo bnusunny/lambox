@@ -13,14 +13,12 @@ use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use lambda_microvm_proto::RunEnvelope;
 use serde::Deserialize;
-use serde_json::json;
 use tokio::net::TcpStream;
 
 use crate::config::ReadyMode;
 use crate::forward::{ForwardError, Forwarded, forward};
-use crate::state::{RunFailure, Shared, ct_eq};
+use crate::state::{RunFailure, Shared};
 use crate::supervisor;
 
 pub const HOOK_PREFIX: &str = "/aws/lambda-microvms/runtime/v1/";
@@ -172,71 +170,38 @@ async fn validate(shared: &Shared, body: &[u8]) -> Response {
 
 // ----------------------------------------------------------------------------------- run
 
+/// The part of the platform's run body the daemon reads. `runHookPayload` is the app's.
 #[derive(Deserialize)]
 struct PlatformRunBody {
     #[serde(rename = "microvmId")]
     microvm_id: Option<String>,
-    #[serde(rename = "runHookPayload")]
-    run_hook_payload: Option<String>,
 }
 
-fn is_sha256_hex(text: &str) -> bool {
-    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
+/// The platform's `/run`: the daemon becomes ready and the app's own `/run` gets the body
+/// unchanged, `runHookPayload` included, so the payload belongs entirely to the app. Only the
+/// first call does anything. A repeat (the platform retrying, or anyone holding a token that
+/// covers the hook port, `PLATFORM-FINDINGS.md` T23) gets the first call's result back and is
+/// not forwarded again.
 async fn run(shared: &Shared, body: &[u8]) -> Response {
     let Ok(platform) = serde_json::from_slice::<PlatformRunBody>(body) else {
         return respond(400, "the run hook body is not the platform's JSON");
     };
-    let Some(payload) = platform.run_hook_payload else {
-        return respond(
-            400,
-            "no runHookPayload: start this VM with lmv or an SDK, which send the bootstrap envelope",
-        );
-    };
-    let Ok(envelope) = serde_json::from_str::<RunEnvelope>(&payload) else {
-        return respond(400, "runHookPayload is not a bootstrap envelope");
-    };
-    if envelope.v != 1 || !is_sha256_hex(&envelope.token_sha256) {
-        return respond(
-            400,
-            "unsupported bootstrap envelope: expected v 1 and a lowercase hex SHA-256",
-        );
-    }
 
     // One /run at a time. A replay waits here for the first call's result.
     let _gate = shared.run_gate.lock().await;
     {
         let mut boot = shared.boot.lock().expect("boot lock");
-        match &boot.token_sha256 {
-            Some(existing) if !ct_eq(existing, &envelope.token_sha256) => {
-                return respond(409, "this VM is already bootstrapped with another token");
+        if boot.started {
+            if let Some(failure) = &boot.failed {
+                return respond(failure.status, failure.message.clone());
             }
-            Some(_) => {
-                if let Some(failure) = &boot.failed {
-                    return respond(failure.status, failure.message.clone());
-                }
-                return respond(200, "ok");
-            }
-            None => {
-                boot.token_sha256 = Some(envelope.token_sha256.clone());
-                boot.exec_max = envelope.limits.as_ref().and_then(|l| l.exec_max);
-                boot.microvm_id = platform.microvm_id.clone();
-            }
+            return respond(200, "ok");
         }
+        boot.started = true;
+        boot.microvm_id = platform.microvm_id.clone();
     }
 
-    // The app's own /run gets the platform's body shape with the customer's payload in it.
-    let mut forwarded = serde_json::Map::new();
-    if let Some(id) = &platform.microvm_id {
-        forwarded.insert("microvmId".into(), json!(id));
-    }
-    if let Some(app) = &envelope.app {
-        forwarded.insert("runHookPayload".into(), json!(app));
-    }
-    let forwarded_body = serde_json::Value::Object(forwarded).to_string();
-
-    let outcome = forward_to_app(shared, "run", forwarded_body.as_bytes(), true).await;
+    let outcome = forward_to_app(shared, "run", body, true).await;
     let mut boot = shared.boot.lock().expect("boot lock");
     match outcome {
         Ok(()) => {

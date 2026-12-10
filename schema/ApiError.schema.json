@@ -34,12 +34,12 @@
           ]
         },
         {
-          "description": "The bearer token is missing or wrong. HTTP 401.",
+          "description": "The connection comes from a process inside the guest that is neither root nor the\ndaemon's own user, or from an address the daemon does not serve. HTTP 403. The daemon\nnever does for a caller what the caller could not do itself.",
           "type": "string",
-          "const": "E_UNAUTHORIZED"
+          "const": "E_FORBIDDEN_PEER"
         },
         {
-          "description": "The VM has not been bootstrapped by a `/run` yet. HTTP 503, retryable.",
+          "description": "The VM has not been started yet (no `/run` hook). HTTP 503, retryable.",
           "type": "string",
           "const": "E_NOT_READY"
         },

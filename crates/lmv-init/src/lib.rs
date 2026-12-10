@@ -9,6 +9,7 @@ pub mod exec;
 pub mod forward;
 pub mod fs;
 pub mod hooks;
+pub mod peer;
 pub mod reaper;
 pub mod ring;
 pub mod state;
@@ -17,10 +18,11 @@ pub mod tarx;
 pub mod tcp;
 pub mod users;
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
-use axum::extract::{Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::{ConnectInfo, Request, State};
+use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, get, post};
@@ -30,7 +32,7 @@ use tokio::net::TcpListener;
 
 use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
-use crate::state::{Shared, TokenCheck};
+use crate::state::Shared;
 
 pub const FEATURES: &[&str] = &["exec", "fs", "tcp"];
 
@@ -58,36 +60,35 @@ pub(crate) fn api_error(
         .into_response()
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Bearer ")
-}
-
-/// Every `/v1/*` route except health needs the bearer token. Before the first `/run` there is
-/// no token to check, so those routes answer 503 rather than 401.
-async fn require_token(
-    State(shared): State<Arc<Shared>>,
-    request: Request,
-    next: Next,
-) -> Response {
-    let presented = bearer(request.headers()).unwrap_or("");
-    match shared.check_token(presented) {
-        TokenCheck::NotBootstrapped => api_error(
+/// Every `/v1/*` route except health: only after the VM started (its first `/run`), and only
+/// for callers the peer check allows (see `peer`). The platform's endpoint, with its own
+/// IAM-controlled auth token, is what authenticates outside callers.
+async fn gate(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
+    if !shared.is_ready() {
+        return api_error(
             StatusCode::SERVICE_UNAVAILABLE,
             ErrorCode::NotReady,
-            "this VM has not been started by lmv or an SDK yet",
+            "this VM has not started yet (no /run hook)",
             true,
-        ),
-        TokenCheck::Invalid => api_error(
-            StatusCode::UNAUTHORIZED,
-            ErrorCode::Unauthorized,
-            "missing or wrong bearer token",
+        );
+    }
+    let Some(ConnectInfo(peer)) = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .copied()
+    else {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            ErrorCode::ForbiddenPeer,
+            "the caller's address is unknown",
             false,
-        ),
-        TokenCheck::Valid => next.run(request).await,
+        );
+    };
+    match peer::check(peer, shared.config.port) {
+        peer::Verdict::Allow => next.run(request).await,
+        peer::Verdict::Deny(why) => {
+            api_error(StatusCode::FORBIDDEN, ErrorCode::ForbiddenPeer, &why, false)
+        }
     }
 }
 
@@ -125,10 +126,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/v1/fs/file", get(fs::download).put(fs::upload))
         .route("/v1/fs/tar", get(fs::tar_download).put(fs::tar_upload))
         .route("/v1/tcp", get(tcp::open))
-        .route_layer(middleware::from_fn_with_state(
-            shared.clone(),
-            require_token,
-        ));
+        .route_layer(middleware::from_fn_with_state(shared.clone(), gate));
     Router::new()
         .route("/v1/health", get(health))
         .route(
@@ -142,7 +140,11 @@ pub fn router(shared: Arc<Shared>) -> Router {
 
 /// Serve on `listener` until the process ends.
 pub async fn serve(shared: Arc<Shared>, listener: TcpListener) -> std::io::Result<()> {
-    axum::serve(listener, router(shared)).await
+    axum::serve(
+        listener,
+        router(shared).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
 }
 
 /// Entry point for the binary. Returns the process exit status.

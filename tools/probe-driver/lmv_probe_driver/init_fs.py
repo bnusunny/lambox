@@ -16,7 +16,6 @@ import hashlib
 import io
 import json
 import os
-import secrets
 import tarfile
 import time
 import urllib.error
@@ -77,8 +76,6 @@ def main() -> int:
     from .lifecycle import image_arn
 
     client = boto3.Session(profile_name=args.profile, region_name=args.region).client("lambda-microvms")
-    token = secrets.token_urlsafe(32)
-    envelope = {"v": 1, "token_sha256": hashlib.sha256(token.encode()).hexdigest()}
     ingress = f"arn:aws:lambda:{args.region}:aws:network-connector:aws-network-connector:HTTP_INGRESS"
     report: dict = {}
 
@@ -87,12 +84,11 @@ def main() -> int:
         ingressNetworkConnectors=[ingress],
         idlePolicy={"autoResumeEnabled": True, "maxIdleDurationSeconds": 900, "suspendedDurationSeconds": 300},
         maximumDurationInSeconds=900,
-        runHookPayload=json.dumps(envelope),
     )["microvmId"]
     report["microvm"] = vm
     try:
         report["run_state"] = _wait_state(client, vm, {"RUNNING", "TERMINATED", "FAILED"})
-        d = Daemon(AwsTarget(client, vm, DAEMON_PORT), token)
+        d = Daemon(AwsTarget(client, vm, DAEMON_PORT))
         report["features"] = d.call("GET", "/v1/health")[1].get("features")
 
         # 1. A small file: mkdirs, mode, stat, download, Range.

@@ -121,23 +121,15 @@ Forwarding mechanics:
 
 ### `/run` in detail
 
-The platform sends `{"runHookPayload": "<string>"}`. Our envelope is the string:
+The platform sends `{"microvmId":"<id>","runHookPayload":"<string>"}`, without the payload when `RunMicrovm` had none. The payload is the app's: the daemon does not read it and forwards the body unchanged, so an app written for raw MicroVMs works as is, and a VM started by any tool (the AWS CLI, the console, an SDK) works with `lmv`. (Until 2026-12-10 the payload was an envelope carrying the hash of a per-VM daemon token. The token was dropped; see `PROTOCOL-DRAFT.md` section 3 for what replaced it.)
 
-```json
-{"v":1,"token_sha256":"<hex>","app":"<customer string or null>"}
-```
-
-- `app` carries the customer's own payload, so `lmv run --run-hook-payload` and SDK `run_payload` still work. The envelope costs about 100 bytes of the 4096-byte limit (UNVERIFIED limit). The CLI and SDKs wrap and unwrap it. A payload that is not our envelope (a customer calling the raw API) is rejected with 400, because the token cannot be bootstrapped from it.
-- The daemon forwards to the app a body of the same shape the platform uses, `{"runHookPayload": "<app string>"}`, with the inner string as the customer supplied it. An app written for raw MicroVMs works unchanged.
 - Order and states, with a lock so concurrent requests are serialized:
-  1. Decode both layers. Bad JSON or a bad hash: 400.
-  2. State `WAITING_RUN`: store the hash, state becomes `CLAIMED`.
-  3. State `CLAIMED` or later with the same hash: wait for the first request to finish and return its result (200 after success, the same failure after failure).
-  4. Any state with a different hash: 409, no change.
-  5. Forward to the app. On 2xx (or no app hook): state `READY`, return 200. Otherwise: state `FAILED`, return the failure.
-- `FAILED` is terminal for that VM: later identical replays return the stored failure without forwarding again. This avoids running the app's `/run` twice. The platform may terminate the VM on the failure anyway.
-- Reseed any generator the daemon uses (ids, ring cookies) from fresh OS entropy before step 5.
-- The daemon token (the hash) is never passed to the app, and the app's payload is never logged.
+  1. A body that is not JSON: 400.
+  2. First call: state becomes `STARTED`, then forward to the app. On 2xx (or no app hook): state `READY`, return 200. Otherwise: state `FAILED`, return the failure.
+  3. Any later call: wait for the first to finish and return its result (200 after success, the same failure after failure), without forwarding again.
+- `FAILED` is terminal for that VM: replays return the stored failure. This avoids running the app's `/run` twice. The platform may terminate the VM on the failure anyway.
+- Reseed any generator the daemon uses (ids, ring cookies) from fresh OS entropy before forwarding.
+- The app's payload is never logged.
 
 ## 7. Child supervision
 

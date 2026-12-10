@@ -20,7 +20,6 @@ fn schemas() -> Vec<(&'static str, String)> {
     vec![
         ("Health", render::<proto::Health>()),
         ("ApiError", render::<proto::ApiError>()),
-        ("RunEnvelope", render::<proto::RunEnvelope>()),
         ("ExecStartRequest", render::<proto::ExecStartRequest>()),
         ("ExecInfo", render::<proto::ExecInfo>()),
         ("ExecList", render::<proto::ExecList>()),

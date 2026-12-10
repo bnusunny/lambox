@@ -4,20 +4,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::StreamExt;
+use lambda_microvm::proto::DaemonState;
 use lambda_microvm::proto::{ErrorCode, ExecResultKind, ExecStartRequest};
-use lambda_microvm::{Daemon, Error, ExecEvent, Offsets, UploadOptions, token};
+use lambda_microvm::{Daemon, ExecEvent, Offsets, UploadOptions};
 use lmv_init::config::Config;
 use lmv_init::state::Shared;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-/// A bootstrapped daemon and an SDK client for it.
-async fn daemon() -> Daemon {
-    daemon_at().await.0
-}
-
-/// The same, with the daemon's base URL.
-async fn daemon_at() -> (Daemon, String) {
+/// A daemon in this process that has not had its run hook yet, and its port.
+async fn unstarted() -> (Daemon, u16) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = Config {
@@ -25,19 +21,27 @@ async fn daemon_at() -> (Daemon, String) {
         ..Config::default()
     };
     tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
-    let secret = token::generate().unwrap();
-    let body = serde_json::json!({"microvmId": "m", "runHookPayload": token::envelope(&secret, None, None).unwrap()});
+    (Daemon::direct(&format!("http://127.0.0.1:{port}")), port)
+}
+
+/// Send the platform's run hook, as it does when a VM starts.
+async fn start(port: u16) {
     let response = reqwest::Client::new()
         .post(format!(
             "http://127.0.0.1:{port}/aws/lambda-microvms/runtime/v1/run"
         ))
-        .body(body.to_string())
+        .body(serde_json::json!({"microvmId": "m", "runHookPayload": "the app's"}).to_string())
         .send()
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-    let base = format!("http://127.0.0.1:{port}");
-    (Daemon::direct(&base, &secret), base)
+}
+
+/// A started daemon and an SDK client for it.
+async fn daemon() -> Daemon {
+    let (d, port) = unstarted().await;
+    start(port).await;
+    d
 }
 
 fn exec(id: &str, argv: &[&str]) -> ExecStartRequest {
@@ -90,15 +94,18 @@ async fn follow(d: &Daemon, id: &str) -> Collected {
 }
 
 #[tokio::test]
-async fn health_ready_and_a_wrong_token_is_an_api_error() {
-    let (d, base) = daemon_at().await;
-    let health = d.wait_ready(Duration::from_secs(5)).await.unwrap();
+async fn wait_ready_waits_for_the_run_hook() {
+    let (d, port) = unstarted().await;
+    assert_eq!(d.health().await.unwrap().state, DaemonState::Waiting);
+    let waiter = tokio::spawn({
+        let d = d.clone();
+        async move { d.wait_ready(Duration::from_secs(10)).await }
+    });
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!waiter.is_finished(), "ready before the run hook");
+    start(port).await;
+    let health = waiter.await.unwrap().unwrap();
     assert_eq!(health.features, ["exec", "fs", "tcp"]);
-    let wrong = Daemon::direct(&base, "not-the-token");
-    match wrong.ping().await {
-        Err(Error::Api { status: 401, error }) => assert_eq!(error.code, ErrorCode::Unauthorized),
-        other => panic!("expected 401, got {other:?}"),
-    }
 }
 
 #[tokio::test]

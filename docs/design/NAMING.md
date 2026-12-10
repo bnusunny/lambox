@@ -29,13 +29,13 @@ Recommendation: binary **`lmv`**. SAM CLI's `sam microvm` launches `lmv`. If a l
 | Project config file | `lmv.toml` in the working directory, found by walking up to the filesystem root | Avoids `microvm.toml` |
 | User config file | `~/.config/lmv/config.toml` (Linux), `~/Library/Application Support/lmv/config.toml` (macOS), `%APPDATA%\lmv\config.toml` (Windows) | Follow platform conventions |
 | Override | `--config <path>` and `LMV_CONFIG` | |
-| State directory (tokens, aliases) | `$LMV_STATE_DIR`, else `~/.local/state/lmv` (Linux), `~/Library/Application Support/lmv/state` (macOS), `%LOCALAPPDATA%\lmv\state` (Windows). Mode 0700, files 0600 | Replaces the `~/.microvm/runs` pattern |
+| State directory (aliases, if added; no tokens since the daemon token was dropped on 2026-12-10) | `$LMV_STATE_DIR`, else `~/.local/state/lmv` (Linux), `~/Library/Application Support/lmv/state` (macOS), `%LOCALAPPDATA%\lmv\state` (Windows). Mode 0700, files 0600 | Replaces the `~/.microvm/runs` pattern |
 | Environment prefix | `LMV_` (`LMV_CONFIG`, `LMV_STATE_DIR`, `LMV_OUTPUT_MODE`, `LMV_CONTEXT_FILE`) | `SAM_OUTPUT_MODE` and `SAM_CONTEXT_FILE` are also read, `LMV_*` wins on a conflict |
 | samconfig section (SAM CLI owns it) | `[default.microvm_run.parameters]`, `[default.microvm_exec.parameters]`, one per command path | Comes from `SAM_COMMAND_PATH`. The plugin does not choose it |
 | Daemon binary in the image | `/usr/local/bin/lmv-init` | |
 | Base image repository | `<registry-alias>/lmv-base` | Alias unknown. Needs the publishing decision |
 | Image environment prefix | `LMV_INIT_` (for example `LMV_INIT_PORT`, `LMV_INIT_DEFAULT_USER`) | Applied to the protocol draft (replaced `SAM_MICROVM_*`) |
-| Protocol headers and subprotocol | `X-Lmv-Proto`; WebSocket subprotocol `lmv.token.<t>` | Applied to the protocol draft (replaced `X-Sam-Proto` and `sam-microvm.token.<t>`) |
+| Protocol header | `X-Lmv-Proto` | Applied to the protocol draft (replaced `X-Sam-Proto`). The `lmv.token.<t>` subprotocol was never needed (T1) and went with the daemon token |
 
 If `lmv.toml` is added later, its precedence (highest first) would be: flags, `LMV_*` environment, the context's samconfig section (when launched by SAM CLI or given `--context`), project `lmv.toml`, user config, built-in defaults.
 
@@ -63,7 +63,7 @@ SDK names use `microvms` (plural) to match the service name and the AWS SDK pack
 
 The in-guest daemon is **`lmv-init`**, chosen by the owner. It replaces `lmv-agentd`, which was inherited from microvms-agentd and reads as an AI-agent runtime. `init` fits what it does: it is the container's main process, starts and supervises the app, reaps orphaned processes and forwards signals. It also serves the control API, which a classic init does not. It is not PID 1 of the VM, only of the container (not verified, see `TEST-PLAN.md` T8).
 
-Resulting names: binary `/usr/local/bin/lmv-init`, crate `lmv-init`, environment prefix `LMV_INIT_`, base image repository `<registry-alias>/lmv-base`. The protocol header `X-Lmv-Proto` and subprotocol `lmv.token.<t>` do not mention the daemon and are unchanged. The earlier `lmv-agentd` / `LMV_AGENTD_` names no longer appear in these documents, except where they describe the third-party microvms-agentd project.
+Resulting names: binary `/usr/local/bin/lmv-init`, crate `lmv-init`, environment prefix `LMV_INIT_`, base image repository `<registry-alias>/lmv-base`. The protocol header `X-Lmv-Proto` does not mention the daemon and is unchanged. The earlier `lmv-agentd` / `LMV_AGENTD_` names no longer appear in these documents, except where they describe the third-party microvms-agentd project.
 
 ## 7. Collision check: Homebrew and apt (2026-12-09)
 
@@ -91,7 +91,7 @@ Result: no collision found for any candidate in the places checked. This does no
 - **Under SAM CLI or with `--context`:** the context file, including the command's samconfig section. `lmv` does not read any other config file in this mode.
 - **Standalone:** flags, `LMV_*` environment variables, and the standard AWS configuration for region and profile.
 
-Kept in v1: the state directory (tokens and aliases) and `LMV_STATE_DIR`, `LMV_OUTPUT_MODE`, `LMV_CONTEXT_FILE`. These are data and environment controls, not configuration.
+Kept in v1: `LMV_STATE_DIR` (reserved for aliases; it holds no tokens), `LMV_OUTPUT_MODE`, `LMV_CONTEXT_FILE`. These are data and environment controls, not configuration.
 `lmv` does not read `samconfig.toml` itself, so it stays independent of SAM CLI's file format.
 
 Revisit when users ask for per-project defaults. An optional file can be added without breaking anything. The name `lmv.toml` stays reserved for that purpose, and the avoid-`microvm.toml` constraint still applies.

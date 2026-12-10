@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use lmv_init::config::Config;
-use lmv_init::state::{Shared, sha256_hex};
+use lmv_init::state::Shared;
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -14,7 +14,6 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
-const TOKEN: &str = "tcp-test-token";
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
 async fn daemon_with(config: Config) -> u16 {
@@ -23,8 +22,7 @@ async fn daemon_with(config: Config) -> u16 {
     // As in production, the configured port is the one the daemon listens on.
     let config = Config { port, ..config };
     tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
-    let envelope = json!({"v": 1, "token_sha256": sha256_hex(TOKEN.as_bytes())}).to_string();
-    let body = json!({"microvmId": "m", "runHookPayload": envelope}).to_string();
+    let body = json!({"microvmId": "m"}).to_string();
     let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let req = format!(
         "POST /aws/lambda-microvms/runtime/v1/run HTTP/1.1\r\nHost: x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -42,13 +40,10 @@ async fn daemon() -> u16 {
 }
 
 /// Open a tunnel. `Err` carries the HTTP status and body of a refused upgrade.
-async fn tunnel(daemon: u16, query: &str, token: &str) -> Result<Ws, (u16, String)> {
-    let mut request = format!("ws://127.0.0.1:{daemon}/v1/tcp{query}")
+async fn tunnel(daemon: u16, query: &str) -> Result<Ws, (u16, String)> {
+    let request = format!("ws://127.0.0.1:{daemon}/v1/tcp{query}")
         .into_client_request()
         .unwrap();
-    request
-        .headers_mut()
-        .insert("Authorization", format!("Bearer {token}").parse().unwrap());
     match tokio_tungstenite::connect_async(request).await {
         Ok((ws, _)) => Ok(ws),
         Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
@@ -120,7 +115,7 @@ fn eof() -> Message {
 #[tokio::test]
 async fn bytes_cross_both_ways_and_a_double_half_close_ends_with_1000() {
     let (d, echo) = (daemon().await, echo_server().await);
-    let mut ws = tunnel(d, &format!("?port={echo}"), TOKEN).await.unwrap();
+    let mut ws = tunnel(d, &format!("?port={echo}")).await.unwrap();
     // 4 MiB, in uneven pieces, so frames do not line up with writes.
     let payload: Vec<u8> = (0..4 * 1024 * 1024u32)
         .map(|i| (i * 7 % 251) as u8)
@@ -159,7 +154,7 @@ async fn a_guest_half_close_still_lets_the_client_send() {
         s.read_to_end(&mut rest).await.unwrap();
         let _ = tx.send(rest);
     });
-    let mut ws = tunnel(d, &format!("?port={port}"), TOKEN).await.unwrap();
+    let mut ws = tunnel(d, &format!("?port={port}")).await.unwrap();
     let mut greeting = Vec::new();
     let reading = async {
         loop {
@@ -201,7 +196,7 @@ async fn a_guest_reset_closes_with_1011() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         drop(s);
     });
-    let mut ws = tunnel(d, &format!("?port={port}"), TOKEN).await.unwrap();
+    let mut ws = tunnel(d, &format!("?port={port}")).await.unwrap();
     ws.send(Message::Binary(b"unread by the guest".to_vec().into()))
         .await
         .unwrap();
@@ -222,10 +217,7 @@ async fn a_port_with_nothing_listening_is_a_retryable_502() {
         .local_addr()
         .unwrap()
         .port();
-    let (status, body) = tunnel(d, &format!("?port={port}"), TOKEN)
-        .await
-        .err()
-        .unwrap();
+    let (status, body) = tunnel(d, &format!("?port={port}")).await.err().unwrap();
     assert_eq!(status, 502);
     let body: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(
@@ -235,7 +227,7 @@ async fn a_port_with_nothing_listening_is_a_retryable_502() {
 }
 
 #[tokio::test]
-async fn bad_ports_and_bad_tokens_are_refused() {
+async fn bad_ports_are_refused() {
     let d = daemon().await;
     for query in [
         "",
@@ -244,16 +236,10 @@ async fn bad_ports_and_bad_tokens_are_refused() {
         "?port=http",
         &format!("?port={d}"),
     ] {
-        let (status, body) = tunnel(d, query, TOKEN).await.err().unwrap();
+        let (status, body) = tunnel(d, query).await.err().unwrap();
         assert_eq!(status, 400, "{query}: {body}");
         assert!(body.contains("E_BAD_REQUEST"), "{query}: {body}");
     }
-    let echo = echo_server().await;
-    let (status, _) = tunnel(d, &format!("?port={echo}"), "wrong")
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(status, 401);
 }
 
 #[tokio::test]
@@ -263,11 +249,8 @@ async fn the_tunnel_limit_is_enforced_and_released() {
         ..Config::default()
     };
     let (d, echo) = (daemon_with(config).await, echo_server().await);
-    let mut first = tunnel(d, &format!("?port={echo}"), TOKEN).await.unwrap();
-    let (status, body) = tunnel(d, &format!("?port={echo}"), TOKEN)
-        .await
-        .err()
-        .unwrap();
+    let mut first = tunnel(d, &format!("?port={echo}")).await.unwrap();
+    let (status, body) = tunnel(d, &format!("?port={echo}")).await.err().unwrap();
     assert_eq!(status, 429);
     assert!(body.contains("E_TCP_LIMIT"));
     first.send(eof()).await.unwrap();
@@ -275,7 +258,7 @@ async fn the_tunnel_limit_is_enforced_and_released() {
     // The slot is released when the first tunnel ends.
     let mut opened = None;
     for _ in 0..50 {
-        if let Ok(ws) = tunnel(d, &format!("?port={echo}"), TOKEN).await {
+        if let Ok(ws) = tunnel(d, &format!("?port={echo}")).await {
             opened = Some(ws);
             break;
         }
@@ -299,7 +282,7 @@ async fn a_client_that_disappears_closes_the_guest_connection() {
         let _ = s.read_to_end(&mut all).await; // returns when the daemon drops its side
         let _ = tx.send(all);
     });
-    let mut ws = tunnel(d, &format!("?port={port}"), TOKEN).await.unwrap();
+    let mut ws = tunnel(d, &format!("?port={port}")).await.unwrap();
     ws.send(Message::Binary(b"bye".to_vec().into()))
         .await
         .unwrap();

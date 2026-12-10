@@ -21,34 +21,33 @@ Non-goals
 
 ## 2. Transport
 
-Two layers of authentication, both required:
+One layer of authentication, the platform's: `X-aws-proxy-auth` (or the `lambda-microvms.authentication.<jwe>` WebSocket subprotocol) and `X-aws-proxy-port`, from `CreateMicrovmAuthToken` scoped to the daemon port only. IAM decides who may mint that token, so access to a VM's daemon is the IAM permission `CreateMicrovmAuthToken` on that VM. Lifetime is at most 60 minutes, so clients refresh it without losing session state.
 
-1. Platform: `X-aws-proxy-auth` (or the `lambda-microvms.authentication.<jwe>` WebSocket subprotocol) and `X-aws-proxy-port`, from `CreateMicrovmAuthToken` scoped to the daemon port only. Lifetime is at most 60 minutes, so clients must refresh it without losing session state.
-2. Daemon: `Authorization: Bearer <token>` on every request except `GET /v1/health`.
+The daemon has no token of its own (decided 2026-12-10; an earlier draft had a per-VM bearer token whose hash travelled in the run hook payload). Instead it checks who is on the other end of each connection, because processes inside the guest can also reach its port (section 3).
 
 Plain HTTP/1.1 with JSON bodies for control. WebSocket (binary frames) for streams. Listening port: configurable by image environment variable, default **9100** (not 8080, so it never shares a port with the app). The image declares the port; the CLI reads it from the image or `samconfig`.
 
 Rejected: gRPC over HTTP/2. The platform documents gRPC support, but nobody here has run gRPC trailers and bidirectional streams through the ingress proxy (UNVERIFIED), it adds a protoc/codegen dependency, and `curl`-level debugging is lost. Revisit only if HTTP+WS flow control proves inadequate.
 
-**UNVERIFIED T1:** the ingress proxy forwards `Authorization` on a WebSocket upgrade. If not, the daemon token moves into a second subprotocol, `lmv.token.<t>`.
+## 3. Start and who is served
 
-## 3. Bootstrap and authentication
+The platform delivers the `/run` hook as `POST /aws/lambda-microvms/runtime/v1/run` with body `{"microvmId":"<id>","runHookPayload":"<string>"}` (the payload is absent when `RunMicrovm` had none). The payload limit is 4096 bytes (measured, `PLATFORM-FINDINGS.md` T2).
 
-The platform delivers the `/run` hook as `POST /aws/lambda-microvms/runtime/v1/run` with body `{"runHookPayload": "<string>"}`. Decode both layers. The payload limit is 4096 bytes (measured by a third party, UNVERIFIED by us).
+- The payload belongs to the app. The daemon does not read it, and the app's own `/run` hook gets the platform's body unchanged. So any launcher works: `lmv`, an SDK, the AWS CLI or the console, with or without a payload.
+- `/run` is one-shot. The first call starts the VM's daemon (state `ready`) and is forwarded to the app. Any later call, from a platform retry or from anyone holding a token that covers the hook port (T23), gets the first call's result back and is not forwarded again.
+- Before the first `/run`, every route except `/v1/health` and the hook routes returns 503 `E_NOT_READY` (retryable). Unknown routes return 404.
+- The `/resume`, `/suspend` and `/terminate` hooks forward to the app; `/resume` also sets a flag the next health response reports so clients know to revalidate.
 
-Payload (JSON string, max 1 KiB in v0):
+**Who is served.** Every `/v1/*` route except health passes a peer check, because processes inside the guest can reach the daemon's port and the daemon runs as root. Source addresses cannot tell them apart: platform traffic also arrives from `127.0.0.1` (T13). The kernel can. For a loopback connection, `/proc/net/tcp` lists the peer's socket with the uid that created it. Measured in a VM, the platform's side of each connection is a socket owned by a system uid (991, 994) that no process in the container runs as: the platform's proxy runs outside the container's PID namespace. A process in the container creates sockets with its own uid. Which process holds a socket cannot be used, because in the MicroVM container even root lacks `CAP_SYS_PTRACE` and cannot read other users' `/proc/<pid>/fd` (measured). Every process's uids are in the world-readable `/proc/<pid>/status`. The rule:
 
-```json
-{"v":1,"token_sha256":"<hex>","limits":{"exec_max":16}}
-```
+- Serve a loopback peer whose socket belongs to root or to the daemon's own uid.
+- Refuse, with 403 `E_FORBIDDEN_PEER`, a peer whose socket uid any process in this container runs as (real, effective, saved or file-system uid).
+- Serve any other loopback peer: its socket belongs to a uid foreign to the container, the platform's proxy.
+- Refuse a peer that is not loopback, and any connection `/proc/net/tcp` does not show.
 
-- The CLI generates a random 256-bit token and sends only its **SHA-256**. The token itself never goes into `RunMicrovm`, so a leaked or logged payload does not grant control. UNVERIFIED T2: whether `runHookPayload` appears in CloudTrail or `GetMicrovm` output. Hashing makes either harmless.
-- The daemon stores the hash in memory only. Requests are authorized by hashing the presented token and comparing in constant time.
-- Bootstrap is one-shot. An identical replay returns 200. A different hash returns 409 and changes nothing. Replays must be idempotent because a failed `/run` hook can get the VM terminated.
-- Before bootstrap, every route except `/v1/health` and the hook routes returns 503 `E_NOT_READY` (retryable). After it, a missing or bad token returns 401 `E_UNAUTHORIZED`. Unknown routes return 404.
-- The `/resume`, `/suspend` and `/terminate` hooks return 200 and do nothing in v0, except that `/resume` sets a flag the next health response reports so clients know to revalidate.
+So the daemon never does for a caller what that caller could not do itself: an unprivileged app cannot use it to act as root. Root in the guest can, and already could. Two limits: an image that runs a process as the proxy's uid makes the daemon refuse the platform's own traffic (it fails closed, with a 403 naming the process); and a socket made by one unprivileged uid that then has no process left, handed to a process of a second unprivileged uid, would be served, which needs two cooperating unprivileged users. Asking the MicroVMs team for a stable property of the proxy's connections (a fixed uid, or a distinct source address) would remove both. The check reads `/proc/net/tcp` and, for peers that are not root, the `status` file of each process, on each request; in a VM with a handful of processes that is cheap.
 
-Hook routes are reachable from inside the guest over loopback. Source-address filtering cannot protect them. Only the first valid `/run` counts.
+Hook routes are reachable from inside the guest and by anyone with a token for the hook port. They are not peer-checked, because the platform is their caller. The daemon treats them as untrusted: out-of-order calls are refused and `/run` runs once.
 
 ## 4. Versioning
 
@@ -90,7 +89,7 @@ Codes are stable strings. HTTP status classes: 400 invalid request, 401 bad toke
 
 - `id` is client-chosen. Same `id` with an identical request returns the existing exec (200). Same `id` with a different request returns 409. This makes a retry after an uncertain start safe.
 - `argv` is explicit. The CLI wraps a shell string itself. The daemon never invokes a shell on its own.
-- The child starts in a new process group with an **empty environment** plus `env` (and the image `ENV` snapshot when `inherit_image_env` is true). The daemon token is never in any child environment. For a named user, `HOME`, `USER` and `LOGNAME` come from `/etc/passwd`. A user with no passwd row is refused rather than falling back to root. `user` and `group` take a name or a numeric id that has a row. Switching user drops the supplementary groups. When the resulting environment has no `PATH`, the daemon sets `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and a bare program name in `argv[0]` is resolved with the exec's `PATH`, not the daemon's.
+- The child starts in a new process group with an **empty environment** plus `env` (and the image `ENV` snapshot when `inherit_image_env` is true). The daemon's own `LMV_INIT_*` settings are never in it. For a named user, `HOME`, `USER` and `LOGNAME` come from `/etc/passwd`. A user with no passwd row is refused rather than falling back to root. `user` and `group` take a name or a numeric id that has a row. Switching user drops the supplementary groups. When the resulting environment has no `PATH`, the daemon sets `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and a bare program name in `argv[0]` is resolved with the exec's `PATH`, not the daemon's.
 - `cwd` must be an existing directory. Without it the exec starts in the user's home if that exists, else `/`.
 - A start that fails (no such program, directory, user or group, or the daemon is not root and is asked to switch user) returns 400 `E_EXEC_START` and records nothing, so the same `id` can be used again. A malformed request or `id` returns 400 `E_BAD_REQUEST`. `id` is 1 to 128 characters of `A-Z a-z 0-9 - _ .`.
 - While the VM is suspending, a start returns 503 `E_NOT_READY` (retryable).
@@ -130,7 +129,7 @@ Codes are stable strings. HTTP status classes: 400 invalid request, 401 bad toke
 - `POST /v1/exec/{id}/kill` sends TERM, waits `kill_grace_sec` (default 5), then KILL, and returns 202. The result kind is `killed`, and `signal` names the signal that ended it. The timeout does the same with kind `timeout`.
 - After the process exits, the daemon waits up to 2 s for its stdout and stderr to close before it records the result. A background child that keeps a pipe open loses output written after that.
 - `GET /v1/exec` returns `{"execs":[...]}`: each entry is the exec's info plus its `argv`.
-- Admission: at most `exec_max` running execs (default 16). Beyond that, 429 `E_EXEC_LIMIT`, retryable.
+- Admission: at most `LMV_INIT_EXEC_MAX` running execs (an image setting, default 16). Beyond that, 429 `E_EXEC_LIMIT`, retryable.
 
 ## 7. Files
 

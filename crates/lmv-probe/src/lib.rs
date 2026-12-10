@@ -464,6 +464,11 @@ async fn busy(
 struct SelfcallQuery {
     every_ms: Option<u64>,
     count: Option<u64>,
+    /// Call this port instead of the probe's own (for example the daemon's, to see what it
+    /// answers a process in the guest). The probe's own port by default.
+    port: Option<u16>,
+    /// Path to request. `/healthz` by default.
+    path: Option<String>,
 }
 
 /// Make `count` requests to this probe's own first port, from inside the guest, one every
@@ -477,9 +482,13 @@ async fn selfcall(
 ) -> StatusCode {
     let every = Duration::from_millis(q.every_ms.unwrap_or(5000).max(10));
     let count = q.count.unwrap_or(60).min(100_000);
-    let Some(port) = probe.ports.first().copied() else {
+    let Some(port) = q.port.or_else(|| probe.ports.first().copied()) else {
         return StatusCode::SERVICE_UNAVAILABLE;
     };
+    let path = q.path.clone().unwrap_or_else(|| "/healthz".into());
+    if !path.starts_with('/') || path.contains(['\r', '\n', ' ']) {
+        return StatusCode::BAD_REQUEST;
+    }
     probe.record(
         "selfcall_start",
         "/_probe/selfcall",
@@ -488,22 +497,42 @@ async fn selfcall(
         &headers,
         b"",
         format!(
-            "{count} calls to 127.0.0.1:{port} every {} ms",
+            "{count} calls to 127.0.0.1:{port}{path} every {} ms",
             every.as_millis()
         ),
     );
     tokio::spawn(async move {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let request =
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
         for _ in 0..count {
             tokio::time::sleep(every).await;
-            if let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
-                let request =
-                    b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
-                if stream.write_all(request).await.is_ok() {
-                    let mut sink = Vec::new();
-                    let _ = stream.read_to_end(&mut sink).await;
-                    probe.bump("selfcall");
-                }
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await
+                && stream.write_all(request.as_bytes()).await.is_ok()
+            {
+                let mut answer = Vec::new();
+                let _ = stream.read_to_end(&mut answer).await;
+                probe.bump("selfcall");
+                // What the other side said, so a driver can read it from /_probe/seen.
+                let text = String::from_utf8_lossy(&answer);
+                let status = text.lines().next().unwrap_or("").to_string();
+                let body: String = text
+                    .split("\r\n\r\n")
+                    .nth(1)
+                    .unwrap_or("")
+                    .chars()
+                    .take(300)
+                    .collect();
+                let me = SocketAddr::from(([127, 0, 0, 1], port));
+                probe.record(
+                    "selfcall_result",
+                    &path,
+                    "GET",
+                    me,
+                    &HeaderMap::new(),
+                    body.as_bytes(),
+                    status,
+                );
             }
         }
     });
