@@ -49,6 +49,27 @@ jobs:
       - run: .venv/bin/python -m pytest -q -W error::DeprecationWarning
         working-directory: sdks/python
 
+  node-sdk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 22 is the oldest the package declares (engines); 24 is the current LTS.
+        node: ["22", "24"]
+    name: node-sdk (${{ matrix.node }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: rustup toolchain install
+      # The tests run against a real lmv-init.
+      - run: cargo build -p lmv-init
+      - run: npm ci
+        working-directory: sdks/node
+      - run: npm test
+        working-directory: sdks/node
+
   probe-driver:
     runs-on: ubuntu-latest
     steps:

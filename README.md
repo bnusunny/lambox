@@ -13,7 +13,7 @@ CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, 
 | Live-test server | `lmv-probe` | built. Ran in MicroVMs in the first live round |
 | Live-test driver | `tools/probe-driver` | Python, runs the checks against any probe URL |
 | Python SDK | `lambda-microvms` (`sdks/python`) | control plane over boto3, daemon client (commands with output that follows reconnects, files, tar, port forwarding). Sync and asyncio (`lambda_microvms.aio`) APIs. Types generated from `schema/`, passes `schema/vectors`. Verified against a real MicroVM (`tools/e2e/python_sdk_e2e.py`, `tools/e2e/python_sdk_aio_e2e.py`) |
-| Node.js SDK | `lambda-microvms` | not started |
+| Node.js SDK | `lambda-microvms` (`sdks/node`) | control plane over the AWS SDK for JavaScript v3, daemon client (commands with output that follows reconnects, files, tar, port forwarding). TypeScript, ESM, Node 22 or later. Types generated from `schema/`, passes `schema/vectors`. Verified against a real MicroVM (`tools/e2e/node_sdk_e2e.mjs`) |
 | Base image | `lmv-base` | not published. `image/probe/variants/init` is a test image with the same layout |
 
 Design documents are in [`docs/design`](docs/design):
@@ -59,7 +59,7 @@ Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it: the
 
 ## Schemas and conformance vectors
 
-`cargo xtask schema` writes `schema/<Type>.schema.json` from the types in `lambda-microvm-proto`, and `cargo xtask schema --check` (run in CI) fails when a committed file is stale. `schema/vectors/*.json` are language-neutral cases (valid and invalid) for each type. `lmv-testkit` checks each case against the schema and the Rust type. `cargo xtask types` generates the Python SDK's types (`sdks/python/src/lambda_microvms/_types.py`) from the same schemas, `--check` (run in CI) fails when they are stale, and the Python tests run the same vector files. The Node.js SDK will too.
+`cargo xtask schema` writes `schema/<Type>.schema.json` from the types in `lambda-microvm-proto`, and `cargo xtask schema --check` (run in CI) fails when a committed file is stale. `schema/vectors/*.json` are language-neutral cases (valid and invalid) for each type. `lmv-testkit` checks each case against the schema and the Rust type. `cargo xtask types` generates the SDKs' types from the same schemas (`sdks/python/src/lambda_microvms/_types.py` and `sdks/node/src/types.ts`), `--check` (run in CI) fails when either is stale, and the Python and Node.js tests run the same vector files.
 
 ## Python SDK
 

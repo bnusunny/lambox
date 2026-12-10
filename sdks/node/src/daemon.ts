@@ -1,0 +1,801 @@
+/**
+ * Client for the `lmv-init` daemon API in a MicroVM (docs/design/PROTOCOL-DRAFT.md).
+ *
+ * A `Daemon` reaches one VM's daemon, either through the platform endpoint (minting and
+ * refreshing an auth token scoped to the daemon port with `CreateMicrovmAuthToken`) or directly
+ * at a base URL (a local daemon in tests). The daemon has no token of its own: the platform
+ * token, which IAM controls, is the only credential.
+ */
+
+import { randomBytes } from "node:crypto";
+import net from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
+import { CreateMicrovmAuthTokenCommand } from "@aws-sdk/client-lambda-microvms";
+import WebSocket from "ws";
+
+import { HttpError, InvalidError, LmvError, ProtocolMismatch, TransportError, fromAws, fromHttp } from "./errors.js";
+import * as t from "./types.js";
+
+export const DAEMON_PORT = 9100;
+export const PROTO_HEADER = "X-Lmv-Proto";
+export const PROTO_VERSION = 1;
+const SUPPORTED_PROTO: readonly [number, number] = [PROTO_VERSION, PROTO_VERSION];
+
+const TOKEN_MINUTES = 30;
+const TOKEN_MARGIN_MS = 5 * 60_000;
+const STDIN_CHUNK = 64 * 1024;
+
+/** What the SDK needs from an AWS SDK client: `send`. A `LambdaMicrovmsClient`, or a stub. */
+export interface CommandSender {
+  send(command: object): Promise<unknown>;
+}
+
+/** A request body: bytes, text, or a stream of bytes (sent chunked). */
+export type Body = Uint8Array | string | AsyncIterable<Uint8Array>;
+
+class PlatformAuth {
+  private value: string | undefined;
+  private expires = 0;
+  private pending: Promise<string> | undefined;
+
+  constructor(
+    private readonly client: CommandSender,
+    private readonly microvmId: string,
+    private readonly port: number,
+  ) {}
+
+  token(fresh = false): Promise<string> {
+    if (!fresh && this.value !== undefined && Date.now() < this.expires - TOKEN_MARGIN_MS) {
+      return Promise.resolve(this.value);
+    }
+    this.pending ??= this.mint().finally(() => {
+      this.pending = undefined;
+    });
+    return this.pending;
+  }
+
+  private async mint(): Promise<string> {
+    let out: { authToken?: Record<string, string> };
+    try {
+      out = (await this.client.send(
+        new CreateMicrovmAuthTokenCommand({
+          microvmIdentifier: this.microvmId,
+          expirationInMinutes: TOKEN_MINUTES,
+          allowedPorts: [{ port: this.port }],
+        }),
+      )) as { authToken?: Record<string, string> };
+    } catch (e) {
+      throw fromAws(e);
+    }
+    const token = out.authToken?.["X-aws-proxy-auth"];
+    if (!token) throw new InvalidError("CreateMicrovmAuthToken returned no X-aws-proxy-auth");
+    this.value = token;
+    this.expires = Date.now() + TOKEN_MINUTES * 60_000;
+    return token;
+  }
+}
+
+function quote(value: string): string {
+  return encodeURIComponent(value).replace(/%2F/g, "/");
+}
+
+// ------------------------------------------------------------------------------- events
+
+/** Bytes consumed so far on each output channel. */
+export interface Offsets {
+  stdout: number;
+  stderr: number;
+}
+
+export type ExecEvent =
+  | { type: "stdout"; data: Buffer }
+  | { type: "stderr"; data: Buffer }
+  /** Bytes [start, end) of `channel` (1 stdout, 2 stderr) were dropped by the daemon's ring. */
+  | { type: "gap"; channel: number; start: number; end: number }
+  | { type: "exit"; result: t.ExecResult };
+
+/** What `Daemon.run` returns. */
+export interface CommandResult {
+  exitCode: number;
+  stdout: Buffer;
+  stderr: Buffer;
+  result: t.ExecResult;
+}
+
+const SIGNALS: Record<string, number> = {
+  HUP: 1, INT: 2, QUIT: 3, ILL: 4, TRAP: 5, ABRT: 6, BUS: 7, FPE: 8, KILL: 9, USR1: 10, SEGV: 11,
+  USR2: 12, PIPE: 13, ALRM: 14, TERM: 15,
+};
+
+/** The status a shell reports: the code, 128 plus the signal, 124 for a timeout and 137 for a
+ * kill by the daemon (protocol draft, section 6). */
+export function exitStatus(result: t.ExecResult): number {
+  if (result.kind === t.ExecResultKind.TIMEOUT) return 124;
+  if (result.kind === t.ExecResultKind.KILLED) return 137;
+  if (result.kind === t.ExecResultKind.SIGNALED) {
+    const sig = result.signal ?? "";
+    return 128 + (SIGNALS[sig] ?? (/^\d+$/.test(sig) ? Number(sig) : 1));
+  }
+  return result.code ?? 1;
+}
+
+function decodeFrame(data: Buffer, offsets: Offsets): ExecEvent | null {
+  if (data.length === 0) return null;
+  const channel = data[0];
+  const payload = data.subarray(1);
+  if (channel === 1) {
+    offsets.stdout += payload.length;
+    return { type: "stdout", data: Buffer.from(payload) };
+  }
+  if (channel === 2) {
+    offsets.stderr += payload.length;
+    return { type: "stderr", data: Buffer.from(payload) };
+  }
+  if (channel === 3) {
+    const event = JSON.parse(payload.toString("utf8")) as Record<string, unknown>;
+    if (event.event === "exit") return { type: "exit", result: t.ExecResult.decode(event.result) };
+    if (event.event === "gap") {
+      const gap = { type: "gap" as const, channel: Number(event.channel), start: Number(event.from), end: Number(event.to) };
+      if (gap.channel === 1) offsets.stdout = gap.end;
+      else if (gap.channel === 2) offsets.stderr = gap.end;
+      return gap;
+    }
+  }
+  return null;
+}
+
+// ------------------------------------------------------------------------------- websockets
+
+interface Frame {
+  data: Buffer;
+  binary: boolean;
+}
+
+function toBuffer(data: WebSocket.RawData): Buffer {
+  if (Buffer.isBuffer(data)) return data;
+  if (Array.isArray(data)) return Buffer.concat(data);
+  return Buffer.from(data);
+}
+
+/** The frames of one WebSocket, read in order. Pauses the socket while the reader lags. */
+class Inbox {
+  private readonly frames: Frame[] = [];
+  private wake: (() => void) | undefined;
+  /** The close code and reason, once the socket closed. 1006 means no close frame arrived. */
+  closed: { code: number; reason: string } | undefined;
+
+  constructor(readonly ws: WebSocket) {
+    ws.on("message", (data, binary) => {
+      this.frames.push({ data: toBuffer(data), binary });
+      if (this.frames.length > 64) ws.pause();
+      this.notify();
+    });
+    ws.on("close", (code, reason) => {
+      this.closed = { code, reason: reason.toString() };
+      this.notify();
+    });
+    ws.on("error", () => {
+      // The close event follows with code 1006; the reader sees that.
+    });
+  }
+
+  private notify(): void {
+    const wake = this.wake;
+    this.wake = undefined;
+    wake?.();
+  }
+
+  /** The next frame, or undefined once the socket closed and every frame was read. */
+  async take(timeoutMs?: number): Promise<Frame | undefined> {
+    for (;;) {
+      const frame = this.frames.shift();
+      if (frame !== undefined) {
+        if (this.frames.length < 16 && this.ws.isPaused) this.ws.resume();
+        return frame;
+      }
+      if (this.closed !== undefined) return undefined;
+      await new Promise<void>((resolve, reject) => {
+        this.wake = resolve;
+        if (timeoutMs !== undefined) {
+          const timer = setTimeout(() => {
+            if (this.wake === resolve) this.wake = undefined;
+            reject(new TimeoutError("no frame in time"));
+          }, timeoutMs);
+          this.wake = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        }
+      });
+    }
+  }
+
+  send(data: Buffer | string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.ws.send(data, (err) => (err ? reject(new TransportError(err.message, { cause: err })) : resolve()));
+    });
+  }
+
+  close(): void {
+    if (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING) this.ws.close();
+  }
+}
+
+/** No event arrived within the timeout passed to `ExecStream.next`. */
+export class TimeoutError extends Error {
+  override name = "TimeoutError";
+}
+
+function openSocket(url: string, protocols: string[] | undefined, headers: Record<string, string>): Promise<Inbox> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, protocols, { headers, handshakeTimeout: 30_000, maxPayload: 1 << 30, perMessageDeflate: false });
+    let settled = false;
+    const inbox = new Inbox(ws);
+    ws.once("open", () => {
+      settled = true;
+      resolve(inbox);
+    });
+    ws.once("unexpected-response", (request, response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (c: Buffer) => chunks.push(c));
+      // Read the whole body before closing: it holds the daemon's error code.
+      response.on("end", () => {
+        settled = true;
+        reject(fromHttp(response.statusCode ?? 0, Buffer.concat(chunks).toString("utf8")));
+        request.destroy();
+      });
+      response.on("error", () => {
+        settled = true;
+        reject(new HttpError(response.statusCode ?? 0, ""));
+        request.destroy();
+      });
+    });
+    ws.once("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(new TransportError(err.message, { cause: err }));
+    });
+  });
+}
+
+// ------------------------------------------------------------------------------- exec
+
+/** One WebSocket on an exec's output. Use from one task at a time. */
+export class ExecStream {
+  readonly offsets: Offsets;
+
+  constructor(
+    private readonly inbox: Inbox,
+    offsets: Offsets,
+  ) {
+    this.offsets = { ...offsets };
+  }
+
+  /** The next event, or null when the stream closed without an exit event. Throws
+   * `TimeoutError` when `timeoutMs` passes with no event. */
+  async next(timeoutMs?: number): Promise<ExecEvent | null> {
+    for (;;) {
+      const frame = await this.inbox.take(timeoutMs);
+      if (frame === undefined) return null;
+      if (!frame.binary) continue;
+      const event = decodeFrame(frame.data, this.offsets);
+      if (event !== null) return event;
+    }
+  }
+
+  sendStdin(data: Uint8Array): Promise<void> {
+    return this.inbox.send(Buffer.concat([Buffer.from([4]), data]));
+  }
+
+  closeStdin(): Promise<void> {
+    return this.inbox.send(Buffer.concat([Buffer.from([5]), Buffer.from(JSON.stringify({ op: "stdin_close" }))]));
+  }
+
+  signal(sig: string): Promise<void> {
+    return this.inbox.send(Buffer.concat([Buffer.from([5]), Buffer.from(JSON.stringify({ op: "signal", sig }))]));
+  }
+
+  close(): void {
+    this.inbox.close();
+  }
+
+  /** For tests: drop the connection, as a suspend and resume does. */
+  terminate(): void {
+    this.inbox.ws.terminate();
+  }
+}
+
+/** Follows one exec to its end, reconnecting from the last offsets when the stream drops (a
+ * suspend and resume drops every WebSocket, PLATFORM-FINDINGS.md T11). Use `for await`. */
+export class ExecFollower implements AsyncIterableIterator<ExecEvent> {
+  static reconnectForMs = 300_000;
+  offsets: Offsets = { stdout: 0, stderr: 0 };
+  reconnects = 0;
+  private current: ExecStream | undefined;
+  private done = false;
+
+  constructor(
+    private readonly daemon: Daemon,
+    readonly execId: string,
+  ) {}
+
+  /** The open stream, for stdin or signals. Opens one if needed. */
+  async stream(): Promise<ExecStream> {
+    if (this.current === undefined) {
+      const deadline = Date.now() + ExecFollower.reconnectForMs;
+      let delay = 250;
+      for (;;) {
+        try {
+          this.current = await this.daemon.execStream(this.execId, this.offsets);
+          break;
+        } catch (e) {
+          if (!(e instanceof LmvError) || !e.retryable || Date.now() + delay > deadline) throw e;
+          await sleep(delay);
+          delay = Math.min(delay * 2, 5000);
+        }
+      }
+    }
+    return this.current;
+  }
+
+  [Symbol.asyncIterator](): this {
+    return this;
+  }
+
+  async next(): Promise<IteratorResult<ExecEvent>> {
+    if (this.done) return { done: true, value: undefined };
+    for (;;) {
+      const stream = await this.stream();
+      let event: ExecEvent | null;
+      try {
+        event = await stream.next();
+      } catch (e) {
+        if (!(e instanceof TransportError)) throw e;
+        event = null;
+      }
+      if (event === null) {
+        stream.close();
+        this.current = undefined;
+        this.reconnects += 1;
+        continue;
+      }
+      this.offsets = { ...stream.offsets };
+      if (event.type === "exit") {
+        this.done = true;
+        stream.close();
+        this.current = undefined;
+      }
+      return { done: false, value: event };
+    }
+  }
+
+  async return(): Promise<IteratorResult<ExecEvent>> {
+    this.done = true;
+    this.current?.close();
+    this.current = undefined;
+    return { done: true, value: undefined };
+  }
+}
+
+// ------------------------------------------------------------------------------- tunnel
+
+/** One TCP connection to a port inside the guest, over a WebSocket. */
+export class Tunnel {
+  constructor(private readonly inbox: Inbox) {}
+
+  /** Carry `socket` over the tunnel until the guest side finishes. Resolves with the bytes sent
+   * and received. A guest-side failure (close 1011, or no close frame) rejects with
+   * `TransportError`, so the caller can reset its side rather than report a clean end. The
+   * socket should allow half-open connections. */
+  async relay(socket: net.Socket): Promise<{ sent: number; received: number }> {
+    let sent = 0;
+    let received = 0;
+    const ws = this.inbox.ws;
+    socket.on("data", (chunk: Buffer) => {
+      sent += chunk.length;
+      ws.send(chunk, () => {
+        if (ws.bufferedAmount < 256 * 1024 && socket.isPaused()) socket.resume();
+      });
+      if (ws.bufferedAmount > 1024 * 1024) socket.pause();
+    });
+    socket.on("end", () => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ op: "eof" }));
+    });
+    socket.on("error", () => this.inbox.close());
+    try {
+      for (;;) {
+        const frame = await this.inbox.take();
+        if (frame === undefined) break;
+        if (!frame.binary) {
+          const op = (JSON.parse(frame.data.toString("utf8")) as { op?: string }).op;
+          if (op === "eof") socket.end();
+          continue;
+        }
+        received += frame.data.length;
+        if (!socket.write(frame.data)) {
+          await new Promise<void>((resolve) => {
+            socket.once("drain", resolve);
+            socket.once("close", resolve);
+          });
+        }
+      }
+    } finally {
+      this.inbox.close();
+    }
+    const closed = this.inbox.closed;
+    if (closed === undefined || closed.code !== 1000) {
+      throw new TransportError(`the guest connection failed: ${closed?.reason || "no close frame"}`);
+    }
+    return { sent, received };
+  }
+}
+
+/** Listens on 127.0.0.1 here and carries each connection to a port in the VM. Loopback only:
+ * the VM's service becomes reachable by local processes, not by other machines. */
+export class PortForward {
+  readonly errors: string[] = [];
+  private readonly connections = new Set<net.Socket>();
+  private constructor(
+    private readonly server: net.Server,
+    readonly remotePort: number,
+    readonly port: number,
+  ) {}
+
+  /** Use `Daemon.forward`. */
+  static async start(daemon: Daemon, remotePort: number, localPort: number): Promise<PortForward> {
+    let forward: PortForward | undefined;
+    const server = net.createServer({ allowHalfOpen: true }, (conn) => {
+      forward?.connections.add(conn);
+      conn.on("close", () => forward?.connections.delete(conn));
+      daemon
+        .tcpOpen(remotePort)
+        .then((tunnel) => tunnel.relay(conn))
+        .then(() => conn.end())
+        .catch((e: unknown) => {
+          forward?.errors.push(e instanceof Error ? e.message : String(e));
+          conn.destroy();
+        });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(localPort, "127.0.0.1", () => resolve());
+    });
+    const address = server.address() as net.AddressInfo;
+    forward = new PortForward(server, remotePort, address.port);
+    return forward;
+  }
+
+  /** The address the forward listens on. */
+  get address(): string {
+    return (this.server.address() as net.AddressInfo).address;
+  }
+
+  /** Stop listening and drop the connections in flight. */
+  async close(): Promise<void> {
+    for (const conn of this.connections) conn.destroy();
+    await new Promise<void>((resolve) => this.server.close(() => resolve()));
+  }
+}
+
+// ------------------------------------------------------------------------------- client
+
+export interface RunOptions {
+  cwd?: string;
+  env?: Record<string, string>;
+  inheritImageEnv?: boolean;
+  user?: string;
+  stdin?: Uint8Array;
+  /** Seconds; the exec ends with status 124 after it. */
+  timeout?: number;
+  onStdout?: (data: Buffer) => unknown;
+  onStderr?: (data: Buffer) => unknown;
+}
+
+export interface WriteOptions {
+  /** File mode, for example 0o640. */
+  mode?: number;
+  mkdirs?: boolean;
+  user?: string;
+}
+
+/** The daemon of one VM. Use `Microvms.daemon(id)`, or `Daemon.direct(url)` for a daemon with
+ * no platform in front. */
+export class Daemon {
+  readonly baseUrl: string;
+  /** Milliseconds until a request's response headers arrive. */
+  timeoutMs = 60_000;
+  /** Milliseconds to keep retrying a retryable answer (a VM starting or resuming answers 502,
+   * 503 or E_NOT_READY for a while). 0 fails at once. */
+  retryForMs = 60_000;
+  readonly port = DAEMON_PORT;
+
+  private constructor(
+    baseUrl: string,
+    private readonly auth: PlatformAuth | undefined,
+  ) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
+  }
+
+  static direct(baseUrl: string): Daemon {
+    return new Daemon(baseUrl, undefined);
+  }
+
+  static platform(client: CommandSender, microvmId: string, endpoint: string): Daemon {
+    const host = endpoint.replace(/^https:\/\//, "").replace(/\/+$/, "");
+    return new Daemon(`https://${host}`, new PlatformAuth(client, microvmId, DAEMON_PORT));
+  }
+
+  // ------------------------------------------------------------------- requests
+
+  private async headers(fresh = false): Promise<Record<string, string>> {
+    const headers: Record<string, string> = { [PROTO_HEADER]: String(PROTO_VERSION) };
+    if (this.auth !== undefined) {
+      headers["X-aws-proxy-auth"] = await this.auth.token(fresh);
+      headers["X-aws-proxy-port"] = String(this.port);
+    }
+    return headers;
+  }
+
+  private async send(method: string, path: string, body: Body | undefined, opts: { fresh?: boolean; timed: boolean }): Promise<Response> {
+    const init: RequestInit & { duplex?: "half" } = { method, headers: await this.headers(opts.fresh) };
+    if (body !== undefined) {
+      if (typeof body === "string" || body instanceof Uint8Array) {
+        init.body = body;
+      } else {
+        init.body = body as unknown as ReadableStream;
+        init.duplex = "half";
+      }
+    }
+    const controller = new AbortController();
+    init.signal = controller.signal;
+    const timer = opts.timed ? setTimeout(() => controller.abort(), this.timeoutMs) : undefined;
+    let response: Response;
+    try {
+      response = await fetch(this.baseUrl + path, init);
+    } catch (e) {
+      const cause = e instanceof Error ? ((e.cause as Error | undefined) ?? e) : undefined;
+      throw new TransportError(cause?.message ?? String(e), { cause: e });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw fromHttp(response.status, text);
+    }
+    return response;
+  }
+
+  /** For requests whose body can be sent again: retry what is retryable (a resuming VM answers
+   * 502 or 503 for a moment), and mint a new platform token once on a 403. */
+  private async retrying(method: string, path: string, body?: Uint8Array | string): Promise<Response> {
+    const deadline = Date.now() + this.retryForMs;
+    let delay = 250;
+    let fresh = false;
+    for (;;) {
+      try {
+        return await this.send(method, path, body, { fresh, timed: true });
+      } catch (e) {
+        if (!(e instanceof LmvError)) throw e;
+        if (e instanceof HttpError && e.status === 403 && !fresh && this.auth !== undefined) {
+          fresh = true;
+          continue;
+        }
+        if (!e.retryable || Date.now() + delay > deadline) throw e;
+        await sleep(delay + Math.random() * (delay / 4));
+        delay = Math.min(delay * 2, 4000);
+      }
+    }
+  }
+
+  private async json(method: string, path: string, payload?: unknown): Promise<unknown> {
+    const response = await this.retrying(method, path, payload === undefined ? undefined : JSON.stringify(payload));
+    const text = await response.text();
+    return text ? JSON.parse(text) : {};
+  }
+
+  // --------------------------------------------------------------------- health
+
+  async health(): Promise<t.Health> {
+    const health = t.Health.decode(await this.json("GET", "/v1/health"));
+    if (health.proto < SUPPORTED_PROTO[0] || health.proto > SUPPORTED_PROTO[1]) {
+      throw new ProtocolMismatch(health.proto, SUPPORTED_PROTO);
+    }
+    return health;
+  }
+
+  /** Check that the API answers: the VM started, and this caller is served. */
+  async ping(): Promise<void> {
+    await this.json("GET", "/v1/ping");
+  }
+
+  /** Wait until the daemon reports ready and serves this caller. */
+  async waitReady(timeoutMs = 120_000): Promise<t.Health> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      try {
+        const health = await this.health();
+        if (health.state === t.DaemonState.READY) {
+          await this.ping();
+          return health;
+        }
+      } catch (e) {
+        if (!(e instanceof LmvError) || !e.retryable) throw e;
+      }
+      if (Date.now() >= deadline) throw new InvalidError("the daemon did not report ready in time");
+      await sleep(500);
+    }
+  }
+
+  // ----------------------------------------------------------------------- exec
+
+  /** Start an exec. Safe to retry: the same id with the same request is the same exec. */
+  async execStart(request: t.ExecStartRequest): Promise<t.ExecInfo> {
+    return t.ExecInfo.decode(await this.json("POST", "/v1/exec", t.ExecStartRequest.encode(request)));
+  }
+
+  async execGet(execId: string): Promise<t.ExecInfo> {
+    return t.ExecInfo.decode(await this.json("GET", `/v1/exec/${quote(execId)}`));
+  }
+
+  async execList(): Promise<t.ExecInfo[]> {
+    return t.ExecList.decode(await this.json("GET", "/v1/exec")).execs ?? [];
+  }
+
+  async execSignal(execId: string, sig: string): Promise<t.ExecInfo> {
+    return t.ExecInfo.decode(await this.json("POST", `/v1/exec/${quote(execId)}/signal`, { sig }));
+  }
+
+  async execKill(execId: string): Promise<t.ExecInfo> {
+    return t.ExecInfo.decode(await this.json("POST", `/v1/exec/${quote(execId)}/kill`));
+  }
+
+  async execAck(execId: string): Promise<void> {
+    await this.json("POST", `/v1/exec/${quote(execId)}/ack`);
+  }
+
+  async execStream(execId: string, offsets: Offsets = { stdout: 0, stderr: 0 }): Promise<ExecStream> {
+    const path = `/v1/exec/${quote(execId)}/stream?stdout=${offsets.stdout}&stderr=${offsets.stderr}`;
+    return new ExecStream(await this.websocket(path), offsets);
+  }
+
+  execFollow(execId: string): ExecFollower {
+    return new ExecFollower(this, execId);
+  }
+
+  /** Run a command to its end and resolve with its status and output. Output also goes to the
+   * callbacks as it arrives. The exec is acknowledged afterwards, so it does not linger. */
+  async run(argv: string[], options: RunOptions = {}): Promise<CommandResult> {
+    const execId = "js-" + randomBytes(6).toString("hex");
+    await this.execStart({
+      id: execId,
+      argv: [...argv],
+      cwd: options.cwd ?? null,
+      env: { ...(options.env ?? {}) },
+      inherit_image_env: options.inheritImageEnv ?? false,
+      user: options.user ?? null,
+      stdin: options.stdin !== undefined,
+      timeout_sec: options.timeout ?? null,
+    });
+    const follower = this.execFollow(execId);
+    if (options.stdin !== undefined) {
+      const stream = await follower.stream();
+      for (let i = 0; i < options.stdin.length; i += STDIN_CHUNK) {
+        await stream.sendStdin(options.stdin.subarray(i, i + STDIN_CHUNK));
+      }
+      await stream.closeStdin();
+    }
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    for await (const event of follower) {
+      if (event.type === "stdout") {
+        out.push(event.data);
+        await options.onStdout?.(event.data);
+      } else if (event.type === "stderr") {
+        err.push(event.data);
+        await options.onStderr?.(event.data);
+      } else if (event.type === "exit") {
+        await this.execAck(execId).catch(() => undefined);
+        return { exitCode: exitStatus(event.result), stdout: Buffer.concat(out), stderr: Buffer.concat(err), result: event.result };
+      }
+    }
+    throw new InvalidError("the exec stream ended without a result");
+  }
+
+  // ------------------------------------------------------------------------- fs
+
+  async stat(path: string): Promise<t.FsStat> {
+    return t.FsStat.decode(await this.json("GET", `/v1/fs/stat?path=${quote(path)}`));
+  }
+
+  /** A file's length (from Content-Length) and its bytes, in chunks (`for await`). */
+  async download(path: string): Promise<{ length: number | null; body: AsyncIterable<Uint8Array> }> {
+    const response = await this.retrying("GET", `/v1/fs/file?path=${quote(path)}`);
+    const length = response.headers.get("content-length");
+    return { length: length === null ? null : Number(length), body: chunks(response) };
+  }
+
+  async readFile(path: string): Promise<Buffer> {
+    const response = await this.retrying("GET", `/v1/fs/file?path=${quote(path)}`);
+    return Buffer.from(await response.arrayBuffer());
+  }
+
+  /** Write a file atomically. `data` is bytes, text, or a stream of bytes (sent chunked, and
+   * not retried). */
+  async upload(path: string, data: Body, options: WriteOptions = {}): Promise<t.FsWriteResult> {
+    let query = `/v1/fs/file?path=${quote(path)}`;
+    if (options.mode !== undefined) query += `&mode=${options.mode.toString(8).padStart(4, "0")}`;
+    if (options.mkdirs) query += "&mkdirs=1";
+    if (options.user !== undefined) query += `&user=${quote(options.user)}`;
+    const response = await this.put(query, data);
+    return t.FsWriteResult.decode(await response.json());
+  }
+
+  /** Extract an uncompressed tar stream under the directory `path`. */
+  async tarUpload(path: string, data: Body, options: { mkdirs?: boolean; user?: string } = {}): Promise<t.FsTarResult> {
+    let query = `/v1/fs/tar?path=${quote(path)}`;
+    if (options.mkdirs) query += "&mkdirs=1";
+    if (options.user !== undefined) query += `&user=${quote(options.user)}`;
+    const response = await this.put(query, data);
+    return t.FsTarResult.decode(await response.json());
+  }
+
+  /** A tar of `path` (`for await`): a directory's contents, or a single file under its base name. */
+  async *tarDownload(path: string): AsyncIterable<Uint8Array> {
+    const response = await this.retrying("GET", `/v1/fs/tar?path=${quote(path)}`);
+    yield* chunks(response);
+  }
+
+  private put(query: string, data: Body): Promise<Response> {
+    if (typeof data === "string" || data instanceof Uint8Array) return this.retrying("PUT", query, data);
+    return this.send("PUT", query, data, { timed: false });
+  }
+
+  // ------------------------------------------------------------------------ tcp
+
+  /** A tunnel to 127.0.0.1:port inside the guest. */
+  async tcpOpen(port: number): Promise<Tunnel> {
+    return new Tunnel(await this.websocket(`/v1/tcp?port=${Math.trunc(port)}`));
+  }
+
+  /** Listen on 127.0.0.1:localPort (0 picks one) and forward to remotePort in the VM. */
+  forward(remotePort: number, localPort = 0): Promise<PortForward> {
+    return PortForward.start(this, remotePort, localPort);
+  }
+
+  // ------------------------------------------------------------------ websockets
+
+  private async websocket(path: string): Promise<Inbox> {
+    const scheme = this.baseUrl.startsWith("https://") ? "wss" : "ws";
+    const url = `${scheme}://${this.baseUrl.split("://", 2)[1]}${path}`;
+    let fresh = false;
+    for (;;) {
+      const headers = await this.headers(fresh);
+      // The platform also takes its token as WebSocket subprotocols (TEST-PLAN T1).
+      const protocols =
+        this.auth === undefined
+          ? undefined
+          : [`lambda-microvms.authentication.${headers["X-aws-proxy-auth"]}`, "lambda-microvms", `lambda-microvms.port.${this.port}`];
+      try {
+        // The platform answers with one of the offered subprotocols (measured 2026-12-10), as
+        // `ws` requires.
+        return await openSocket(url, protocols, headers);
+      } catch (e) {
+        if (e instanceof HttpError && e.status === 403 && !fresh && this.auth !== undefined) {
+          fresh = true;
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
+}
+
+async function* chunks(response: Response): AsyncIterable<Uint8Array> {
+  if (response.body === null) return;
+  try {
+    for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) yield chunk;
+  } catch (e) {
+    // The daemon aborts the body on a failure after it started.
+    throw new TransportError(`the stream broke: ${e instanceof Error ? e.message : String(e)}`, { cause: e });
+  }
+}

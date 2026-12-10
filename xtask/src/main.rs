@@ -1,5 +1,6 @@
 //! `cargo xtask schema [--check]`: write or verify `schema/<Type>.schema.json`.
-//! `cargo xtask types [--check]`: write or verify the SDKs' generated types (`types.rs`).
+//! `cargo xtask types [--check]`: write or verify the SDKs' generated types (`types.rs`), for
+//! Python and TypeScript.
 //!
 //! The schemas are generated from the types in `lambda-microvm-proto` and committed.
 //! `--check` fails when a committed file differs from what the types produce, so a type
@@ -75,43 +76,58 @@ fn write() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The Python SDK's generated types, from the same schemas `schema` writes.
-fn python_types_path() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("sdks/python/src/lambda_microvms/_types.py")
-}
+/// The SDKs' generated type files, from the same schemas `schema` writes, relative to the repo.
+const TYPE_FILES: [(&str, Generator); 2] = [
+    ("sdks/python/src/lambda_microvms/_types.py", types::python),
+    ("sdks/node/src/types.ts", types::typescript),
+];
+
+type Generator = fn(&std::collections::BTreeMap<String, types::Def>) -> Result<String, String>;
 
 fn types(check_only: bool) -> ExitCode {
     let schemas = schemas();
-    let text = match types::collect(&schemas).and_then(|defs| types::python(&defs)) {
-        Ok(t) => t,
+    let defs = match types::collect(&schemas) {
+        Ok(d) => d,
         Err(e) => {
-            eprintln!("cannot generate the SDK types: {e}");
+            eprintln!("cannot read the schemas: {e}");
             return ExitCode::FAILURE;
         }
     };
-    let path = python_types_path();
-    if check_only {
-        return match std::fs::read_to_string(&path) {
-            Ok(on_disk) if on_disk == text => {
-                println!("SDK types are up to date");
-                ExitCode::SUCCESS
-            }
-            _ => {
-                eprintln!(
-                    "{} differs from the schemas; run `cargo xtask types` and commit the result",
-                    path.display()
-                );
-                ExitCode::FAILURE
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut failed = false;
+    for (relative, generate) in TYPE_FILES {
+        let path = root.join(relative);
+        let text = match generate(&defs) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("cannot generate {relative}: {e}");
+                failed = true;
+                continue;
             }
         };
+        if check_only {
+            match std::fs::read_to_string(&path) {
+                Ok(on_disk) if on_disk == text => {}
+                _ => {
+                    eprintln!(
+                        "{relative} differs from the schemas; run `cargo xtask types` and commit the result"
+                    );
+                    failed = true;
+                }
+            }
+        } else if let Err(err) = std::fs::write(&path, text) {
+            eprintln!("cannot write {}: {err}", path.display());
+            failed = true;
+        } else {
+            println!("wrote {relative}");
+        }
     }
-    if let Err(err) = std::fs::write(&path, text) {
-        eprintln!("cannot write {}: {err}", path.display());
+    if failed {
         return ExitCode::FAILURE;
     }
-    println!("wrote {}", path.display());
+    if check_only {
+        println!("SDK types are up to date");
+    }
     ExitCode::SUCCESS
 }
 

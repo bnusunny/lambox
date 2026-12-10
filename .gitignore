@@ -6,3 +6,5 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 /image/probe/dist/
+node_modules/
+/sdks/node/dist/
