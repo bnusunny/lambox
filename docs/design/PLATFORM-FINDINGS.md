@@ -146,6 +146,18 @@ An image built `FROM public.ecr.aws/lambda/microvms:al2023-minimal` with `COPY -
 ### T16: registry pulls. Partly done.
 Four builds started together from the public Lambda base image all reached `CREATED`, as did the eight variant builds started in one batch. Not tested: zstd layers and a private ECR repository. Both need ECR permissions on the build role, which is an IAM change for the account owner.
 
+## lmv-init in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-smoke-arm64` (`image/probe/variants/init/Dockerfile`): `lmv-init` is the entrypoint and owns the hook port 9100, and the probe runs as the app on 9101 with `LMV_INIT_APP_HOOK_PORT=9101`. Driver: `python -m lmv_probe_driver.init_smoke`. Two runs, same result.
+
+- The build passed, so the platform's `/ready` and `/validate` went through the daemon. The build log shows both processes started.
+- The VM started with a bootstrap envelope as `runHookPayload` and was `RUNNING` 1.3 to 2.4 s after `RunMicrovm`.
+- Through the endpoint on port 9100: `/v1/health` 200 with `state` `ready`. `/v1/ping` returned 200 with the right bearer token and 401 `E_UNAUTHORIZED` with a wrong token or none. So the ingress proxy passes `Authorization` through on plain HTTP and keeps its own `X-aws-proxy-auth` separate.
+- A second `/run` sent from outside with another token (a token covering the hook port can do this, T23) got 409, and the original token kept working.
+- Suspend, then resume: `SUSPENDED`, then `RUNNING`; health then reported `resumed: true` and the token still worked.
+- What the app received, in order: `ready` (during the build, so it is in the snapshot), `run` with body `{"microvmId":"...","runHookPayload":"tenant-42"}` (the customer's part of the envelope, unwrapped), `suspend`, `resume`. The platform's suspend and resume bodies are empty. `validate` did not appear in the app's record. It passed (the build succeeded), so it probably ran against a VM other than the one the snapshot came from. Not confirmed.
+- Terminate: `TERMINATED`.
+- Latency through the endpoint: 15 to 32 ms per request.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
