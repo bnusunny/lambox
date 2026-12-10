@@ -217,8 +217,11 @@ def test_async_microvms_runs_waits_and_terminates():
     vms = AsyncMicrovms(client)
 
     async def go():
-        started = await vms.run("img", app_payload="hi", wait=False)
+        await vms.run("img", wait=False)
+        assert "executionRoleArn" not in client.calls[-1][1], "no role unless one is given"
+        started = await vms.run("img", app_payload="hi", wait=False, execution_role="arn:aws:iam::1:role/r")
         assert started.image_arn.endswith(":img")
+        assert client.calls[-1][1]["executionRoleArn"] == "arn:aws:iam::1:role/r"
         info = await vms.wait(started.microvm_id, ["RUNNING"], timeout=30)
         with pytest.raises(InvalidError, match="terminated"):
             await vms.wait("gone", ["RUNNING"], timeout=30)
@@ -229,5 +232,5 @@ def test_async_microvms_runs_waits_and_terminates():
     info, d = run(go())
     assert info.state == "RUNNING" and client.polls >= 3
     assert d.sync.base_url == "https://vm.example"
-    assert client.calls[0][1]["runHookPayload"] == "hi"
+    assert client.calls[1][1]["runHookPayload"] == "hi"
     assert client.calls[-1] == ("terminate", "microvm-1")

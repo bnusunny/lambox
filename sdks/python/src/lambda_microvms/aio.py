@@ -499,6 +499,7 @@ class AsyncMicrovms:
         auto_resume: bool = True,
         max_duration_seconds: int = 3600,
         egress_connectors: Sequence[str] = (),
+        execution_role: Optional[str] = None,
         wait: bool = True,
         timeout: float = 300.0,
     ) -> Started:
@@ -507,7 +508,8 @@ class AsyncMicrovms:
         started = await _to_thread(functools.partial(
             self.sync.run, image, app_payload=app_payload, max_idle_seconds=max_idle_seconds,
             suspended_seconds=suspended_seconds, auto_resume=auto_resume,
-            max_duration_seconds=max_duration_seconds, egress_connectors=egress_connectors, wait=False,
+            max_duration_seconds=max_duration_seconds, egress_connectors=egress_connectors,
+            execution_role=execution_role, wait=False,
         ))
         if wait:
             await self.wait(started.microvm_id, ["RUNNING"], timeout)

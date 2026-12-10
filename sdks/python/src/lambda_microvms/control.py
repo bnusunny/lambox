@@ -85,11 +85,15 @@ class Microvms:
         auto_resume: bool = True,
         max_duration_seconds: int = 3600,
         egress_connectors: Sequence[str] = (),
+        execution_role: Optional[str] = None,
         wait: bool = True,
         timeout: float = 300.0,
     ) -> Started:
         """Start a VM. `app_payload` is the run-hook payload, delivered to the app unchanged.
-        With `wait`, return once the VM is running and its daemon is ready."""
+        `execution_role` is the ARN of the IAM role the VM runs as; its credentials reach the
+        guest through the metadata service, and without one the VM has no AWS access and no
+        runtime logs. The caller needs `iam:PassRole` on it. With `wait`, return once the VM is
+        running and its daemon is ready."""
         if app_payload is not None and len(app_payload.encode()) > RUN_HOOK_PAYLOAD_MAX:
             raise InvalidError(f"the run hook payload is {len(app_payload.encode())} bytes; the platform accepts {RUN_HOOK_PAYLOAD_MAX}")
         kwargs = {
@@ -108,6 +112,8 @@ class Microvms:
             kwargs["runHookPayload"] = app_payload
         if egress_connectors:
             kwargs["egressNetworkConnectors"] = list(egress_connectors)
+        if execution_role is not None:
+            kwargs["executionRoleArn"] = execution_role
         out = self._call("run_microvm", **kwargs)
         started = Started(out["microvmId"], out["endpoint"], kwargs["imageIdentifier"])
         if wait:

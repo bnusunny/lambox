@@ -310,6 +310,19 @@ Meaning for the design: three fences work in a privileged VM: uid policy routing
 - BPF also refuses at connect time, so a call fails at once rather than timing out.
 - Per-session egress policy (allow lists, the functions socket only) fits BPF: one cgroup per session, each with its own program.
 
+## The execution role in the guest: 2026-12-10. Mostly answered.
+`tools/e2e/role_probe.py lmv-init-priv2-arm64 --role arn:aws:iam::048972532408:role/lmv-probe-exec-role`, one privileged VM. The role (`image/probe/iam/create-exec-role.sh`) trusts `lambda.amazonaws.com` and may only write runtime logs. `Microvms.run(execution_role=...)` passes `executionRoleArn`, and `GetMicrovm` reported it back. The driver printed field names and timestamps only, never key values.
+
+- **Where the credentials are.** `GET /latest/meta-data/iam/security-credentials/` (IMDSv2) lists one role named `execution_role`. That is a fixed name, not the IAM role's. The document has the EC2 shape: `Code` `Success`, `Type` `AWS-HMAC`, `LastUpdated`, `AccessKeyId`, `SecretAccessKey`, `Token` and `Expiration`. So any AWS SDK's IMDS credential provider finds them. `lmv-init`'s environment still holds no credential variables.
+- **Lifetime.** `LastUpdated` 14:04:34Z, `Expiration` 14:59:34Z: 55 minutes. A suspend and resume a few minutes later left both unchanged. When the platform refreshes them was not observed; that needs a VM kept past `Expiration`.
+- **Identity.** `GetCallerIdentity`, signed in the guest with `curl --aws-sigv4`, returned `arn:aws:sts::048972532408:assumed-role/lmv-probe-exec-role/Lambda-microvmsExecutor-microvm-e5509ee4-10ed-39ad-b8ff-621530cb`. The role session name is `Lambda-microvmsExecutor-` plus the MicroVM id, cut off at the 64-character session-name limit (the last 4 hex digits of `...621530cbc43c` are gone). The same identity came back after the resume. Meaning: a function behind an `AWS_IAM` function URL, or anything reading CloudTrail, can tell which VM called it from the session name, and the guest cannot forge it. Matching has to use the truncated id, 28 hex digits.
+- **Fences with real credentials.**
+  - With the nft fence, root read the credentials and `nobody` timed out at the token.
+  - Root inside the BPF-fenced cgroup was refused at connect.
+  - With the routing fence, `nobody` was refused, and still was after the resume.
+- **Runtime logs are unaffected.** Markers written to `lmv-init`'s stdout with no fence, with the nft fence, with the routing fence and after the resume all reached CloudWatch, in group `/aws/lambda-microvms/<image name>` and stream `<date>[<version>]<microvm id>`. Log delivery does not go through the guest network path the fences change. KeplerPlatformDocs describes it as FluxPump over vsock, with its own credentials.
+- **No IPv6 metadata address.** A token `PUT` to `fd00:ec2::254` fails (exit 7). The guest has no route for it, so the IPv4 fences cover the service.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
