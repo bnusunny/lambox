@@ -1,0 +1,13 @@
+{
+  "type": "ExecList",
+  "cases": [
+    {"name": "empty", "valid": true,
+     "value": {"execs": []}},
+    {"name": "one-running-with-argv", "valid": true,
+     "value": {"execs": [{"id": "a", "state": "running", "started_at": "2026-12-10T06:00:00Z", "argv": ["/bin/sh", "-c", "make"]}]}},
+    {"name": "missing-execs", "valid": false,
+     "value": {}},
+    {"name": "argv-not-strings", "valid": false,
+     "value": {"execs": [{"id": "a", "state": "running", "argv": [1]}]}}
+  ]
+}

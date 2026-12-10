@@ -45,6 +45,8 @@ pub struct Boot {
     /// The first `/run` finished and the app's hook, if any, accepted it.
     pub ready: bool,
     pub failed: Option<RunFailure>,
+    /// Running execs allowed, from the bootstrap envelope's limits.
+    pub exec_max: Option<u32>,
 }
 
 #[derive(Debug, Default)]
@@ -71,6 +73,7 @@ pub struct Shared {
     pub run_gate: AsyncMutex<()>,
     pub lifecycle: Mutex<Lifecycle>,
     pub app: Mutex<AppStatus>,
+    pub execs: crate::exec::Registry,
 }
 
 impl Shared {
@@ -81,6 +84,7 @@ impl Shared {
             run_gate: AsyncMutex::new(()),
             lifecycle: Mutex::new(Lifecycle::default()),
             app: Mutex::new(AppStatus::default()),
+            execs: crate::exec::Registry::new(),
         }
     }
 

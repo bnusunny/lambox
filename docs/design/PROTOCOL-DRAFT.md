@@ -90,7 +90,10 @@ Codes are stable strings. HTTP status classes: 400 invalid request, 401 bad toke
 
 - `id` is client-chosen. Same `id` with an identical request returns the existing exec (200). Same `id` with a different request returns 409. This makes a retry after an uncertain start safe.
 - `argv` is explicit. The CLI wraps a shell string itself. The daemon never invokes a shell on its own.
-- The child starts in a new process group with an **empty environment** plus `env` (and the image `ENV` snapshot when `inherit_image_env` is true). The daemon token is never in any child environment. For a named user, `HOME`, `USER` and `LOGNAME` come from `/etc/passwd`. A user with no passwd row is refused rather than falling back to root.
+- The child starts in a new process group with an **empty environment** plus `env` (and the image `ENV` snapshot when `inherit_image_env` is true). The daemon token is never in any child environment. For a named user, `HOME`, `USER` and `LOGNAME` come from `/etc/passwd`. A user with no passwd row is refused rather than falling back to root. `user` and `group` take a name or a numeric id that has a row. Switching user drops the supplementary groups. When the resulting environment has no `PATH`, the daemon sets `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and a bare program name in `argv[0]` is resolved with the exec's `PATH`, not the daemon's.
+- `cwd` must be an existing directory. Without it the exec starts in the user's home if that exists, else `/`.
+- A start that fails (no such program, directory, user or group, or the daemon is not root and is asked to switch user) returns 400 `E_EXEC_START` and records nothing, so the same `id` can be used again. A malformed request or `id` returns 400 `E_BAD_REQUEST`. `id` is 1 to 128 characters of `A-Z a-z 0-9 - _ .`.
+- While the VM is suspending, a start returns 503 `E_NOT_READY` (retryable).
 - Without `user`, the daemon runs the exec as the image's configured default user (`LMV_INIT_DEFAULT_USER`), and as root only if the image sets none. The default is recorded at image build time in a root-owned file.
 - `timeout_sec` is enforced by the daemon, so a client disconnect does not leave an unbounded process.
 - Response 201: `{"id":"...","state":"running","started_at":"..."}`.
@@ -120,11 +123,13 @@ Codes are stable strings. HTTP status classes: 400 invalid request, 401 bad toke
 - The CLI forwards the remote exit code. A signaled exit maps to `128 + signal`. A timeout maps to 124 and a daemon-side kill to 137, documented, not inferred from the signal.
 
 ### Ack and retention
-`POST /v1/exec/{id}/ack` releases the buffers. Un-acked finished execs are kept for a retention window (default 10 minutes, at most 64 execs), then evicted, oldest first. `GET` on an evicted id returns 404 `E_EXEC_EVICTED`.
+`POST /v1/exec/{id}/ack` releases the buffers and returns 204. Acking a running exec returns 409 `E_EXEC_CONFLICT`. Un-acked finished execs are kept for a retention window (default 10 minutes, at most 64 execs), then evicted, oldest first. `GET` on an evicted id returns 404 `E_EXEC_EVICTED`, and on an acked or unknown id 404 `E_EXEC_NOT_FOUND`.
 
 ### Control
-- `POST /v1/exec/{id}/signal` `{"sig":"TERM"}` signals the process group. `kill` sends TERM, waits `kill_grace_sec`, then KILL.
-- `GET /v1/exec` lists execs (id, state, argv summary, start time).
+- `POST /v1/exec/{id}/signal` `{"sig":"TERM"}` signals the process group and returns the exec's info. Accepted names: `HUP INT QUIT KILL USR1 USR2 TERM CONT STOP WINCH`, with or without `SIG`. A finished exec returns 409 `E_EXEC_CONFLICT`, because its process group id may have been reused.
+- `POST /v1/exec/{id}/kill` sends TERM, waits `kill_grace_sec` (default 5), then KILL, and returns 202. The result kind is `killed`, and `signal` names the signal that ended it. The timeout does the same with kind `timeout`.
+- After the process exits, the daemon waits up to 2 s for its stdout and stderr to close before it records the result. A background child that keeps a pipe open loses output written after that.
+- `GET /v1/exec` returns `{"execs":[...]}`: each entry is the exec's info plus its `argv`.
 - Admission: at most `exec_max` running execs (default 16). Beyond that, 429 `E_EXEC_LIMIT`, retryable.
 
 ## 7. Files

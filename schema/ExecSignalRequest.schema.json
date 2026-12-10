@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecSignalRequest",
+  "description": "Body of `POST /v1/exec/{id}/signal`.",
+  "type": "object",
+  "properties": {
+    "sig": {
+      "description": "Signal name without the `SIG` prefix: one of HUP, INT, QUIT, KILL, USR1, USR2, TERM,\nCONT, STOP, WINCH.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "sig"
+  ]
+}

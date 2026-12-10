@@ -59,6 +59,17 @@ pub enum ErrorCode {
     /// The VM has not been bootstrapped by a `/run` yet. HTTP 503, retryable.
     #[serde(rename = "E_NOT_READY")]
     NotReady,
+    /// The request is malformed or names something the daemon does not support. HTTP 400.
+    #[serde(rename = "E_BAD_REQUEST")]
+    BadRequest,
+    /// An exec with this id exists with a different request, or the operation needs a
+    /// finished exec. HTTP 409.
+    #[serde(rename = "E_EXEC_CONFLICT")]
+    ExecConflict,
+    /// The exec could not be started: no such program, directory or user. HTTP 400.
+    /// Nothing is recorded, so the same id may be used again.
+    #[serde(rename = "E_EXEC_START")]
+    ExecStart,
     #[serde(rename = "E_EXEC_NOT_FOUND")]
     ExecNotFound,
     #[serde(rename = "E_EXEC_EVICTED")]
@@ -170,6 +181,23 @@ pub struct ExecInfo {
     pub started_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<ExecResult>,
+    /// The program and arguments, as started. Present in `GET /v1/exec` listings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub argv: Vec<String>,
+}
+
+/// Body of `GET /v1/exec`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecList {
+    pub execs: Vec<ExecInfo>,
+}
+
+/// Body of `POST /v1/exec/{id}/signal`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ExecSignalRequest {
+    /// Signal name without the `SIG` prefix: one of HUP, INT, QUIT, KILL, USR1, USR2, TERM,
+    /// CONT, STOP, WINCH.
+    pub sig: String,
 }
 
 #[cfg(test)]

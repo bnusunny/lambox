@@ -4,6 +4,13 @@
   "description": "Body of `GET /v1/exec/{id}`.",
   "type": "object",
   "properties": {
+    "argv": {
+      "description": "The program and arguments, as started. Present in `GET /v1/exec` listings.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "id": {
       "type": "string"
     },

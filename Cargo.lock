@@ -721,12 +721,14 @@ name = "lmv-init"
 version = "0.0.1"
 dependencies = [
  "axum",
+ "futures-util",
  "lambda-microvm-proto",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

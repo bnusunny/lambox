@@ -158,6 +158,21 @@ Image `lmv-init-smoke-arm64` (`image/probe/variants/init/Dockerfile`): `lmv-init
 - Terminate: `TERMINATED`.
 - Latency through the endpoint: 15 to 32 ms per request.
 
+## lmv-init exec in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-exec-arm64` (same Dockerfile as the smoke image, with exec built in). Driver: `python -m lmv_probe_driver.init_exec`. One run, one VM, everything through the platform endpoint on port 9100 with the bearer token. The WebSocket upgrades offered the platform's authentication subprotocols and the `Authorization` header together.
+
+| Check | Result |
+|---|---|
+| `sh -c` with output on both channels and `exit 7` | stdout `aarch64`, uid `0`, `/proc/1/comm` is `lmv-init`; stderr separate; exit event `exited`, code 7 |
+| stdin through channel 4, then `stdin_close` | `cat` echoed the 21 bytes and exited 0 |
+| 8 MiB from `/dev/urandom` | all 8,388,608 bytes arrived, not truncated, 0.11 s to read the stream (about 73 MiB/s; the output was mostly buffered by the time the stream opened, so this is delivery from the ring) |
+| Reconnect with `?stdout=6` after the exec finished | got exactly the bytes from offset 6 and the exit event again |
+| `timeout_sec: 2` on `sleep 60` | kind `timeout`, signal `TERM`, stream ended 2.0 s after it opened |
+| `user: nobody` | `uid=65534(nobody) gid=65534(nobody) groups=65534(nobody)`: the switch works and root's groups are dropped |
+| `sleep 600` across suspend and resume | still `running` after `RUNNING` again; then `kill` ended it with kind `killed` |
+
+Meaning for the design: an exec survives a suspend and resume with its process and buffers intact, so the CLI can reattach after a resume instead of failing the command. The first stream took 1.4 s end to end, most of it the first WebSocket connection through the endpoint; later ones took 0.02 to 0.03 s.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.

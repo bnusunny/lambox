@@ -220,6 +220,7 @@ async fn run(shared: &Shared, body: &[u8]) -> Response {
             }
             None => {
                 boot.token_sha256 = Some(envelope.token_sha256.clone());
+                boot.exec_max = envelope.limits.as_ref().and_then(|l| l.exec_max);
                 boot.microvm_id = platform.microvm_id.clone();
             }
         }
@@ -290,6 +291,7 @@ async fn terminate(shared: &Shared, body: &[u8]) -> Response {
     shared.lifecycle.lock().expect("lifecycle lock").terminating = true;
     let outcome = forward_to_app(shared, "terminate", body, true).await;
     supervisor::terminate_app_group(shared);
+    shared.execs.signal_all(rustix::process::Signal::TERM);
     match outcome {
         Ok(()) => respond(200, "ok"),
         Err((status, why)) => respond(status, why),

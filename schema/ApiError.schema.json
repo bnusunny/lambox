@@ -42,6 +42,21 @@
           "description": "The VM has not been bootstrapped by a `/run` yet. HTTP 503, retryable.",
           "type": "string",
           "const": "E_NOT_READY"
+        },
+        {
+          "description": "The request is malformed or names something the daemon does not support. HTTP 400.",
+          "type": "string",
+          "const": "E_BAD_REQUEST"
+        },
+        {
+          "description": "An exec with this id exists with a different request, or the operation needs a\nfinished exec. HTTP 409.",
+          "type": "string",
+          "const": "E_EXEC_CONFLICT"
+        },
+        {
+          "description": "The exec could not be started: no such program, directory or user. HTTP 400.\nNothing is recorded, so the same id may be used again.",
+          "type": "string",
+          "const": "E_EXEC_START"
         }
       ]
     }

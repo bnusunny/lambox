@@ -39,6 +39,10 @@ pub struct Config {
     pub hook_timeout: Duration,
     /// The app's command line. Empty means a sandbox with no app.
     pub app_argv: Vec<String>,
+    /// User for execs that name none. Unset means the daemon's own user.
+    pub default_user: Option<String>,
+    /// Output kept per exec and per channel, in bytes.
+    pub exec_ring_bytes: usize,
 }
 
 impl Default for Config {
@@ -52,6 +56,8 @@ impl Default for Config {
             on_child_exit: OnChildExit::Exit,
             hook_timeout: Duration::from_secs(50),
             app_argv: Vec::new(),
+            default_user: None,
+            exec_ring_bytes: 8 * 1024 * 1024,
         }
     }
 }
@@ -109,6 +115,15 @@ impl Config {
                     ));
                 }
             };
+        }
+        if let Some(v) = get("DEFAULT_USER") {
+            config.default_user = Some(v).filter(|u| !u.is_empty());
+        }
+        if let Some(v) = get("EXEC_RING_BYTES") {
+            config.exec_ring_bytes = number("EXEC_RING_BYTES", &v)?;
+            if config.exec_ring_bytes == 0 {
+                return Err(format!("{ENV_PREFIX}EXEC_RING_BYTES must be above 0"));
+            }
         }
         if let Some(v) = get("HOOK_TIMEOUT_SEC") {
             config.hook_timeout = Duration::from_secs(number("HOOK_TIMEOUT_SEC", &v)?);

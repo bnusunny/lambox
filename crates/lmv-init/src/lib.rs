@@ -5,11 +5,14 @@
 //! Exec, files and TCP forwarding come later.
 
 pub mod config;
+pub mod exec;
 pub mod forward;
 pub mod hooks;
 pub mod reaper;
+pub mod ring;
 pub mod state;
 pub mod supervisor;
+pub mod users;
 
 use std::sync::Arc;
 
@@ -26,7 +29,7 @@ use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
 use crate::state::{Shared, TokenCheck};
 
-pub const FEATURES: &[&str] = &[];
+pub const FEATURES: &[&str] = &["exec"];
 
 pub fn version_line() -> String {
     format!(
@@ -35,7 +38,12 @@ pub fn version_line() -> String {
     )
 }
 
-fn api_error(status: StatusCode, code: ErrorCode, message: &str, retryable: bool) -> Response {
+pub(crate) fn api_error(
+    status: StatusCode,
+    code: ErrorCode,
+    message: &str,
+    retryable: bool,
+) -> Response {
     (
         status,
         Json(ApiError {
@@ -102,13 +110,18 @@ async fn ping() -> Json<serde_json::Value> {
 }
 
 pub fn router(shared: Arc<Shared>) -> Router {
-    let authed =
-        Router::new()
-            .route("/v1/ping", get(ping))
-            .route_layer(middleware::from_fn_with_state(
-                shared.clone(),
-                require_token,
-            ));
+    let authed = Router::new()
+        .route("/v1/ping", get(ping))
+        .route("/v1/exec", post(exec::start).get(exec::list))
+        .route("/v1/exec/{id}", get(exec::get))
+        .route("/v1/exec/{id}/stream", get(exec::stream))
+        .route("/v1/exec/{id}/signal", post(exec::signal))
+        .route("/v1/exec/{id}/kill", post(exec::kill))
+        .route("/v1/exec/{id}/ack", post(exec::ack))
+        .route_layer(middleware::from_fn_with_state(
+            shared.clone(),
+            require_token,
+        ));
     Router::new()
         .route("/v1/health", get(health))
         .route(
@@ -149,10 +162,10 @@ pub async fn run(args: Vec<String>) -> i32 {
     };
     let on_exit = config.on_child_exit;
     let shared = Arc::new(Shared::new(config));
-    let reaper = Reaper::new();
-    tokio::spawn(reaper.clone().run());
+    // Start the reaper before any child exists, so orphans are collected from the start.
+    let _ = Reaper::global();
 
-    let app = match supervisor::start_app(&shared, &reaper) {
+    let app = match supervisor::start_app(&shared) {
         Ok(app) => app,
         Err(message) => {
             eprintln!("lmv-init: {message}");

@@ -1,0 +1,11 @@
+{
+  "type": "ExecSignalRequest",
+  "cases": [
+    {"name": "term", "valid": true,
+     "value": {"sig": "TERM"}},
+    {"name": "missing-sig", "valid": false,
+     "value": {}},
+    {"name": "number-instead-of-name", "valid": false,
+     "value": {"sig": 15}}
+  ]
+}

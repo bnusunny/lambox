@@ -23,6 +23,8 @@ fn schemas() -> Vec<(&'static str, String)> {
         ("RunEnvelope", render::<proto::RunEnvelope>()),
         ("ExecStartRequest", render::<proto::ExecStartRequest>()),
         ("ExecInfo", render::<proto::ExecInfo>()),
+        ("ExecList", render::<proto::ExecList>()),
+        ("ExecSignalRequest", render::<proto::ExecSignalRequest>()),
     ]
 }
 

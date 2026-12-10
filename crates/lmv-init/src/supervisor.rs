@@ -22,7 +22,7 @@ pub struct App {
 }
 
 /// Start the app, if the image has a `CMD`. `Ok(None)` means a sandbox with no app.
-pub fn start_app(shared: &Shared, reaper: &Reaper) -> Result<Option<App>, String> {
+pub fn start_app(shared: &Shared) -> Result<Option<App>, String> {
     let argv = &shared.config.app_argv;
     let Some(program) = argv.first() else {
         return Ok(None);
@@ -43,7 +43,7 @@ pub fn start_app(shared: &Shared, reaper: &Reaper) -> Result<Option<App>, String
     let pid = child.id() as i32;
     // Dropping the handle neither kills nor waits: the reaper collects the status.
     drop(child);
-    let exit = reaper.register(pid);
+    let exit = Reaper::global().register(pid);
 
     let mut app = shared.app.lock().expect("app lock");
     app.started = true;

@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecList",
+  "description": "Body of `GET /v1/exec`.",
+  "type": "object",
+  "properties": {
+    "execs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ExecInfo"
+      }
+    }
+  },
+  "required": [
+    "execs"
+  ],
+  "$defs": {
+    "ExecInfo": {
+      "description": "Body of `GET /v1/exec/{id}`.",
+      "type": "object",
+      "properties": {
+        "argv": {
+          "description": "The program and arguments, as started. Present in `GET /v1/exec` listings.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "id": {
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ExecState"
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ]
+    },
+    "ExecResult": {
+      "description": "The result of a finished exec.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        },
+        "kind": {
+          "$ref": "#/$defs/ExecResultKind"
+        },
+        "signal": {
+          "description": "Signal name without the `SIG` prefix, for example `TERM`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stderr_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stdout_bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "kind",
+        "stdout_bytes",
+        "stderr_bytes"
+      ]
+    },
+    "ExecResultKind": {
+      "description": "How a finished exec ended.",
+      "type": "string",
+      "enum": [
+        "exited",
+        "signaled",
+        "timeout",
+        "killed"
+      ]
+    },
+    "ExecState": {
+      "description": "Coarse state of an exec.",
+      "type": "string",
+      "enum": [
+        "running",
+        "exited",
+        "failed"
+      ]
+    }
+  }
+}

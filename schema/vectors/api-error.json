@@ -9,6 +9,8 @@
      "value": {"code": "E_UNAUTHORIZED", "message": "missing or wrong bearer token", "retryable": false}},
     {"name": "not-ready", "valid": true,
      "value": {"code": "E_NOT_READY", "message": "not bootstrapped", "retryable": true}},
+    {"name": "exec-start", "valid": true,
+     "value": {"code": "E_EXEC_START", "message": "no such program", "retryable": false}},
     {"name": "unknown-code", "valid": false,
      "value": {"code": "E_NOPE", "message": "m", "retryable": false}},
     {"name": "missing-retryable", "valid": false,

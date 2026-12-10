@@ -2,16 +2,20 @@
 //!
 //! The daemon is the container's main process (PID 1 in the VM, measured in
 //! `PLATFORM-FINDINGS.md`, T8), so orphaned processes reparent to it and nobody else reaps
-//! them. One loop calls `wait` (pid -1, any child in any process group), so a child's status is never stolen by a
-//! second waiter. Code that starts a child registers its pid here and waits on the returned
-//! channel instead of calling `wait` itself.
+//! them. One thread calls `wait` (pid -1: any child in any process group), so a child's
+//! status is never stolen by a second waiter. `waitpid(None)` would be pid 0, the daemon's
+//! own process group, and would miss the app and every exec, which run in their own groups.
+//!
+//! Because `wait(-1)` takes every child of the process, there is exactly one reaper per
+//! process ([`Reaper::global`]). Code that starts a child registers its pid here and waits on
+//! the returned channel instead of calling `wait` itself.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
+use rustix::io::Errno;
 use rustix::process::{WaitOptions, wait};
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::oneshot;
 
 /// How a child ended.
@@ -35,18 +39,33 @@ impl ExitInfo {
 #[derive(Default)]
 struct Inner {
     waiters: HashMap<i32, oneshot::Sender<ExitInfo>>,
-    /// Children that ended before anyone registered for them.
+    /// Children that ended before anyone registered for them. Orphans that reparented to the
+    /// daemon also land here; the map is cleared of entries nobody will claim when it grows.
     early: HashMap<i32, ExitInfo>,
 }
+
+/// Unclaimed statuses kept at most. Past this, the oldest are irrelevant orphans.
+const EARLY_MAX: usize = 4096;
 
 #[derive(Default)]
 pub struct Reaper {
     inner: Mutex<Inner>,
+    /// Woken by `register`, so the thread can block while the daemon has no children.
+    has_children: Condvar,
 }
 
 impl Reaper {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+    /// The process's reaper. The first call starts its thread.
+    pub fn global() -> &'static Reaper {
+        static REAPER: OnceLock<&'static Reaper> = OnceLock::new();
+        REAPER.get_or_init(|| {
+            let reaper: &'static Reaper = Box::leak(Box::default());
+            std::thread::Builder::new()
+                .name("lmv-init-reaper".into())
+                .spawn(move || reaper.run())
+                .expect("start the reaper thread");
+            reaper
+        })
     }
 
     /// Ask to be told when `pid` ends. Safe to call after the child has already ended.
@@ -61,47 +80,46 @@ impl Reaper {
                 inner.waiters.insert(pid, tx);
             }
         }
+        drop(inner);
+        self.has_children.notify_all();
         rx
     }
 
-    /// Reap every child that has ended. Returns how many.
-    pub fn reap_ready(&self) -> usize {
-        let mut reaped = 0;
-        while let Ok(Some((pid, status))) = wait(WaitOptions::NOHANG) {
-            reaped += 1;
-            let info = ExitInfo {
-                code: status.exit_status(),
-                signal: status.terminating_signal(),
-            };
-            let raw = pid.as_raw_nonzero().get();
-            let mut inner = self.inner.lock().expect("reaper lock");
-            match inner.waiters.remove(&raw) {
-                Some(tx) => {
-                    let _ = tx.send(info);
+    fn deliver(&self, pid: i32, info: ExitInfo) {
+        let mut inner = self.inner.lock().expect("reaper lock");
+        match inner.waiters.remove(&pid) {
+            Some(tx) => {
+                let _ = tx.send(info);
+            }
+            None => {
+                if inner.early.len() >= EARLY_MAX {
+                    inner.early.clear();
                 }
-                None => {
-                    inner.early.insert(raw, info);
-                }
+                inner.early.insert(pid, info);
             }
         }
-        reaped
     }
 
-    /// Reap on every SIGCHLD, and once a second in case a signal was coalesced.
-    pub async fn run(self: Arc<Self>) {
-        let Ok(mut sigchld) = signal(SignalKind::child()) else {
-            eprintln!("lmv-init: cannot watch for SIGCHLD; polling instead");
-            loop {
-                self.reap_ready();
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        };
+    fn run(&self) {
         loop {
-            tokio::select! {
-                _ = sigchld.recv() => {}
-                () = tokio::time::sleep(Duration::from_secs(1)) => {}
+            match wait(WaitOptions::empty()) {
+                Ok(Some((pid, status))) => {
+                    let info = ExitInfo {
+                        code: status.exit_status(),
+                        signal: status.terminating_signal(),
+                    };
+                    self.deliver(pid.as_raw_nonzero().get(), info);
+                }
+                Ok(None) | Err(Errno::INTR) => {}
+                // No children right now. Sleep until a registration or a second passes (a
+                // child can be spawned and end before it is registered).
+                Err(_) => {
+                    let inner = self.inner.lock().expect("reaper lock");
+                    let _ = self
+                        .has_children
+                        .wait_timeout(inner, Duration::from_secs(1));
+                }
             }
-            self.reap_ready();
         }
     }
 }
@@ -141,7 +159,7 @@ mod tests {
     #[test]
     fn registering_after_the_child_ended_still_delivers_the_status() {
         let reaper = Reaper::default();
-        reaper.inner.lock().unwrap().early.insert(
+        reaper.deliver(
             42,
             ExitInfo {
                 code: Some(7),
@@ -150,5 +168,20 @@ mod tests {
         );
         let mut rx = reaper.register(42);
         assert_eq!(rx.try_recv().unwrap().code, Some(7));
+    }
+
+    #[test]
+    fn a_registered_waiter_gets_the_status_when_it_arrives() {
+        let reaper = Reaper::default();
+        let mut rx = reaper.register(43);
+        assert!(rx.try_recv().is_err());
+        reaper.deliver(
+            43,
+            ExitInfo {
+                code: None,
+                signal: Some(15),
+            },
+        );
+        assert_eq!(rx.try_recv().unwrap().signal, Some(15));
     }
 }
