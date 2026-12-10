@@ -25,7 +25,10 @@ The probe received the exact `Authorization` header sent on an upgrade made thro
 - Limit: 4096 bytes is accepted (the request reached the image lookup), and 4097 and 16384 are rejected by validation (`runHookPayload ... length less than or equal to ...`; the number was cut off in the message I kept). The AWS guide's 16 KB figure is wrong for this API version.
 - Shape: with a payload, the run hook's body is `{"microvmId":"<id>","runHookPayload":"<the string>"}`. Without a payload the body is `{"microvmId":"<id>"}`. So the VM learns its own id from the run hook.
 - Exposure: a marker payload did not appear in the `RunMicrovm` response or in `GetMicrovm`.
-- Not answered: CloudTrail. A lookup for `RunMicrovm` events returned nothing right after the run. Repeat after about 15 minutes.
+- CloudTrail, checked again 2026-12-10 (about 2 hours after the runs), `us-west-2`, event history (the `LookupEvents` API): the marker is not in any recorded event, but `RunMicrovm` is not recorded there at all. Counts for the window: `CreateMicrovmImage` 3, `GetMicrovmImage` 29, `GetMicrovm` 25, `ListMicrovmImageBuilds` 1, `ListMicrovms` 1, and zero for `RunMicrovm`, `TerminateMicrovm`, `SuspendMicrovm` and `ResumeMicrovm`, although this round made several of each. The account's only trail (`IsengardTrail-DO-NOT-DELETE`) logs management events and has no data-event selectors. So I cannot say whether `RunMicrovm` is classified as a data event (like Lambda `Invoke`) or is not logged. Whether its payload would be visible in a data-event record is therefore unanswered.
+- What CloudTrail does show for a related field: the `CreateMicrovmImage` record shows image environment variable names but masks the values (`LMV_PROBE_BIND` appears with the value `HIDDEN_DUE_TO_SECURITY_REASONS`). That suggests the service treats such values as sensitive in its logs. It does not tell us how it treats `runHookPayload`.
+- Consequence for the design: the hash-only bootstrap stays. It does not depend on the payload being hidden.
+- To answer it: enable MicroVM data events on a trail I own (a change to the account, not done here), or ask the MicroVMs team whether `RunMicrovm` is a data event and whether `runHookPayload` is masked.
 
 ### T3: transfer through the endpoint. Pass for the sizes tried.
 - Upload of 1 MiB and 10 MiB arrived intact (SHA-256 match) with `Content-Length` and with chunked encoding. The probe saw `Content-Length` for the first and `Transfer-Encoding: chunked` for the second, so the proxy did not rewrite either.
@@ -85,7 +88,7 @@ VMs 2 and 3 are separate VMs with the same process state, including a value that
 The process's monotonic clock did not count the time the snapshot was frozen: 65 s of wall-clock time after the recorded start, the monotonic uptime was 13.9 s. Timers in the daemon must not assume the two clocks agree.
 
 ## Repeat or extend next
-1. CloudTrail check for T2 after about 15 minutes.
+1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
 3. T9, T10, T12 (exit behavior, idle timer, a slow `/resume`).
 4. T13 from inside the guest, which needs the shell or an exec route.
