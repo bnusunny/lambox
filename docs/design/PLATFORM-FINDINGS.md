@@ -225,6 +225,11 @@ Through the endpoint, a fresh VM made 8 MiB in the guest and moved it five times
 
 A second VM that started with a 32 MiB upload ran at 2.7 MiB/s up and 1.9 to 3.7 MiB/s down from the start. So the first few MiB out of a VM move at the path's full speed, and after that transfers run at about 2 to 3 MiB/s (roughly 20 Mbit/s) over WebSocket and HTTP alike. The path from this host is not the cause, since the burst crossed it at 89 MiB/s. Open: whether the sustained rate scales with the VM's memory size (as CPU and network do for Lambda functions), whether upload and download share one budget, and how fast the burst refills. Meaning for the design: `lmv cp` of large trees will be slow at 512 MiB, so the CLI should show progress and a rate, and the docs should say that data the guest can fetch itself (from S3 or a registry) moves faster than through the endpoint.
 
+## The lmv CLI end to end: 2026-12-10. Pass.
+`tools/e2e/cli-e2e.sh lmv-init-tcp-arm64` with the release `lmv` binary: 18 of 18 checks passed against one VM. `lmv run` returned a ready VM in 3 s (RUNNING, then the daemon's health and a token check). Checked: the token file is `0600`; `get` and `health`; `exec` output, exit status (7), separate stderr, `-i` stdin, `-e`, `--timeout` exiting 124; `cp` of a tree with a symlink up and back down, identical by `diff -r`; `port-forward` listening on `127.0.0.1` and reaching the app on 9101; a 30-second `exec` across `suspend --wait` and `resume --wait` exiting 0 with all 30 lines in order, after one automatic reconnect of its output stream; `terminate` deleting the token file.
+
+A first run failed every WebSocket step: the AWS SDK enables rustls with `aws-lc-rs` and `tokio-tungstenite` enables `ring`, so rustls could not pick a process-wide provider and panicked. The SDK now gives its WebSocket connector an explicit `aws-lc-rs` config and installs no global provider (a unit test covers both).
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.

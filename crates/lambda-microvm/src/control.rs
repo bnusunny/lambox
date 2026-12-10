@@ -1,0 +1,267 @@
+//! The MicroVM control plane, over `aws-sdk-lambdamicrovms`.
+
+use std::time::{Duration, Instant};
+
+use aws_sdk_lambdamicrovms::types::{IdlePolicy, MicrovmState};
+
+use crate::daemon::Daemon;
+use crate::error::{Error, Result, aws};
+use crate::token;
+
+/// Options for [`Microvms::run`].
+#[derive(Debug, Clone)]
+pub struct RunOptions {
+    /// Image name or ARN.
+    pub image: String,
+    /// The app's own run-hook payload, delivered unchanged to its `/run` hook.
+    pub app_payload: Option<String>,
+    pub max_idle_seconds: i32,
+    pub suspended_seconds: i32,
+    pub auto_resume: bool,
+    pub max_duration_seconds: i32,
+    pub exec_max: Option<u32>,
+}
+
+impl RunOptions {
+    pub fn new(image: impl Into<String>) -> Self {
+        Self {
+            image: image.into(),
+            app_payload: None,
+            max_idle_seconds: 900,
+            suspended_seconds: 300,
+            auto_resume: true,
+            max_duration_seconds: 3600,
+            exec_max: None,
+        }
+    }
+}
+
+/// A started VM and the token for its daemon. Keep the token: it is not stored anywhere else.
+#[derive(Debug, Clone)]
+pub struct Started {
+    pub microvm_id: String,
+    pub endpoint: String,
+    pub image_arn: String,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Info {
+    pub microvm_id: String,
+    pub state: String,
+    pub endpoint: Option<String>,
+    pub image_arn: String,
+    pub image_version: String,
+    pub started_at: String,
+    pub state_reason: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Microvms {
+    client: aws_sdk_lambdamicrovms::Client,
+    region: String,
+}
+
+fn ingress_connector(region: &str) -> String {
+    format!("arn:aws:lambda:{region}:aws:network-connector:aws-network-connector:HTTP_INGRESS")
+}
+
+impl Microvms {
+    /// Load AWS configuration the usual way (environment, profile, SSO), with optional
+    /// overrides for the profile and the region.
+    pub async fn from_env(profile: Option<&str>, region: Option<&str>) -> Result<Self> {
+        let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
+        if let Some(profile) = profile {
+            loader = loader.profile_name(profile);
+        }
+        if let Some(region) = region {
+            loader = loader.region(aws_config::Region::new(region.to_string()));
+        }
+        let config = loader.load().await;
+        let region = config.region().map(|r| r.to_string()).ok_or_else(|| {
+            Error::Invalid("no AWS region: pass --region or set AWS_REGION".into())
+        })?;
+        Ok(Self {
+            client: aws_sdk_lambdamicrovms::Client::new(&config),
+            region,
+        })
+    }
+
+    pub fn region(&self) -> &str {
+        &self.region
+    }
+
+    pub fn client(&self) -> &aws_sdk_lambdamicrovms::Client {
+        &self.client
+    }
+
+    /// The image's ARN. `RunMicrovm` takes the ARN, not the name (`PLATFORM-FINDINGS.md`).
+    pub async fn image_arn(&self, image: &str) -> Result<String> {
+        if image.starts_with("arn:") {
+            return Ok(image.to_string());
+        }
+        let mut next: Option<String> = None;
+        loop {
+            let page = self
+                .client
+                .list_microvm_images()
+                .set_next_token(next.clone())
+                .send()
+                .await
+                .map_err(aws)?;
+            if let Some(found) = page.items.iter().find(|i| i.name == image) {
+                return Ok(found.image_arn.clone());
+            }
+            next = page.next_token;
+            if next.is_none() {
+                return Err(Error::Invalid(format!(
+                    "no MicroVM image named {image:?} in {}",
+                    self.region
+                )));
+            }
+        }
+    }
+
+    /// Start a VM with a fresh daemon token. Returns as soon as the platform accepts it; use
+    /// [`Microvms::wait`] and [`Daemon::wait_ready`] to wait for it.
+    pub async fn run(&self, options: &RunOptions) -> Result<Started> {
+        let token = token::generate()?;
+        let payload = token::envelope(&token, options.app_payload.clone(), options.exec_max)?;
+        let image_arn = self.image_arn(&options.image).await?;
+        let idle = IdlePolicy::builder()
+            .max_idle_duration_seconds(options.max_idle_seconds)
+            .suspended_duration_seconds(options.suspended_seconds)
+            .auto_resume_enabled(options.auto_resume)
+            .build()
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        let out = self
+            .client
+            .run_microvm()
+            .image_identifier(&image_arn)
+            .ingress_network_connectors(ingress_connector(&self.region))
+            .idle_policy(idle)
+            .maximum_duration_in_seconds(options.max_duration_seconds)
+            .run_hook_payload(payload)
+            .send()
+            .await
+            .map_err(aws)?;
+        Ok(Started {
+            microvm_id: out.microvm_id,
+            endpoint: out.endpoint,
+            image_arn,
+            token,
+        })
+    }
+
+    pub async fn get(&self, id: &str) -> Result<Info> {
+        let out = self
+            .client
+            .get_microvm()
+            .microvm_identifier(id)
+            .send()
+            .await
+            .map_err(aws)?;
+        Ok(Info {
+            microvm_id: out.microvm_id,
+            state: out.state.as_str().to_string(),
+            endpoint: Some(out.endpoint).filter(|e| !e.is_empty()),
+            image_arn: out.image_arn,
+            image_version: out.image_version,
+            started_at: out.started_at.to_string(),
+            state_reason: out.state_reason,
+        })
+    }
+
+    pub async fn list(&self) -> Result<Vec<Info>> {
+        let mut all = Vec::new();
+        let mut next: Option<String> = None;
+        loop {
+            let page = self
+                .client
+                .list_microvms()
+                .set_next_token(next.clone())
+                .send()
+                .await
+                .map_err(aws)?;
+            all.extend(page.items.into_iter().map(|i| Info {
+                microvm_id: i.microvm_id,
+                state: i.state.as_str().to_string(),
+                endpoint: None,
+                image_arn: i.image_arn,
+                image_version: i.image_version,
+                started_at: i.started_at.to_string(),
+                state_reason: None,
+            }));
+            next = page.next_token;
+            if next.is_none() {
+                return Ok(all);
+            }
+        }
+    }
+
+    pub async fn suspend(&self, id: &str) -> Result<()> {
+        self.client
+            .suspend_microvm()
+            .microvm_identifier(id)
+            .send()
+            .await
+            .map_err(aws)
+            .map(|_| ())
+    }
+
+    pub async fn resume(&self, id: &str) -> Result<()> {
+        self.client
+            .resume_microvm()
+            .microvm_identifier(id)
+            .send()
+            .await
+            .map_err(aws)
+            .map(|_| ())
+    }
+
+    pub async fn terminate(&self, id: &str) -> Result<()> {
+        self.client
+            .terminate_microvm()
+            .microvm_identifier(id)
+            .send()
+            .await
+            .map_err(aws)
+            .map(|_| ())
+    }
+
+    /// Poll until the VM is in one of `states` (names such as `RUNNING`), or fail when it
+    /// reaches a state it cannot leave or `timeout` passes.
+    pub async fn wait(&self, id: &str, states: &[&str], timeout: Duration) -> Result<Info> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let info = self.get(id).await?;
+            if states.contains(&info.state.as_str()) {
+                return Ok(info);
+            }
+            if info.state == MicrovmState::Terminated.as_str() {
+                let why = info
+                    .state_reason
+                    .clone()
+                    .unwrap_or_else(|| "no reason given".into());
+                return Err(Error::Invalid(format!("{id} terminated: {why}")));
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Invalid(format!(
+                    "{id} is still {} after {}s",
+                    info.state,
+                    timeout.as_secs()
+                )));
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    /// The daemon of VM `id`, through the platform endpoint.
+    pub async fn daemon(&self, id: &str, token: &str) -> Result<Daemon> {
+        let info = self.get(id).await?;
+        let endpoint = info.endpoint.ok_or_else(|| {
+            Error::Invalid(format!("{id} has no endpoint (state {})", info.state))
+        })?;
+        Ok(Daemon::platform(self.client.clone(), id, &endpoint, token))
+    }
+}

@@ -1,11 +1,23 @@
 //! Rust SDK for Lambda MicroVMs.
 //!
-//! Skeleton only. The control plane (over `aws-sdk-lambdamicrovms`) and the daemon client are
-//! not written yet. What exists is the protocol version check every client performs first.
+//! - [`Microvms`]: the control plane (run, get, list, suspend, resume, terminate), over
+//!   `aws-sdk-lambdamicrovms`. `run` creates the VM's daemon token and sends only its hash.
+//! - [`Daemon`]: the client for the `lmv-init` daemon in a VM: exec with output that follows
+//!   reconnects, files and tar, and TCP tunnels.
+//! - [`store::Store`]: where a VM's token is kept between processes.
+
+pub mod control;
+pub mod daemon;
+pub mod error;
+pub mod store;
+pub mod token;
 
 use std::fmt;
 use std::ops::RangeInclusive;
 
+pub use control::{Info, Microvms, RunOptions, Started};
+pub use daemon::{Daemon, ExecEvent, ExecFollower, ExecStream, Offsets, Tunnel, UploadOptions};
+pub use error::{Error, Result};
 pub use lambda_microvm_proto as proto;
 
 /// The daemon protocol major versions this SDK can speak.

@@ -1,19 +1,19 @@
 # lmv
 
-CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Design stage: nothing here runs against the service yet.
+CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, the Rust SDK and the daemon run end to end against the service (`tools/e2e/cli-e2e.sh`), and nothing is published yet.
 
 | Part | Name | State |
 |---|---|---|
-| CLI (also a SAM CLI plugin) | `lmv` | skeleton: `lmv plugin-manifest` |
-| In-guest daemon (container entrypoint) | `lmv-init` | skeleton |
-| Rust SDK | `lambda-microvm` | skeleton: protocol version check |
-| Protocol types | `lambda-microvm-proto` | draft v0 types, JSON Schemas generated into `schema/` |
+| CLI (also a SAM CLI plugin) | `lmv` | `run`, `list`, `get`, `health`, `suspend`, `resume`, `terminate`, `exec`, `cp`, `port-forward`, `plugin-manifest`. Plugin mode (reading SAM CLI's context) not wired yet |
+| In-guest daemon (container entrypoint) | `lmv-init` | supervisor, hooks, health, exec, files, TCP tunnel. Verified in MicroVMs |
+| Rust SDK | `lambda-microvm` | control plane, daemon client (exec that follows reconnects, files, tar, tunnels), token store |
+| Protocol types | `lambda-microvm-proto` | v1 types, JSON Schemas generated into `schema/` |
 | Plugin contract | `lmv-plugin` | manifest and schema check |
 | Conformance runner | `lmv-testkit` | runs `schema/vectors` against the schemas and the Rust types |
 | Live-test server | `lmv-probe` | built. Ran in MicroVMs in the first live round |
 | Live-test driver | `tools/probe-driver` | Python, runs the checks against any probe URL |
 | Python and Node.js SDKs | `lambda-microvms` | not started |
-| Base image | `lmv-base` | not started |
+| Base image | `lmv-base` | not published. `image/probe/variants/init` is a test image with the same layout |
 
 Design documents are in [`docs/design`](docs/design):
 - [`PROTOCOL-DRAFT.md`](docs/design/PROTOCOL-DRAFT.md): the wire protocol between the clients and `lmv-init`.
@@ -35,10 +35,25 @@ cargo test --workspace
 
 The toolchain is pinned in `rust-toolchain.toml`.
 
+## Using the CLI
+
+The image must have `lmv-init` as its entrypoint (`ENTRYPOINT ["/usr/local/bin/lmv-init", "--"]`, the app as `CMD`). AWS credentials and the region come from the usual AWS configuration, or `--profile` and `--region`.
+
+```sh
+id=$(lmv run my-image)                  # waits until the daemon is ready, prints the id
+lmv exec "$id" -- uname -a              # exits with the command's status
+printf data | lmv exec -i "$id" -- cat  # -i forwards stdin
+lmv cp ./src "$id:/workspace"           # files or directories, either direction
+lmv port-forward "$id" 15432:5432       # 127.0.0.1:15432 here -> 5432 in the VM
+lmv terminate "$id"
+```
+
+`lmv run` creates a token for the VM's daemon, sends the VM only its SHA-256, and keeps the token in `$LMV_STATE_DIR` (default `~/.local/state/lmv`, mode `0700`, one `0600` file per VM). Other commands for that VM read it from there, so they work only on the machine that started it. `lmv exec` reconnects its output stream when a suspend and resume drops it, from the last byte it received. Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB (`docs/design/PLATFORM-FINDINGS.md`).
+
 ## Status notes
 
 - License: Apache-2.0, see [`LICENSE`](LICENSE).
-- `unsafe_code` is forbidden workspace-wide. `lmv-init` will need a small reviewed exception for system calls.
+- `unsafe_code` is forbidden workspace-wide, `lmv-init` included: its system calls go through `rustix`.
 - The CI workflow uses a tag-pinned `actions/checkout`. Pin it by commit before the repository becomes public.
 
 ## Schemas and conformance vectors

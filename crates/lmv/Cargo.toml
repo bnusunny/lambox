@@ -1,6 +1,6 @@
 [package]
 name = "lmv"
-description = "CLI for Lambda MicroVMs; also a SAM CLI plugin"
+description = "CLI for AWS Lambda MicroVMs, standalone and as the binary behind sam microvm"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,9 +8,19 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+bytes = "1"
 clap.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
 lambda-microvm.workspace = true
 lmv-plugin.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+lmv-init = { path = "../lmv-init" }
 
 [lints]
 workspace = true

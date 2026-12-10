@@ -1,0 +1,289 @@
+//! The SDK's daemon client against a real lmv-init in this process (no platform in front).
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use lambda_microvm::proto::{ErrorCode, ExecResultKind, ExecStartRequest};
+use lambda_microvm::{Daemon, Error, ExecEvent, Offsets, UploadOptions, token};
+use lmv_init::config::Config;
+use lmv_init::state::Shared;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// A bootstrapped daemon and an SDK client for it.
+async fn daemon() -> Daemon {
+    daemon_at().await.0
+}
+
+/// The same, with the daemon's base URL.
+async fn daemon_at() -> (Daemon, String) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = Config {
+        port,
+        ..Config::default()
+    };
+    tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
+    let secret = token::generate().unwrap();
+    let body = serde_json::json!({"microvmId": "m", "runHookPayload": token::envelope(&secret, None, None).unwrap()});
+    let response = reqwest::Client::new()
+        .post(format!(
+            "http://127.0.0.1:{port}/aws/lambda-microvms/runtime/v1/run"
+        ))
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let base = format!("http://127.0.0.1:{port}");
+    (Daemon::direct(&base, &secret), base)
+}
+
+fn exec(id: &str, argv: &[&str]) -> ExecStartRequest {
+    ExecStartRequest {
+        id: id.into(),
+        argv: argv.iter().map(|s| s.to_string()).collect(),
+        cwd: None,
+        env: Default::default(),
+        inherit_image_env: false,
+        user: None,
+        group: None,
+        stdin: false,
+        timeout_sec: None,
+        kill_grace_sec: None,
+    }
+}
+
+struct Collected {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    code: Option<i32>,
+    kind: Option<ExecResultKind>,
+}
+
+async fn follow(d: &Daemon, id: &str) -> Collected {
+    let mut follower = d.exec_follow(id);
+    let mut c = Collected {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        code: None,
+        kind: None,
+    };
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(20), follower.next())
+        .await
+        .unwrap()
+        .unwrap()
+    {
+        match event {
+            ExecEvent::Stdout(b) => c.stdout.extend_from_slice(&b),
+            ExecEvent::Stderr(b) => c.stderr.extend_from_slice(&b),
+            ExecEvent::Exit(r) => {
+                c.code = r.code;
+                c.kind = Some(r.kind);
+                break;
+            }
+            ExecEvent::Gap { .. } => {}
+        }
+    }
+    c
+}
+
+#[tokio::test]
+async fn health_ready_and_a_wrong_token_is_an_api_error() {
+    let (d, base) = daemon_at().await;
+    let health = d.wait_ready(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(health.features, ["exec", "fs", "tcp"]);
+    let wrong = Daemon::direct(&base, "not-the-token");
+    match wrong.ping().await {
+        Err(Error::Api { status: 401, error }) => assert_eq!(error.code, ErrorCode::Unauthorized),
+        other => panic!("expected 401, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_exec_is_followed_to_its_exit_and_a_stream_resumes_from_offsets() {
+    let d = daemon().await;
+    d.exec_start(&exec(
+        "a",
+        &["/bin/sh", "-c", "printf hello; printf oops >&2; exit 4"],
+    ))
+    .await
+    .unwrap();
+    let c = follow(&d, "a").await;
+    assert_eq!(
+        (c.stdout.as_slice(), c.stderr.as_slice(), c.code),
+        (&b"hello"[..], &b"oops"[..], Some(4))
+    );
+    // A second stream from an offset gets only the rest.
+    let mut stream = d
+        .exec_stream(
+            "a",
+            Offsets {
+                stdout: 3,
+                stderr: 4,
+            },
+        )
+        .await
+        .unwrap();
+    let mut rest = Vec::new();
+    while let Some(event) = stream.next().await.unwrap() {
+        match event {
+            ExecEvent::Stdout(b) => rest.extend_from_slice(&b),
+            ExecEvent::Exit(_) => break,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!(rest, b"lo");
+    // Starting the same exec again is the same exec, so a retried start is harmless.
+    assert_eq!(
+        d.exec_start(&exec(
+            "a",
+            &["/bin/sh", "-c", "printf hello; printf oops >&2; exit 4"]
+        ))
+        .await
+        .unwrap()
+        .id,
+        "a"
+    );
+    d.exec_ack("a").await.unwrap();
+    assert_eq!(
+        d.exec_get("a").await.unwrap_err().code(),
+        Some(ErrorCode::ExecNotFound)
+    );
+}
+
+#[tokio::test]
+async fn stdin_goes_through_the_follower_stream() {
+    let d = daemon().await;
+    let mut request = exec("cat", &["cat"]);
+    request.stdin = true;
+    d.exec_start(&request).await.unwrap();
+    let mut follower = d.exec_follow("cat");
+    let stream = follower.stream().await.unwrap();
+    stream.send_stdin(b"typed input").await.unwrap();
+    stream.close_stdin().await.unwrap();
+    let mut out = Vec::new();
+    while let Some(event) = follower.next().await.unwrap() {
+        match event {
+            ExecEvent::Stdout(b) => out.extend_from_slice(&b),
+            ExecEvent::Exit(r) => {
+                assert_eq!(r.code, Some(0));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(out, b"typed input");
+}
+
+#[tokio::test]
+async fn kill_and_timeout_results_come_back_typed() {
+    let d = daemon().await;
+    let mut slow = exec("slow", &["sleep", "30"]);
+    slow.timeout_sec = Some(1);
+    slow.kill_grace_sec = Some(1);
+    d.exec_start(&slow).await.unwrap();
+    assert_eq!(follow(&d, "slow").await.kind, Some(ExecResultKind::Timeout));
+    d.exec_start(&exec("k", &["sleep", "30"])).await.unwrap();
+    d.exec_kill("k").await.unwrap();
+    assert_eq!(follow(&d, "k").await.kind, Some(ExecResultKind::Killed));
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("lmv-sdk-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn files_and_tar_round_trip() {
+    let d = daemon().await;
+    let dir = scratch("files");
+    let target = dir.join("sub/file.bin");
+    let data: Vec<u8> = (0..300_000u32).map(|i| (i % 253) as u8).collect();
+    let options = UploadOptions {
+        mode: Some(0o600),
+        mkdirs: true,
+        user: None,
+    };
+    let written = d
+        .upload(target.to_str().unwrap(), data.clone().into(), &options)
+        .await
+        .unwrap();
+    assert_eq!(written.size, data.len() as u64);
+    let stat = d.stat(target.to_str().unwrap()).await.unwrap();
+    assert_eq!(stat.mode.as_deref(), Some("0600"));
+    let (len, mut body) = d.download(target.to_str().unwrap()).await.unwrap();
+    assert_eq!(len, Some(data.len() as u64));
+    let mut got = Vec::new();
+    while let Some(chunk) = body.next().await {
+        got.extend_from_slice(&chunk.unwrap());
+    }
+    assert!(got == data);
+
+    // Tar the directory down, then up somewhere else.
+    let mut tar_bytes = Vec::new();
+    let mut stream = d.tar_download(dir.to_str().unwrap()).await.unwrap();
+    while let Some(chunk) = stream.next().await {
+        tar_bytes.extend_from_slice(&chunk.unwrap());
+    }
+    let copy = scratch("files-copy");
+    let result = d
+        .tar_upload(copy.to_str().unwrap(), tar_bytes.into(), false, None)
+        .await
+        .unwrap();
+    assert_eq!((result.members, result.bytes), (2, data.len() as u64));
+    assert!(std::fs::read(copy.join("sub/file.bin")).unwrap() == data);
+
+    let missing = d.stat(dir.join("nope").to_str().unwrap()).await.unwrap();
+    assert!(!missing.exists);
+    let err = d
+        .download(dir.join("nope").to_str().unwrap())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), Some(ErrorCode::FsNotFound));
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(copy);
+}
+
+#[tokio::test]
+async fn a_tunnel_relays_a_local_connection_to_a_guest_port() {
+    let d = daemon().await;
+    // The guest service: upper-cases what it reads, then closes.
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (mut s, _) = service.accept().await.unwrap();
+        let mut input = Vec::new();
+        s.read_to_end(&mut input).await.unwrap();
+        s.write_all(&input.to_ascii_uppercase()).await.unwrap();
+    });
+    // What `lmv port-forward` does for each local connection.
+    let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local_port = local.local_addr().unwrap().port();
+    let relay_daemon = d.clone();
+    let relay = tokio::spawn(async move {
+        let (conn, _) = local.accept().await.unwrap();
+        relay_daemon
+            .tcp_open(service_port)
+            .await
+            .unwrap()
+            .relay(conn)
+            .await
+    });
+    let mut user = TcpStream::connect(("127.0.0.1", local_port)).await.unwrap();
+    user.write_all(b"through the tunnel").await.unwrap();
+    user.shutdown().await.unwrap();
+    let mut answer = Vec::new();
+    user.read_to_end(&mut answer).await.unwrap();
+    assert_eq!(answer, b"THROUGH THE TUNNEL");
+    let (sent, received) = relay.await.unwrap().unwrap();
+    assert_eq!((sent, received), (18, 18));
+
+    let err = d.tcp_open(1).await.err().unwrap();
+    assert_eq!(err.code(), Some(ErrorCode::TcpConnect));
+    assert!(err.retryable());
+}

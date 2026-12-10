@@ -1,0 +1,788 @@
+//! Client for the `lmv-init` control API (`docs/design/PROTOCOL-DRAFT.md`).
+//!
+//! A [`Daemon`] reaches one VM's daemon, either through the platform endpoint (minting and
+//! refreshing a proxy token scoped to the daemon port) or directly at a base URL (a local
+//! daemon in tests). Every request carries the VM's bearer token and the protocol version.
+
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use futures_util::{SinkExt, Stream, StreamExt, TryStreamExt};
+use lambda_microvm_proto::{
+    ApiError, DaemonState, ExecInfo, ExecList, ExecResult, ExecSignalRequest, ExecStartRequest,
+    FsStat, FsTarResult, FsWriteResult, Health, PROTO_HEADER, PROTO_VERSION,
+};
+use reqwest::Method;
+use serde::de::DeserializeOwned;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::sync::Mutex;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+use crate::error::{Error, Result};
+
+/// The daemon's port in every lmv image.
+pub const DAEMON_PORT: u16 = 9100;
+/// How long a minted proxy token lives, and how early it is replaced.
+const PROXY_TOKEN_MINUTES: i32 = 30;
+const PROXY_TOKEN_MARGIN: Duration = Duration::from_secs(300);
+
+type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
+
+// ---------------------------------------------------------------------------------- auth
+
+/// How requests get past the platform's endpoint.
+#[derive(Clone)]
+enum Access {
+    /// No platform in the way: a daemon at a plain URL.
+    Direct,
+    Platform(Arc<PlatformAccess>),
+}
+
+struct PlatformAccess {
+    client: aws_sdk_lambdamicrovms::Client,
+    microvm_id: String,
+    port: u16,
+    cached: Mutex<Option<(String, Instant)>>,
+}
+
+impl PlatformAccess {
+    async fn token(&self, fresh: bool) -> Result<String> {
+        let mut cached = self.cached.lock().await;
+        if !fresh
+            && let Some((token, expires)) = cached.as_ref()
+            && Instant::now() + PROXY_TOKEN_MARGIN < *expires
+        {
+            return Ok(token.clone());
+        }
+        let response = self
+            .client
+            .create_microvm_auth_token()
+            .microvm_identifier(&self.microvm_id)
+            .expiration_in_minutes(PROXY_TOKEN_MINUTES)
+            .allowed_ports(aws_sdk_lambdamicrovms::types::PortSpecification::Port(
+                i32::from(self.port),
+            ))
+            .send()
+            .await
+            .map_err(crate::error::aws)?;
+        let token = response
+            .auth_token
+            .get("X-aws-proxy-auth")
+            .cloned()
+            .ok_or_else(|| {
+                Error::Invalid("CreateMicrovmAuthToken returned no X-aws-proxy-auth".into())
+            })?;
+        let expires = Instant::now() + Duration::from_secs(PROXY_TOKEN_MINUTES as u64 * 60);
+        *cached = Some((token.clone(), expires));
+        Ok(token)
+    }
+}
+
+// -------------------------------------------------------------------------------- client
+
+#[derive(Clone)]
+pub struct Daemon {
+    http: reqwest::Client,
+    /// `https://<endpoint>` or `http://127.0.0.1:<port>`, no trailing slash.
+    base: String,
+    token: String,
+    access: Access,
+    port: u16,
+}
+
+/// Options for a single-file upload.
+#[derive(Debug, Clone, Default)]
+pub struct UploadOptions {
+    /// Octal permission bits, for example `0o644`.
+    pub mode: Option<u32>,
+    pub mkdirs: bool,
+    pub user: Option<String>,
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+impl Daemon {
+    /// A daemon at a plain base URL, with no platform in front (a local daemon).
+    pub fn direct(base_url: &str, token: &str) -> Self {
+        Self {
+            http: reqwest::Client::new(),
+            base: base_url.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+            access: Access::Direct,
+            port: DAEMON_PORT,
+        }
+    }
+
+    /// A VM's daemon through the platform endpoint `endpoint` (the host from `GetMicrovm`).
+    pub fn platform(
+        client: aws_sdk_lambdamicrovms::Client,
+        microvm_id: &str,
+        endpoint: &str,
+        token: &str,
+    ) -> Self {
+        let host = endpoint
+            .trim_start_matches("https://")
+            .trim_end_matches('/');
+        Self {
+            http: reqwest::Client::new(),
+            base: format!("https://{host}"),
+            token: token.to_string(),
+            access: Access::Platform(Arc::new(PlatformAccess {
+                client,
+                microvm_id: microvm_id.to_string(),
+                port: DAEMON_PORT,
+                cached: Mutex::new(None),
+            })),
+            port: DAEMON_PORT,
+        }
+    }
+
+    async fn proxy_token(&self, fresh: bool) -> Result<Option<String>> {
+        match &self.access {
+            Access::Direct => Ok(None),
+            Access::Platform(p) => p.token(fresh).await.map(Some),
+        }
+    }
+
+    async fn headers(&self, fresh: bool) -> Result<Vec<(&'static str, String)>> {
+        let mut headers = vec![
+            ("Authorization", format!("Bearer {}", self.token)),
+            (PROTO_HEADER, PROTO_VERSION.to_string()),
+        ];
+        if let Some(proxy) = self.proxy_token(fresh).await? {
+            headers.push(("X-aws-proxy-auth", proxy));
+            headers.push(("X-aws-proxy-port", self.port.to_string()));
+        }
+        Ok(headers)
+    }
+
+    async fn request(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<reqwest::Body>,
+        fresh: bool,
+    ) -> Result<reqwest::Response> {
+        let mut request = self.http.request(method, format!("{}{path}", self.base));
+        for (k, v) in self.headers(fresh).await? {
+            request = request.header(k, v);
+        }
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        let response = request.send().await?;
+        check(response).await
+    }
+
+    /// Send a request whose body can be rebuilt, retrying while the answer is retryable (a
+    /// VM resuming answers 502 or 503 for a moment). A 403 from the platform retries once
+    /// with a freshly minted proxy token.
+    async fn retrying(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<reqwest::Response> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut delay = Duration::from_millis(250);
+        let mut fresh = false;
+        loop {
+            let attempt = self
+                .request(
+                    method.clone(),
+                    path,
+                    body.clone().map(reqwest::Body::from),
+                    fresh,
+                )
+                .await;
+            match attempt {
+                Err(Error::Http { status: 403, .. })
+                    if !fresh && matches!(self.access, Access::Platform(_)) =>
+                {
+                    fresh = true
+                }
+                Err(e) if e.retryable() && Instant::now() + delay < deadline => {
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(4));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    async fn json<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+    ) -> Result<T> {
+        let response = self.retrying(method, path, body).await?;
+        response
+            .json::<T>()
+            .await
+            .map_err(|e| Error::Invalid(format!("unexpected response from {path}: {e}")))
+    }
+
+    // ------------------------------------------------------------------------- health
+
+    pub async fn health(&self) -> Result<Health> {
+        let health: Health = self.json(Method::GET, "/v1/health", None).await?;
+        crate::check_daemon_proto(health.proto).map_err(Error::Proto)?;
+        Ok(health)
+    }
+
+    /// Check that the token is the one this VM was started with.
+    pub async fn ping(&self) -> Result<()> {
+        self.retrying(Method::GET, "/v1/ping", None)
+            .await
+            .map(|_| ())
+    }
+
+    /// Wait until the daemon reports `ready` and accepts the token.
+    pub async fn wait_ready(&self, timeout: Duration) -> Result<Health> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match self.health().await {
+                Ok(h) if h.state == DaemonState::Ready => {
+                    self.ping().await?;
+                    return Ok(h);
+                }
+                Ok(_) => {}
+                Err(e) if e.retryable() => {}
+                Err(e) => return Err(e),
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::Invalid(
+                    "the daemon did not report ready in time".into(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+
+    // --------------------------------------------------------------------------- exec
+
+    /// Start an exec. Safe to retry: the same id with the same request returns the same exec.
+    pub async fn exec_start(&self, request: &ExecStartRequest) -> Result<ExecInfo> {
+        let body = serde_json::to_vec(request).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.json(Method::POST, "/v1/exec", Some(body)).await
+    }
+
+    pub async fn exec_get(&self, id: &str) -> Result<ExecInfo> {
+        self.json(Method::GET, &format!("/v1/exec/{}", encode(id)), None)
+            .await
+    }
+
+    pub async fn exec_list(&self) -> Result<Vec<ExecInfo>> {
+        Ok(self
+            .json::<ExecList>(Method::GET, "/v1/exec", None)
+            .await?
+            .execs)
+    }
+
+    pub async fn exec_signal(&self, id: &str, sig: &str) -> Result<ExecInfo> {
+        let body = serde_json::to_vec(&ExecSignalRequest { sig: sig.into() })
+            .map_err(|e| Error::Invalid(e.to_string()))?;
+        self.json(
+            Method::POST,
+            &format!("/v1/exec/{}/signal", encode(id)),
+            Some(body),
+        )
+        .await
+    }
+
+    pub async fn exec_kill(&self, id: &str) -> Result<ExecInfo> {
+        self.json(Method::POST, &format!("/v1/exec/{}/kill", encode(id)), None)
+            .await
+    }
+
+    pub async fn exec_ack(&self, id: &str) -> Result<()> {
+        self.retrying(Method::POST, &format!("/v1/exec/{}/ack", encode(id)), None)
+            .await
+            .map(|_| ())
+    }
+
+    /// Open the exec's output stream from the given byte offsets.
+    pub async fn exec_stream(&self, id: &str, offsets: Offsets) -> Result<ExecStream> {
+        let path = format!(
+            "/v1/exec/{}/stream?stdout={}&stderr={}",
+            encode(id),
+            offsets.stdout,
+            offsets.stderr
+        );
+        Ok(ExecStream {
+            ws: self.websocket(&path).await?,
+            offsets,
+        })
+    }
+
+    /// Follow an exec to its end, reconnecting from the last offsets whenever the stream
+    /// drops (a suspend and resume drops every WebSocket, `PLATFORM-FINDINGS.md` T11).
+    pub fn exec_follow(&self, id: &str) -> ExecFollower {
+        ExecFollower {
+            daemon: self.clone(),
+            id: id.to_string(),
+            offsets: Offsets::default(),
+            stream: None,
+            reconnects: 0,
+        }
+    }
+
+    // ---------------------------------------------------------------------------- fs
+
+    pub async fn stat(&self, path: &str) -> Result<FsStat> {
+        self.json(
+            Method::GET,
+            &format!("/v1/fs/stat?path={}", encode(path)),
+            None,
+        )
+        .await
+    }
+
+    /// Download a file. Returns its length (from `Content-Length`) and its bytes.
+    pub async fn download(&self, path: &str) -> Result<(Option<u64>, ByteStream)> {
+        let response = self
+            .retrying(
+                Method::GET,
+                &format!("/v1/fs/file?path={}", encode(path)),
+                None,
+            )
+            .await?;
+        let len = response.content_length();
+        Ok((len, Box::pin(response.bytes_stream().map_err(Error::from))))
+    }
+
+    /// Upload a file atomically. `body` is streamed, so it is sent once and not retried.
+    pub async fn upload(
+        &self,
+        path: &str,
+        body: reqwest::Body,
+        options: &UploadOptions,
+    ) -> Result<FsWriteResult> {
+        let mut query = format!("/v1/fs/file?path={}", encode(path));
+        if let Some(mode) = options.mode {
+            query.push_str(&format!("&mode={mode:04o}"));
+        }
+        if options.mkdirs {
+            query.push_str("&mkdirs=1");
+        }
+        if let Some(user) = &options.user {
+            query.push_str(&format!("&user={}", encode(user)));
+        }
+        let response = self.request(Method::PUT, &query, Some(body), false).await?;
+        response
+            .json()
+            .await
+            .map_err(|e| Error::Invalid(format!("unexpected upload response: {e}")))
+    }
+
+    /// Extract a tar stream under the directory `path`.
+    pub async fn tar_upload(
+        &self,
+        path: &str,
+        body: reqwest::Body,
+        mkdirs: bool,
+        user: Option<&str>,
+    ) -> Result<FsTarResult> {
+        let mut query = format!("/v1/fs/tar?path={}", encode(path));
+        if mkdirs {
+            query.push_str("&mkdirs=1");
+        }
+        if let Some(user) = user {
+            query.push_str(&format!("&user={}", encode(user)));
+        }
+        let response = self.request(Method::PUT, &query, Some(body), false).await?;
+        response
+            .json()
+            .await
+            .map_err(|e| Error::Invalid(format!("unexpected tar upload response: {e}")))
+    }
+
+    /// A tar of `path`: a directory's contents, or a single file under its base name.
+    pub async fn tar_download(&self, path: &str) -> Result<ByteStream> {
+        let response = self
+            .retrying(
+                Method::GET,
+                &format!("/v1/fs/tar?path={}", encode(path)),
+                None,
+            )
+            .await?;
+        Ok(Box::pin(response.bytes_stream().map_err(Error::from)))
+    }
+
+    // --------------------------------------------------------------------------- tcp
+
+    /// Open a tunnel to `127.0.0.1:port` inside the guest.
+    pub async fn tcp_open(&self, port: u16) -> Result<Tunnel> {
+        Ok(Tunnel {
+            ws: self.websocket(&format!("/v1/tcp?port={port}")).await?,
+        })
+    }
+
+    // ------------------------------------------------------------------- websockets
+
+    async fn websocket(&self, path: &str) -> Result<WsStream> {
+        let mut fresh = false;
+        loop {
+            let scheme = if self.base.starts_with("https://") {
+                "wss"
+            } else {
+                "ws"
+            };
+            let rest = self
+                .base
+                .split_once("://")
+                .map_or(self.base.as_str(), |(_, r)| r);
+            let mut request = format!("{scheme}://{rest}{path}").into_client_request()?;
+            let headers = self.headers(fresh).await?;
+            for (k, v) in &headers {
+                request.headers_mut().insert(
+                    *k,
+                    HeaderValue::from_str(v).map_err(|e| Error::Invalid(e.to_string()))?,
+                );
+            }
+            // The platform also takes its token as WebSocket subprotocols (TEST-PLAN T1).
+            if let Some((_, proxy)) = headers.iter().find(|(k, _)| *k == "X-aws-proxy-auth") {
+                let protocols = format!(
+                    "lambda-microvms.authentication.{proxy}, lambda-microvms, lambda-microvms.port.{}",
+                    self.port
+                );
+                request.headers_mut().insert(
+                    "Sec-WebSocket-Protocol",
+                    HeaderValue::from_str(&protocols).map_err(|e| Error::Invalid(e.to_string()))?,
+                );
+            }
+            let connector = tokio_tungstenite::Connector::Rustls(tls_config());
+            match tokio_tungstenite::connect_async_tls_with_config(
+                request,
+                None,
+                false,
+                Some(connector),
+            )
+            .await
+            {
+                Ok((ws, _)) => return Ok(ws),
+                Err(e) => {
+                    let err = Error::from(e);
+                    if matches!(err, Error::Http { status: 403, .. })
+                        && !fresh
+                        && matches!(self.access, Access::Platform(_))
+                    {
+                        fresh = true;
+                        continue;
+                    }
+                    return Err(err);
+                }
+            }
+        }
+    }
+}
+
+/// TLS for WebSocket connections, with the provider named explicitly. The AWS SDK and
+/// tungstenite enable different rustls providers, so rustls cannot pick a process-wide
+/// default, and the SDK must not install one on its caller's behalf.
+fn tls_config() -> Arc<rustls::ClientConfig> {
+    static CONFIG: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let roots = rustls::RootCertStore {
+                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+            };
+            let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::aws_lc_rs::default_provider(),
+            ))
+            .with_safe_default_protocol_versions()
+            .expect("the aws-lc-rs provider supports the default TLS versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+            Arc::new(config)
+        })
+        .clone()
+}
+
+async fn check(response: reqwest::Response) -> Result<reqwest::Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    match serde_json::from_str::<ApiError>(&body) {
+        Ok(error) => Err(Error::Api {
+            status: status.as_u16(),
+            error,
+        }),
+        Err(_) => Err(Error::Http {
+            status: status.as_u16(),
+            body,
+        }),
+    }
+}
+
+// -------------------------------------------------------------------------------- exec stream
+
+/// Bytes consumed so far on each channel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Offsets {
+    pub stdout: u64,
+    pub stderr: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecEvent {
+    Stdout(Bytes),
+    Stderr(Bytes),
+    /// Bytes `[from, to)` of `channel` (1 stdout, 2 stderr) were dropped by the daemon's ring.
+    Gap {
+        channel: u8,
+        from: u64,
+        to: u64,
+    },
+    Exit(ExecResult),
+}
+
+pub struct ExecStream {
+    ws: WsStream,
+    offsets: Offsets,
+}
+
+impl ExecStream {
+    pub fn offsets(&self) -> Offsets {
+        self.offsets
+    }
+
+    /// The next event. `Ok(None)` means the stream closed without an exit event (dropped).
+    pub async fn next(&mut self) -> Result<Option<ExecEvent>> {
+        loop {
+            let Some(message) = self.ws.next().await else {
+                return Ok(None);
+            };
+            match message? {
+                Message::Binary(b) if !b.is_empty() => {
+                    let payload = b.slice(1..);
+                    match b[0] {
+                        1 => {
+                            self.offsets.stdout += payload.len() as u64;
+                            return Ok(Some(ExecEvent::Stdout(payload)));
+                        }
+                        2 => {
+                            self.offsets.stderr += payload.len() as u64;
+                            return Ok(Some(ExecEvent::Stderr(payload)));
+                        }
+                        3 => {
+                            let event: serde_json::Value = serde_json::from_slice(&payload)
+                                .map_err(|e| Error::Invalid(format!("bad stream event: {e}")))?;
+                            match event["event"].as_str() {
+                                Some("exit") => {
+                                    let result = serde_json::from_value(event["result"].clone())
+                                        .map_err(|e| {
+                                            Error::Invalid(format!("bad exit event: {e}"))
+                                        })?;
+                                    return Ok(Some(ExecEvent::Exit(result)));
+                                }
+                                Some("gap") => {
+                                    let (channel, from, to) = (
+                                        event["channel"].as_u64().unwrap_or(0) as u8,
+                                        event["from"].as_u64().unwrap_or(0),
+                                        event["to"].as_u64().unwrap_or(0),
+                                    );
+                                    // Resume counting from where the daemon still has bytes.
+                                    if channel == 1 {
+                                        self.offsets.stdout = to;
+                                    } else if channel == 2 {
+                                        self.offsets.stderr = to;
+                                    }
+                                    return Ok(Some(ExecEvent::Gap { channel, from, to }));
+                                }
+                                _ => continue,
+                            }
+                        }
+                        _ => continue,
+                    }
+                }
+                Message::Close(_) => return Ok(None),
+                _ => continue,
+            }
+        }
+    }
+
+    pub async fn send_stdin(&mut self, data: &[u8]) -> Result<()> {
+        let mut frame = Vec::with_capacity(data.len() + 1);
+        frame.push(4);
+        frame.extend_from_slice(data);
+        Ok(self.ws.send(Message::Binary(frame.into())).await?)
+    }
+
+    pub async fn close_stdin(&mut self) -> Result<()> {
+        self.control(serde_json::json!({"op": "stdin_close"})).await
+    }
+
+    pub async fn signal(&mut self, sig: &str) -> Result<()> {
+        self.control(serde_json::json!({"op": "signal", "sig": sig}))
+            .await
+    }
+
+    async fn control(&mut self, value: serde_json::Value) -> Result<()> {
+        let mut frame = vec![5u8];
+        frame.extend_from_slice(value.to_string().as_bytes());
+        Ok(self.ws.send(Message::Binary(frame.into())).await?)
+    }
+}
+
+/// Follows one exec to its end across dropped connections.
+pub struct ExecFollower {
+    daemon: Daemon,
+    id: String,
+    offsets: Offsets,
+    stream: Option<ExecStream>,
+    reconnects: u32,
+}
+
+/// How long the follower keeps trying to reconnect before it gives up.
+const RECONNECT_FOR: Duration = Duration::from_secs(300);
+
+impl ExecFollower {
+    pub fn reconnects(&self) -> u32 {
+        self.reconnects
+    }
+
+    /// The open stream, for sending stdin or signals. Opens one if needed.
+    pub async fn stream(&mut self) -> Result<&mut ExecStream> {
+        if self.stream.is_none() {
+            self.stream = Some(self.connect().await?);
+        }
+        Ok(self.stream.as_mut().expect("just set"))
+    }
+
+    async fn connect(&mut self) -> Result<ExecStream> {
+        let deadline = Instant::now() + RECONNECT_FOR;
+        let mut delay = Duration::from_millis(250);
+        loop {
+            match self.daemon.exec_stream(&self.id, self.offsets).await {
+                Ok(stream) => return Ok(stream),
+                Err(e) if e.retryable() && Instant::now() + delay < deadline => {
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(Duration::from_secs(5));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// The next event; `Ok(None)` after the exit event.
+    pub async fn next(&mut self) -> Result<Option<ExecEvent>> {
+        loop {
+            let stream = self.stream().await?;
+            match stream.next().await {
+                Ok(Some(event)) => {
+                    self.offsets = stream.offsets();
+                    if matches!(event, ExecEvent::Exit(_)) {
+                        self.stream = None;
+                    }
+                    return Ok(Some(event));
+                }
+                // Dropped without an exit event: reconnect from where we are.
+                Ok(None) | Err(Error::Transport(_)) => {
+                    self.stream = None;
+                    self.reconnects += 1;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------- tunnel
+
+pub struct Tunnel {
+    ws: WsStream,
+}
+
+const EOF_FRAME: &str = r#"{"op":"eof"}"#;
+
+impl Tunnel {
+    /// Carry `local` over the tunnel until both sides have finished. Returns the bytes sent
+    /// and received. A guest-side failure (close 1011) is an error, so the caller can reset
+    /// its local connection rather than report a clean end.
+    pub async fn relay(self, local: TcpStream) -> Result<(u64, u64)> {
+        let (mut ws_tx, mut ws_rx) = self.ws.split();
+        let (mut rx, mut tx) = local.into_split();
+        let mut buf = vec![0u8; 64 * 1024];
+        let (mut local_done, mut remote_done) = (false, false);
+        let (mut sent, mut received) = (0u64, 0u64);
+        loop {
+            tokio::select! {
+                read = rx.read(&mut buf), if !local_done => match read? {
+                    0 => {
+                        local_done = true;
+                        ws_tx.send(Message::Text(EOF_FRAME.into())).await?;
+                    }
+                    n => {
+                        sent += n as u64;
+                        ws_tx.send(Message::Binary(buf[..n].to_vec().into())).await?;
+                    }
+                },
+                message = ws_rx.next() => match message {
+                    Some(Ok(Message::Binary(data))) => {
+                        received += data.len() as u64;
+                        tx.write_all(&data).await?;
+                    }
+                    Some(Ok(Message::Text(text))) => {
+                        if serde_json::from_str::<serde_json::Value>(text.as_str()).is_ok_and(|v| v["op"] == "eof") && !remote_done {
+                            remote_done = true;
+                            let _ = tx.shutdown().await;
+                        }
+                    }
+                    Some(Ok(Message::Close(frame))) => {
+                        return match frame {
+                            Some(f) if u16::from(f.code) != 1000 => Err(Error::Transport(format!("the guest connection failed: {}", f.reason))),
+                            _ => Ok((sent, received)),
+                        };
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => return Err(e.into()),
+                    None => return Err(Error::Transport("the tunnel closed without a close frame".into())),
+                },
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn websocket_tls_does_not_depend_on_a_process_wide_provider() {
+        // This crate links both rustls providers (aws-lc-rs through the AWS SDK, ring
+        // through tungstenite), so `ClientConfig::builder()` would panic here. The explicit
+        // config must build.
+        let config = tls_config();
+        assert!(!config.alpn_protocols.iter().any(|p| p.is_empty()));
+        assert!(
+            rustls::crypto::CryptoProvider::get_default().is_none(),
+            "the SDK installed no global provider"
+        );
+    }
+
+    #[test]
+    fn query_values_are_percent_encoded_but_keep_slashes() {
+        assert_eq!(encode("/tmp/a b&c=d"), "/tmp/a%20b%26c%3Dd");
+        assert_eq!(encode("/ok/path-1_2.txt"), "/ok/path-1_2.txt");
+    }
+}

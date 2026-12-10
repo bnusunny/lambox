@@ -1,6 +1,6 @@
 [package]
 name = "lambda-microvm"
-description = "Rust SDK for Lambda MicroVMs: control plane glue and the lmv-init client"
+description = "Rust SDK for AWS Lambda MicroVMs: control plane and the lmv-init daemon client"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,23 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+aws-config.workspace = true
+aws-sdk-lambdamicrovms.workspace = true
+bytes = "1"
+futures-util.workspace = true
+getrandom.workspace = true
 lambda-microvm-proto.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+lmv-init = { path = "../lmv-init" }
 
 [lints]
 workspace = true
