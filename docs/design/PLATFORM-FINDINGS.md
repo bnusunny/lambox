@@ -266,6 +266,17 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## Pushing to GitHub from a session: 2026-12-10. Pass.
+`tools/e2e/git_push_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may invoke `lmv-probe-github-vendor`. The vendor signs as the test GitHub App `lmv-test-vendor-bnusunny` (contents write, metadata read), installed on the private repository `bnusunny/lmv` only. Three sessions ran for the user `agent`: `s-push` (`bnusunny/lmv`, contents write), `s-read` (the same, contents read) and `s-elsewhere` (`bnusunny/aws-sam-cli`, which the App is not installed on).
+
+12 of 12 checks passed on the third run. The first two failed on probe bugs: `git commit <path>` with an untracked file, a literal `{GIT}` in a plain string, and a read-back through `GET /repos/.../branches/<name>`, which answers 404 for a name with a slash; `GET /repos/.../git/ref/heads/<name>` does not.
+
+- **Clone and push:** `s-push` cloned the private repository and pushed commit `28188f8a` to the new branch `lmv-probe/push-from-microvm`; GitHub had the branch at that commit. The probe deleted the branch afterwards.
+- **Another repository:** from `s-push`, `git push https://github.com/bnusunny/aws-sam-cli.git` was refused by the broker ("not one of the session's repositories"), before anything reached GitHub.
+- **Permissions reach GitHub:** `s-read` cloned, and its push got GitHub's 403 "Write access to repository not granted". The vendor's log shows GitHub granted `contents: write` to `s-push` and `contents: read` to `s-read`.
+- **The App's reach:** for `s-elsewhere` the vendor passed on GitHub's 422 ("not accessible to the parent installation"), and git got no credential.
+- Run by Harold from his terminal: Kiro Crew's git-publish policy does not let the agent run a program that pushes.
+
 ## The credential broker's git credentials: 2026-12-10. Pass.
 `tools/e2e/git_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may now invoke the stub vendor `lmv-probe-git-vendor` (`image/probe/iam/create-git-vendor.sh`). The stub mints random tokens that live 7 minutes and refuses any `*/denied` repository. Four sessions ran for the user `agent`: `s-git` (github.com, `org/app` and `org/tools`), `s-other` (`org/lib`), `s-denied` (`org/denied`) and `s-plain` (no git).
 

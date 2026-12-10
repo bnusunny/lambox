@@ -2,10 +2,13 @@
   "Version": "2012-10-17",
   "Statement": [
     {
-      "Sid": "InvokeTheStubGitVendor",
+      "Sid": "InvokeTheGitVendors",
       "Effect": "Allow",
       "Action": "lambda:InvokeFunction",
-      "Resource": "arn:aws:lambda:us-west-2:048972532408:function:lmv-probe-git-vendor"
+      "Resource": [
+        "arn:aws:lambda:us-west-2:048972532408:function:lmv-probe-git-vendor",
+        "arn:aws:lambda:us-west-2:048972532408:function:lmv-probe-github-vendor"
+      ]
     }
   ]
 }

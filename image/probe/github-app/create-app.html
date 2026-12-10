@@ -1,0 +1,29 @@
+<!doctype html>
+<!-- Registers lmv's test GitHub App through GitHub's manifest flow. Open this file in a browser
+     signed in to GitHub as bnusunny and press the button; GitHub shows the app's settings for
+     review and creates it when you confirm. GitHub then redirects to the lmv repository with
+     ?code=... in the address bar: that one-hour code is exchanged for the app's id and private
+     key with `gh api -X POST /app-manifests/<code>/conversions`. Test only. -->
+<html>
+<head><meta charset="utf-8"><title>Create lmv-test-vendor</title></head>
+<body>
+<h1>Create the lmv test GitHub App</h1>
+<p>Private app on bnusunny: repository contents read and write, metadata read, no webhook.</p>
+<form action="https://github.com/settings/apps/new?state=lmv-test-vendor" method="post">
+  <input type="hidden" name="manifest" id="manifest">
+  <button type="submit">Review it on GitHub</button>
+</form>
+<script>
+document.getElementById("manifest").value = JSON.stringify({
+  name: "lmv-test-vendor-bnusunny",
+  url: "https://github.com/bnusunny/lmv",
+  description: "Test token vendor for lmv's credential broker: installation tokens for MicroVM sessions. Test only.",
+  redirect_url: "https://github.com/bnusunny/lmv",
+  public: false,
+  hook_attributes: { url: "https://github.com/bnusunny/lmv", active: false },
+  default_permissions: { contents: "write", metadata: "read" },
+  default_events: []
+});
+</script>
+</body>
+</html>

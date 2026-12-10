@@ -145,7 +145,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 
 ## 11. Open points
 
-1. The token vendor for GitHub: where the App's private key lives, and which repositories and permissions a session may request.
+1. The token vendor for GitHub: which repositories and permissions a session may request. The test deployment lets any session ask for any repository the App is installed on, with any permission the App has; a production vendor needs a policy of its own (per tenant, per execution role). The App's private key lives in Secrets Manager, readable by the vendor's role only (§15).
 2. The DNS-based egress allow list (§7): build it, and measure it against CDN-hosted names.
 3. How Codex CLI and Kiro CLI authenticate in a VM: Bedrock or another AWS-signed provider, a headless token, or neither.
 4. Whether `SourceIdentity` and session tags are enough for per-session cost attribution of Bedrock usage, or a role per tenant is needed.
@@ -155,7 +155,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 
 1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
 2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail. **Built** (§14).
-3. The git helper and a GitHub token vendor. **Built** with a stub vendor (§15). Still to do: a real GitHub App vendor, then the probe clones, commits and pushes to a test repository and a push to another repository is refused.
+3. The git helper and a GitHub token vendor. **Built** (§15): a session cloned, committed and pushed to a private repository with a GitHub App token, and a push to another repository was refused.
 4. Address-based egress for sessions, then the DNS-based allow list.
 5. `lmv agent run`: a CLI command that starts a session and an agent in one step.
 
@@ -217,6 +217,9 @@ Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The c
 - **Who is served:** the same three checks as AWS (§14), then the host must be one of the session's and, when git sends a path, the repository one of the host's. Otherwise 403, logged.
 - **Minting:** the daemon invokes the vendor with the execution role (`aws-sdk-lambda`), with `{host, repositories, permissions, session, microvm_id}`. The vendor answers `{username, password, expires_at}` (RFC 3339) or `{error}`. One token per (session, host) covers all the host's listed repositories, so a vendor that refuses one refuses the session's access to the host. The token is cached behind an async lock and renewed when under 5 minutes are left; `/resume` and `DELETE` drop it like AWS credentials. A vendor error, a function error or a malformed answer is 502, logged.
 - **Audit:** `session s-git git credentials for github.com (org/app, org/tools) from <vendor>, until <time>`, and `... refused: <why>`. No values. CloudTrail records the `Invoke` only as a data event.
-- **The vendor** needs `lambda:InvokeFunction` for the execution role on that function. `image/probe/git-vendor/handler.py` is a test stub that mints random strings; a GitHub vendor would hold the App's private key and call `POST /app/installations/<id>/access_tokens` with `repositories` and `permissions`.
+- **The vendor** needs `lambda:InvokeFunction` for the execution role on that function. Two exist:
+  - `image/probe/git-vendor/handler.py`, a test stub that mints random strings (`lmv-probe-git-vendor`).
+  - `image/probe/github-vendor/index.mjs`, the GitHub vendor (`lmv-probe-github-vendor`, Node.js 22, no dependencies beyond the runtime's AWS SDK). It reads `{app_id, private_key}` from the secret named by `LMV_GITHUB_APP_SECRET`, signs a 9-minute RS256 JWT as the App, finds the App's installation on the repositories' owner (`GET /repos/<owner>/<repo>/installation`, cached), and calls `POST /app/installations/<id>/access_tokens` with the repository names and `permissions` (default `contents: read`). It answers `x-access-token` and the token, which GitHub expires after one hour. It refuses a host other than `github.com` and repositories of more than one owner, and passes GitHub's refusal on (422 for a repository the installation cannot reach). It logs each mint with the permissions GitHub granted, never the token.
+  - Its role, `lmv-probe-github-vendor-role`, may read only that secret. The execution role never sees the key. `image/probe/iam/create-github-vendor.sh` creates both; the test App is `lmv-test-vendor-bnusunny`, registered with `image/probe/github-app/create-app.html` (GitHub's manifest flow) and installed on `bnusunny/lmv` only.
 
-Live (`tools/e2e/git_probe.py`, 20 of 20): see `PLATFORM-FINDINGS.md`, "The credential broker's git credentials".
+Live (`tools/e2e/git_probe.py`, 20 of 20, stub vendor; `tools/e2e/git_push_probe.py`, 12 of 12, GitHub): see `PLATFORM-FINDINGS.md`, "The credential broker's git credentials" and "Pushing to GitHub from a session".
