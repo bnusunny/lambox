@@ -19,6 +19,7 @@ axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "signal"] }
 sha2 = "0.11"
 futures-util = "0.3"
+rustix = { version = "1", features = ["process"] }
 
 lambda-microvm-proto = { path = "crates/lambda-microvm-proto" }
 lambda-microvm = { path = "crates/lambda-microvm" }

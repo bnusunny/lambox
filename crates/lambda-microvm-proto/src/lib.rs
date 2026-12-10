@@ -44,11 +44,21 @@ pub struct Health {
     pub resumed: bool,
     #[serde(default)]
     pub features: Vec<String>,
+    /// Exit status of the app when it has ended and the daemon keeps running
+    /// (`LMV_INIT_ON_CHILD_EXIT=keep`): the code, or 128 plus the signal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_exited: Option<i32>,
 }
 
 /// Stable error codes. Clients branch on these, never on the message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum ErrorCode {
+    /// The bearer token is missing or wrong. HTTP 401.
+    #[serde(rename = "E_UNAUTHORIZED")]
+    Unauthorized,
+    /// The VM has not been bootstrapped by a `/run` yet. HTTP 503, retryable.
+    #[serde(rename = "E_NOT_READY")]
+    NotReady,
     #[serde(rename = "E_EXEC_NOT_FOUND")]
     ExecNotFound,
     #[serde(rename = "E_EXEC_EVICTED")]

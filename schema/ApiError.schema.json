@@ -23,12 +23,26 @@
   "$defs": {
     "ErrorCode": {
       "description": "Stable error codes. Clients branch on these, never on the message.",
-      "type": "string",
-      "enum": [
-        "E_EXEC_NOT_FOUND",
-        "E_EXEC_EVICTED",
-        "E_EXEC_LIMIT",
-        "E_FS_LIMIT"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "E_EXEC_NOT_FOUND",
+            "E_EXEC_EVICTED",
+            "E_EXEC_LIMIT",
+            "E_FS_LIMIT"
+          ]
+        },
+        {
+          "description": "The bearer token is missing or wrong. HTTP 401.",
+          "type": "string",
+          "const": "E_UNAUTHORIZED"
+        },
+        {
+          "description": "The VM has not been bootstrapped by a `/run` yet. HTTP 503, retryable.",
+          "type": "string",
+          "const": "E_NOT_READY"
+        }
       ]
     }
   }

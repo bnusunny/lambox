@@ -45,14 +45,15 @@ Payload (JSON string, max 1 KiB in v0):
 - The CLI generates a random 256-bit token and sends only its **SHA-256**. The token itself never goes into `RunMicrovm`, so a leaked or logged payload does not grant control. UNVERIFIED T2: whether `runHookPayload` appears in CloudTrail or `GetMicrovm` output. Hashing makes either harmless.
 - The daemon stores the hash in memory only. Requests are authorized by hashing the presented token and comparing in constant time.
 - Bootstrap is one-shot. An identical replay returns 200. A different hash returns 409 and changes nothing. Replays must be idempotent because a failed `/run` hook can get the VM terminated.
-- Before bootstrap, every route except `/v1/health` and the hook routes returns 503. After it, a bad token returns 401. Unknown routes return 404.
+- Before bootstrap, every route except `/v1/health` and the hook routes returns 503 `E_NOT_READY` (retryable). After it, a missing or bad token returns 401 `E_UNAUTHORIZED`. Unknown routes return 404.
 - The `/resume`, `/suspend` and `/terminate` hooks return 200 and do nothing in v0, except that `/resume` sets a flag the next health response reports so clients know to revalidate.
 
 Hook routes are reachable from inside the guest over loopback. Source-address filtering cannot protect them. Only the first valid `/run` counts.
 
 ## 4. Versioning
 
-- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp"]}`. It exposes no secrets.
+- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp"]}`. It exposes no secrets. When the app has exited and the daemon keeps running (`LMV_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
+- `GET /v1/ping` (authenticated) returns `{"ok":true}`. Clients use it to check the token after a start or a resume.
 - Every authorized request carries `X-Lmv-Proto: 1`. The daemon returns 426 with the supported range if it does not speak that major version.
 - Within a major version, only additive changes: new optional fields, new routes, new feature names. The CLI ignores unknown response fields and the daemon ignores unknown request fields except where a route says otherwise.
 - The CLI states the range it accepts and prints an upgrade message naming the image rebuild step when a daemon is too old.

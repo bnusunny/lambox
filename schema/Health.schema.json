@@ -4,6 +4,14 @@
   "description": "Body of the unauthenticated `GET /v1/health`.",
   "type": "object",
   "properties": {
+    "app_exited": {
+      "description": "Exit status of the app when it has ended and the daemon keeps running\n(`LMV_INIT_ON_CHILD_EXIT=keep`): the code, or 128 plus the signal.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "int32"
+    },
     "daemon": {
       "type": "string"
     },

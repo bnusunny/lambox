@@ -1,32 +1,14 @@
-//! `lmv-init`: the in-guest daemon (see `docs/design/SUPERVISOR-AND-HOOKS.md`).
-//!
-//! Skeleton only. It prints its version and the protocol it speaks, and refuses to run.
+//! `lmv-init` binary. The logic is in the library.
 
 use std::process::ExitCode;
 
-fn version_line() -> String {
-    format!(
-        "lmv-init {} (protocol {})",
-        env!("CARGO_PKG_VERSION"),
-        lambda_microvm_proto::PROTO_VERSION
-    )
-}
-
-fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("--version") {
-        println!("{}", version_line());
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("--version") {
+        println!("{}", lmv_init::version_line());
         return ExitCode::SUCCESS;
     }
-    eprintln!("lmv-init: not implemented yet");
-    ExitCode::from(2)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_line_names_the_protocol() {
-        assert!(version_line().contains("(protocol 1)"));
-    }
+    let status = lmv_init::run(args).await;
+    ExitCode::from(u8::try_from(status.clamp(0, 255)).unwrap_or(1))
 }

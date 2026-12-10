@@ -7,8 +7,22 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[lib]
+name = "lmv_init"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lmv-init"
+path = "src/main.rs"
+
 [dependencies]
+axum.workspace = true
 lambda-microvm-proto.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true
