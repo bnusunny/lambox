@@ -20,6 +20,20 @@ jobs:
       - run: cargo test --workspace
       # Fails when a committed schema differs from what the protocol types produce.
       - run: cargo xtask schema --check
+      # Fails when the SDKs' generated types differ from the schemas.
+      - run: cargo xtask types --check
+
+  python-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      # The tests run against a real lmv-init.
+      - run: cargo build -p lmv-init
+      - run: python3 -m venv sdks/python/.venv
+      - run: sdks/python/.venv/bin/pip install -e 'sdks/python[test]'
+      - run: .venv/bin/python -m pytest -q -W error::DeprecationWarning
+        working-directory: sdks/python
 
   probe-driver:
     runs-on: ubuntu-latest

@@ -12,7 +12,8 @@ CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, 
 | Conformance runner | `lmv-testkit` | runs `schema/vectors` against the schemas and the Rust types |
 | Live-test server | `lmv-probe` | built. Ran in MicroVMs in the first live round |
 | Live-test driver | `tools/probe-driver` | Python, runs the checks against any probe URL |
-| Python and Node.js SDKs | `lambda-microvms` | not started |
+| Python SDK | `lambda-microvms` (`sdks/python`) | control plane over boto3, daemon client (commands with output that follows reconnects, files, tar, port forwarding). Sync API; no asyncio yet. Types generated from `schema/`, passes `schema/vectors`. Verified against a real MicroVM (`tools/e2e/python_sdk_e2e.py`) |
+| Node.js SDK | `lambda-microvms` | not started |
 | Base image | `lmv-base` | not published. `image/probe/variants/init` is a test image with the same layout |
 
 Design documents are in [`docs/design`](docs/design):
@@ -58,7 +59,25 @@ Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it: the
 
 ## Schemas and conformance vectors
 
-`cargo xtask schema` writes `schema/<Type>.schema.json` from the types in `lambda-microvm-proto`, and `cargo xtask schema --check` (run in CI) fails when a committed file is stale. `schema/vectors/*.json` are language-neutral cases (valid and invalid) for each type. `lmv-testkit` checks each case against the schema and the Rust type. The Python and Node.js SDKs will run the same files.
+`cargo xtask schema` writes `schema/<Type>.schema.json` from the types in `lambda-microvm-proto`, and `cargo xtask schema --check` (run in CI) fails when a committed file is stale. `schema/vectors/*.json` are language-neutral cases (valid and invalid) for each type. `lmv-testkit` checks each case against the schema and the Rust type. `cargo xtask types` generates the Python SDK's types (`sdks/python/src/lambda_microvms/_types.py`) from the same schemas, `--check` (run in CI) fails when they are stale, and the Python tests run the same vector files. The Node.js SDK will too.
+
+## Python SDK
+
+```python
+from lambda_microvms import Microvms
+
+vms = Microvms(region="us-west-2")
+vm = vms.run("my-image")                 # waits until the daemon is ready
+d = vms.daemon(vm.microvm_id)
+r = d.run(["python3", "-c", "print(6 * 7)"])
+print(r.exit_code, r.stdout)
+d.upload("/workspace/data.csv", open("data.csv", "rb"), mkdirs=True)
+with d.forward(5432) as fwd:             # 127.0.0.1:<fwd.port> here -> 5432 in the VM
+    ...
+vms.terminate(vm.microvm_id)
+```
+
+Requires Python 3.9 or later (tested on 3.12), `boto3>=1.43.35` (the first release with the `lambda-microvms` model) and `websockets>=13`. Tests: `cargo build -p lmv-init`, then `pip install -e 'sdks/python[test]'` and `pytest` in `sdks/python`; they run against a real `lmv-init`.
 
 ## Live platform tests
 

@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lambda-microvms"
+version = "0.0.1"
+description = "Python SDK for AWS Lambda MicroVMs: control plane and the lmv-init daemon client"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.9"
+dependencies = [
+  # botocore 1.43.35 is the first release with the lambda-microvms service model (checked
+  # against the published wheels, 2026-12-10); boto3 releases share botocore's version.
+  "boto3>=1.43.35",
+  # The sync WebSocket client (websockets.sync) is in 11.0 and later.
+  "websockets>=13",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

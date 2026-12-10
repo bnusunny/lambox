@@ -1,8 +1,11 @@
 //! `cargo xtask schema [--check]`: write or verify `schema/<Type>.schema.json`.
+//! `cargo xtask types [--check]`: write or verify the SDKs' generated types (`types.rs`).
 //!
 //! The schemas are generated from the types in `lambda-microvm-proto` and committed.
 //! `--check` fails when a committed file differs from what the types produce, so a type
 //! change without a regenerated schema cannot merge.
+
+mod types;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -46,8 +49,10 @@ fn main() -> ExitCode {
     {
         ["schema"] => write(),
         ["schema", "--check"] => check(),
+        ["types"] => types(false),
+        ["types", "--check"] => types(true),
         _ => {
-            eprintln!("usage: cargo xtask schema [--check]");
+            eprintln!("usage: cargo xtask schema [--check] | cargo xtask types [--check]");
             ExitCode::from(2)
         }
     }
@@ -67,6 +72,46 @@ fn write() -> ExitCode {
         }
         println!("wrote {}", path.display());
     }
+    ExitCode::SUCCESS
+}
+
+/// The Python SDK's generated types, from the same schemas `schema` writes.
+fn python_types_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("sdks/python/src/lambda_microvms/_types.py")
+}
+
+fn types(check_only: bool) -> ExitCode {
+    let schemas = schemas();
+    let text = match types::collect(&schemas).and_then(|defs| types::python(&defs)) {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("cannot generate the SDK types: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let path = python_types_path();
+    if check_only {
+        return match std::fs::read_to_string(&path) {
+            Ok(on_disk) if on_disk == text => {
+                println!("SDK types are up to date");
+                ExitCode::SUCCESS
+            }
+            _ => {
+                eprintln!(
+                    "{} differs from the schemas; run `cargo xtask types` and commit the result",
+                    path.display()
+                );
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if let Err(err) = std::fs::write(&path, text) {
+        eprintln!("cannot write {}: {err}", path.display());
+        return ExitCode::FAILURE;
+    }
+    println!("wrote {}", path.display());
     ExitCode::SUCCESS
 }
 

@@ -251,6 +251,9 @@ SAM CLI's plugin host code (`samcli/lib/plugins/launch.py` and `context.py` on i
 
 IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGRESS` and needs `lambda:PassNetworkConnector` on `arn:aws:lambda:<region>:aws:network-connector:aws-network-connector:INTERNET_EGRESS`; a session policy without it failed with `AccessDeniedException`. The `HTTP_INGRESS` connector lmv always passes probably needs the same permission; not tested on its own. Document both in lmv's IAM permissions.
 
+## The Python SDK end to end: 2026-12-10. Pass.
+`sdks/python/.venv/bin/python tools/e2e/python_sdk_e2e.py lmv-init-peer2-arm64`: 14 of 14 checks pass against one VM (Python 3.12, boto3 1.44.22, websockets 17.4). `Microvms.run` returned a ready VM in 1.4 s. Checked: health; `Daemon.run` output, status 7 with stderr, stdin, a timeout as 124; upload, stat and a byte-identical 1 MiB download; tar up and down; `E_FS_NOT_FOUND` for a missing file; `forward(9101)` reaching the app and listening on loopback only; a 20-second command across `suspend` and `resume`, all 20 lines in order, with at least one automatic reconnect of the follower; terminate.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
