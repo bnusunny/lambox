@@ -87,6 +87,26 @@
           "description": "Too many tunnels are open. HTTP 429, retryable.",
           "type": "string",
           "const": "E_TCP_LIMIT"
+        },
+        {
+          "description": "No session with that id. HTTP 404.",
+          "type": "string",
+          "const": "E_SESSION_NOT_FOUND"
+        },
+        {
+          "description": "A session with this id exists with a different spec, or too many sessions exist.\nHTTP 409.",
+          "type": "string",
+          "const": "E_SESSION_CONFLICT"
+        },
+        {
+          "description": "This VM cannot fence a session: the daemon is not root, the cgroup v2 hierarchy is not\nwritable, or BPF programs cannot be loaded (the image needs\n`additionalOsCapabilities: [\"ALL\"]`). HTTP 501. Nothing is created: the daemon never\nruns a session without its fence.",
+          "type": "string",
+          "const": "E_SESSION_UNFENCED"
+        },
+        {
+          "description": "The daemon failed in a way the request cannot fix, for example a cgroup it could not\nremove. HTTP 500.",
+          "type": "string",
+          "const": "E_INTERNAL"
         }
       ]
     }

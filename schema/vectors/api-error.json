@@ -5,6 +5,8 @@
      "value": {"code": "E_EXEC_NOT_FOUND", "message": "no exec with that id", "retryable": false}},
     {"name": "exec-limit-is-retryable", "valid": true,
      "value": {"code": "E_EXEC_LIMIT", "message": "too many running execs", "retryable": true}},
+    {"name": "session-unfenced", "valid": true,
+     "value": {"code": "E_SESSION_UNFENCED", "message": "this VM cannot fence a session: the daemon is not root", "retryable": false}},
     {"name": "forbidden-peer", "valid": true,
      "value": {"code": "E_FORBIDDEN_PEER", "message": "a process running as uid 1000 in this guest", "retryable": false}},
     {"name": "removed-unauthorized-code", "valid": false,

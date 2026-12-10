@@ -487,6 +487,8 @@ export interface RunOptions {
   stdin?: Uint8Array;
   /** Seconds; the exec ends with status 124 after it. */
   timeout?: number;
+  /** Run in this session: in its cgroup, behind its fence, as its user (`Daemon.sessionPut`). */
+  session?: string;
   onStdout?: (data: Buffer) => unknown;
   onStderr?: (data: Buffer) => unknown;
 }
@@ -675,6 +677,7 @@ export class Daemon {
       user: options.user ?? null,
       stdin: options.stdin !== undefined,
       timeout_sec: options.timeout ?? null,
+      session: options.session ?? null,
     });
     const follower = this.execFollow(execId);
     if (options.stdin !== undefined) {
@@ -699,6 +702,29 @@ export class Daemon {
       }
     }
     throw new InvalidError("the exec stream ended without a result");
+  }
+
+  // ------------------------------------------------------------------- sessions
+
+  /** Create a session (or get the same one again): a cgroup with a network fence and a
+   * non-root user, for an agent's execs. `egress` is "open" (everything but the metadata
+   * service) or "none" (loopback only). Rejects with `ApiError` `E_SESSION_UNFENCED` on a VM
+   * that cannot fence one (the image needs `additionalOsCapabilities: ["ALL"]`). */
+  async sessionPut(sessionId: string, spec: t.SessionSpec): Promise<t.SessionInfo> {
+    return t.SessionInfo.decode(await this.json("PUT", `/v1/sessions/${quote(sessionId)}`, t.SessionSpec.encode(spec)));
+  }
+
+  async sessionGet(sessionId: string): Promise<t.SessionInfo> {
+    return t.SessionInfo.decode(await this.json("GET", `/v1/sessions/${quote(sessionId)}`));
+  }
+
+  async sessionList(): Promise<t.SessionInfo[]> {
+    return t.SessionList.decode(await this.json("GET", "/v1/sessions")).sessions;
+  }
+
+  /** End a session: kill every process in it and remove its cgroup. */
+  async sessionDelete(sessionId: string): Promise<void> {
+    await this.json("DELETE", `/v1/sessions/${quote(sessionId)}`);
   }
 
   // ------------------------------------------------------------------------- fs

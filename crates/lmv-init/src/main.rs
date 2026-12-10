@@ -2,13 +2,33 @@
 
 use std::process::ExitCode;
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("--version") {
-        println!("{}", lmv_init::version_line());
-        return ExitCode::SUCCESS;
-    }
-    let status = lmv_init::run(args).await;
+fn exit_code(status: i32) -> ExitCode {
     ExitCode::from(u8::try_from(status.clamp(0, 255)).unwrap_or(1))
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("--version") => {
+            println!("{}", lmv_init::version_line());
+            return ExitCode::SUCCESS;
+        }
+        // The session-exec helper switches ids for its only thread, so it must run before
+        // the runtime starts any (see `sessions::session_exec`).
+        Some(lmv_init::sessions::HELPER_ARG) => {
+            return exit_code(lmv_init::sessions::session_exec(&args[1..]));
+        }
+        _ => {}
+    }
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("lmv-init: cannot start the runtime: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    exit_code(runtime.block_on(lmv_init::run(args)))
 }

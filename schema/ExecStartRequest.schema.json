@@ -47,6 +47,13 @@
       "format": "uint32",
       "minimum": 0
     },
+    "session": {
+      "description": "Run in this session (`PUT /v1/sessions/{id}`): in its cgroup, under its fence, as its\nuser. `user` must then be unset or the session's user.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "stdin": {
       "type": "boolean",
       "default": false

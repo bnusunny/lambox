@@ -24,6 +24,17 @@ export const DaemonState = {
 export type DaemonState = (typeof DaemonState)[keyof typeof DaemonState];
 defineEnum("DaemonState", Object.values(DaemonState));
 
+/**
+ * What a session's processes may reach over the network. Every policy refuses the metadata
+ * service, where the VM's execution-role credentials are.
+ */
+export const Egress = {
+  OPEN: "open",
+  NONE: "none",
+} as const;
+export type Egress = (typeof Egress)[keyof typeof Egress];
+defineEnum("Egress", Object.values(Egress));
+
 /** Stable error codes. Clients branch on these, never on the message. */
 export const ErrorCode = {
   E_EXEC_NOT_FOUND: "E_EXEC_NOT_FOUND",
@@ -41,6 +52,10 @@ export const ErrorCode = {
   E_FS_IO: "E_FS_IO",
   E_TCP_CONNECT: "E_TCP_CONNECT",
   E_TCP_LIMIT: "E_TCP_LIMIT",
+  E_SESSION_NOT_FOUND: "E_SESSION_NOT_FOUND",
+  E_SESSION_CONFLICT: "E_SESSION_CONFLICT",
+  E_SESSION_UNFENCED: "E_SESSION_UNFENCED",
+  E_INTERNAL: "E_INTERNAL",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
 defineEnum("ErrorCode", Object.values(ErrorCode));
@@ -123,6 +138,11 @@ export interface ExecStartRequest {
   id: string;
   inherit_image_env?: boolean;
   kill_grace_sec?: number | null;
+  /**
+   * Run in this session (`PUT /v1/sessions/{id}`): in its cgroup, under its fence, as its
+   * user. `user` must then be unset or the session's user.
+   */
+  session?: string | null;
   stdin?: boolean;
   /** Enforced by the daemon, so a client disconnect never leaves an unbounded process. */
   timeout_sec?: number | null;
@@ -136,6 +156,7 @@ export const ExecStartRequest = defineModel<ExecStartRequest>("ExecStartRequest"
   ["id", "str", true, false, undefined],
   ["inherit_image_env", "bool", false, false, false],
   ["kill_grace_sec", ["nullable", ["int", 0]], false, true, null],
+  ["session", ["nullable", "str"], false, true, null],
   ["stdin", "bool", false, false, false],
   ["timeout_sec", ["nullable", ["int", 0]], false, true, null],
   ["user", ["nullable", "str"], false, true, null],
@@ -230,4 +251,46 @@ export const Health = defineModel<Health>("Health", [
   ["proto", ["int", 0], true, false, undefined],
   ["resumed", "bool", false, false, false],
   ["state", ["named", "DaemonState"], true, false, undefined],
+]);
+
+/** Body of `GET /v1/sessions/{id}`, and of a successful `PUT`. */
+export interface SessionInfo {
+  /** The session's cgroup, as the daemon sees it. */
+  cgroup: string;
+  /** RFC 3339, UTC. */
+  created_at: string;
+  egress: Egress;
+  id: string;
+  uid: number;
+  user: string;
+}
+export const SessionInfo = defineModel<SessionInfo>("SessionInfo", [
+  ["cgroup", "str", true, false, undefined],
+  ["created_at", "str", true, false, undefined],
+  ["egress", ["named", "Egress"], true, false, undefined],
+  ["id", "str", true, false, undefined],
+  ["uid", ["int", 0], true, false, undefined],
+  ["user", "str", true, false, undefined],
+]);
+
+/** Body of `GET /v1/sessions`. */
+export interface SessionList {
+  sessions: SessionInfo[];
+}
+export const SessionList = defineModel<SessionList>("SessionList", [
+  ["sessions", ["list", ["named", "SessionInfo"]], true, false, undefined],
+]);
+
+/** Body of `PUT /v1/sessions/{id}`. */
+export interface SessionSpec {
+  egress?: Egress;
+  /**
+   * The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not
+   * root, which could leave the session's cgroup.
+   */
+  user: string;
+}
+export const SessionSpec = defineModel<SessionSpec>("SessionSpec", [
+  ["egress", ["named", "Egress"], false, false, "open"],
+  ["user", "str", true, false, undefined],
 ]);

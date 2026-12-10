@@ -258,6 +258,24 @@ describe("Daemon against lmv-init", { skip }, () => {
   });
 });
 
+test("sessions fail closed on a daemon that cannot fence", { skip: skip || process.geteuid?.() === 0 }, async () => {
+  const proc = await startDaemon();
+  try {
+    await startVm(proc.base);
+    const d = Daemon.direct(proc.base);
+    await assert.rejects(
+      d.sessionPut("s-1", { user: "nobody" }),
+      (e: unknown) => e instanceof ApiError && e.status === 501 && e.code === types.ErrorCode.E_SESSION_UNFENCED && !e.retryable,
+    );
+    assert.deepEqual(await d.sessionList(), []);
+    await assert.rejects(d.run(["true"], { session: "s-1" }), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_SESSION_NOT_FOUND);
+    await assert.rejects(d.sessionDelete("s-1"), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_SESSION_NOT_FOUND);
+    assert.equal((await d.health()).features?.includes("sessions"), false);
+  } finally {
+    await proc.stop();
+  }
+});
+
 test("a dead daemon is a retryable transport error", async () => {
   const server = net.createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));

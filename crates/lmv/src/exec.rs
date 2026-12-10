@@ -71,6 +71,7 @@ pub async fn run(daemon: &Daemon, args: ExecArgs) -> Result<i32> {
         stdin: args.stdin,
         timeout_sec: args.timeout,
         kill_grace_sec: None,
+        session: None,
     };
     daemon.exec_start(&request).await?;
     let mut follower = daemon.exec_follow(&id);

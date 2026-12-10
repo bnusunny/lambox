@@ -20,6 +20,7 @@ axum.workspace = true
 bytes = "1"
 futures-util.workspace = true
 lambda-microvm-proto.workspace = true
+lmv-bpf = { path = "../lmv-bpf" }
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

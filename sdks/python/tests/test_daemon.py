@@ -158,6 +158,22 @@ def test_a_port_forward_carries_a_connection_both_ways(daemon):
     assert e.value.code == types.ErrorCode.E_TCP_CONNECT and e.value.retryable
 
 
+def test_sessions_fail_closed_on_a_daemon_that_cannot_fence(daemon):
+    if os.geteuid() == 0:
+        pytest.skip("as root the daemon may be able to fence")
+    with pytest.raises(ApiError) as e:
+        daemon.session_put("s-1", "nobody")
+    assert (e.value.status, e.value.code, e.value.retryable) == (501, types.ErrorCode.E_SESSION_UNFENCED, False)
+    assert daemon.session_list() == []
+    with pytest.raises(ApiError) as e:
+        daemon.run(["true"], session="s-1")
+    assert e.value.code == types.ErrorCode.E_SESSION_NOT_FOUND
+    with pytest.raises(ApiError) as e:
+        daemon.session_delete("s-1")
+    assert e.value.code == types.ErrorCode.E_SESSION_NOT_FOUND
+    assert "sessions" not in daemon.health().features
+
+
 def test_a_dead_daemon_is_a_retryable_transport_error():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

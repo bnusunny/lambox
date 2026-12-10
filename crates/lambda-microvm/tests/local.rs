@@ -56,6 +56,7 @@ fn exec(id: &str, argv: &[&str]) -> ExecStartRequest {
         stdin: false,
         timeout_sec: None,
         kill_grace_sec: None,
+        session: None,
     }
 }
 

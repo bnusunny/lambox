@@ -211,11 +211,12 @@ def _tunnel_close_error(closed: ConnectionClosed) -> Optional[TransportError]:
     return TransportError(f"the guest connection failed: {reason}")
 
 
-def _command_request(argv, cwd, env, inherit_image_env, user, stdin: bool, timeout) -> t.ExecStartRequest:
+def _command_request(argv, cwd, env, inherit_image_env, user, stdin: bool, timeout, session=None) -> t.ExecStartRequest:
     """The exec request `run` sends, under a fresh id."""
     return t.ExecStartRequest(
         id="py-" + os.urandom(6).hex(), argv=list(argv), cwd=cwd, env=dict(env or {}),
         inherit_image_env=inherit_image_env, user=user, stdin=stdin, timeout_sec=timeout,
+        session=session,
     )
 
 
@@ -544,12 +545,14 @@ class Daemon:
         user: Optional[str] = None,
         stdin: Optional[bytes] = None,
         timeout: Optional[int] = None,
+        session: Optional[str] = None,
         on_stdout: Optional[Callable[[bytes], None]] = None,
         on_stderr: Optional[Callable[[bytes], None]] = None,
     ) -> CommandResult:
         """Run a command to its end and return its status and output. Output also goes to the
-        callbacks as it arrives. The exec is acknowledged afterwards, so it does not linger."""
-        request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout)
+        callbacks as it arrives. The exec is acknowledged afterwards, so it does not linger.
+        With `session`, it runs in that session: in its cgroup, behind its fence, as its user."""
+        request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout, session)
         exec_id = request.id
         self.exec_start(request)
         follower = self.exec_follow(exec_id)
@@ -575,6 +578,26 @@ class Daemon:
                     pass
                 return CommandResult(exit_status(event.result), bytes(out), bytes(err), event.result)
         raise InvalidError("the exec stream ended without a result")
+
+    # ------------------------------------------------------------------- sessions
+
+    def session_put(self, session_id: str, user: str, *, egress: str = "open") -> t.SessionInfo:
+        """Create a session (or get the same one again): a cgroup with a network fence and a
+        non-root user, for an agent's execs. `egress` is "open" (everything but the metadata
+        service) or "none" (loopback only). Raises `ApiError` `E_SESSION_UNFENCED` on a VM
+        that cannot fence one (the image needs `additionalOsCapabilities: ["ALL"]`)."""
+        spec = t.SessionSpec(user=user, egress=t.Egress(egress))
+        return t.SessionInfo.from_dict(self._json("PUT", f"/v1/sessions/{_quote(session_id)}", spec.to_dict()))
+
+    def session_get(self, session_id: str) -> t.SessionInfo:
+        return t.SessionInfo.from_dict(self._json("GET", f"/v1/sessions/{_quote(session_id)}"))
+
+    def session_list(self) -> List[t.SessionInfo]:
+        return t.SessionList.from_dict(self._json("GET", "/v1/sessions")).sessions
+
+    def session_delete(self, session_id: str) -> None:
+        """End a session: kill every process in it and remove its cgroup."""
+        self._json("DELETE", f"/v1/sessions/{_quote(session_id)}")
 
     # ------------------------------------------------------------------------- fs
 

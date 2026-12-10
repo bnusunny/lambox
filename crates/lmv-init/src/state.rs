@@ -53,6 +53,7 @@ pub struct Shared {
     pub execs: crate::exec::Registry,
     /// TCP tunnels open now.
     pub tunnels: std::sync::atomic::AtomicUsize,
+    pub sessions: crate::sessions::Sessions,
 }
 
 impl Shared {
@@ -65,6 +66,7 @@ impl Shared {
             app: Mutex::new(AppStatus::default()),
             execs: crate::exec::Registry::new(),
             tunnels: std::sync::atomic::AtomicUsize::new(0),
+            sessions: crate::sessions::Sessions::default(),
         }
     }
 

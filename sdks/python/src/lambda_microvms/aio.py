@@ -376,13 +376,15 @@ class AsyncDaemon:
         user: Optional[str] = None,
         stdin: Optional[bytes] = None,
         timeout: Optional[int] = None,
+        session: Optional[str] = None,
         on_stdout: Optional[Callable[[bytes], object]] = None,
         on_stderr: Optional[Callable[[bytes], object]] = None,
     ) -> CommandResult:
         """Run a command to its end and return its status and output. Output also goes to the
         callbacks (plain functions or coroutine functions) as it arrives. The exec is
-        acknowledged afterwards, so it does not linger."""
-        request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout)
+        acknowledged afterwards, so it does not linger. With `session`, it runs in that
+        session; see `Daemon.session_put`."""
+        request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout, session)
         await self.exec_start(request)
         follower = self.exec_follow(request.id)
         if stdin is not None:
@@ -405,6 +407,21 @@ class AsyncDaemon:
                     pass
                 return CommandResult(exit_status(event.result), bytes(out), bytes(err), event.result)
         raise InvalidError("the exec stream ended without a result")
+
+    # ------------------------------------------------------------------- sessions
+
+    async def session_put(self, session_id: str, user: str, *, egress: str = "open") -> t.SessionInfo:
+        """See `Daemon.session_put`."""
+        return await _to_thread(functools.partial(self.sync.session_put, session_id, user, egress=egress))
+
+    async def session_get(self, session_id: str) -> t.SessionInfo:
+        return await _to_thread(self.sync.session_get, session_id)
+
+    async def session_list(self) -> List[t.SessionInfo]:
+        return await _to_thread(self.sync.session_list)
+
+    async def session_delete(self, session_id: str) -> None:
+        await _to_thread(self.sync.session_delete, session_id)
 
     # ------------------------------------------------------------------------- fs
 

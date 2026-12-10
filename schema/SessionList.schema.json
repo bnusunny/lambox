@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SessionList",
+  "description": "Body of `GET /v1/sessions`.",
+  "type": "object",
+  "properties": {
+    "sessions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SessionInfo"
+      }
+    }
+  },
+  "required": [
+    "sessions"
+  ],
+  "$defs": {
+    "Egress": {
+      "description": "What a session's processes may reach over the network. Every policy refuses the metadata\nservice, where the VM's execution-role credentials are.",
+      "oneOf": [
+        {
+          "description": "Everything the VM can reach, except the metadata service.",
+          "type": "string",
+          "const": "open"
+        },
+        {
+          "description": "Loopback only: every TCP connect and UDP send to another address is refused, and so is\nport 53 on loopback too, because the guest's resolver (127.0.0.2) forwards out. So\nnames do not resolve. Unix sockets are not affected.",
+          "type": "string",
+          "const": "none"
+        }
+      ]
+    },
+    "SessionInfo": {
+      "description": "Body of `GET /v1/sessions/{id}`, and of a successful `PUT`.",
+      "type": "object",
+      "properties": {
+        "cgroup": {
+          "description": "The session's cgroup, as the daemon sees it.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "RFC 3339, UTC.",
+          "type": "string"
+        },
+        "egress": {
+          "$ref": "#/$defs/Egress"
+        },
+        "id": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "user": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "user",
+        "uid",
+        "egress",
+        "cgroup",
+        "created_at"
+      ]
+    }
+  }
+}

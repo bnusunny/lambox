@@ -16,6 +16,10 @@
     {"name": "negative-timeout", "valid": false,
      "value": {"id": "01JX0000000000000000000005", "argv": ["true"], "timeout_sec": -1}},
     {"name": "env-value-is-a-number", "valid": false,
-     "value": {"id": "01JX0000000000000000000006", "argv": ["true"], "env": {"K": 1}}}
+     "value": {"id": "01JX0000000000000000000006", "argv": ["true"], "env": {"K": 1}}},
+    {"name": "in-a-session", "valid": true,
+     "value": {"id": "01JX0000000000000000000007", "argv": ["claude", "-p", "hi"], "session": "s-1"}},
+    {"name": "session-is-a-number", "valid": false,
+     "value": {"id": "01JX0000000000000000000008", "argv": ["true"], "session": 1}}
   ]
 }

@@ -31,6 +31,9 @@ fn schemas() -> Vec<(&'static str, String)> {
         ("FsStat", render::<proto::FsStat>()),
         ("FsWriteResult", render::<proto::FsWriteResult>()),
         ("FsTarResult", render::<proto::FsTarResult>()),
+        ("SessionSpec", render::<proto::SessionSpec>()),
+        ("SessionInfo", render::<proto::SessionInfo>()),
+        ("SessionList", render::<proto::SessionList>()),
     ]
 }
 

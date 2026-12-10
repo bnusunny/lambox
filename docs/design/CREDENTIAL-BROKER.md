@@ -153,8 +153,34 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 
 ## 12. Plan
 
-1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment.
+1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
 2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail.
 3. The git helper and a GitHub token vendor. Probe: clone, commit and push to a test repository; a push to another repository is refused.
 4. Address-based egress for sessions, then the DNS-based allow list.
 5. `lmv agent run`: a CLI command that starts a session and an agent in one step.
+
+## 13. Sessions as built (step 1)
+
+What exists now, narrower than §5's full declaration: a session has a user and an egress policy, and no credentials yet.
+
+- **API** (root-only `/v1/*`, behind the peer check):
+  - `PUT /v1/sessions/{id}` with `SessionSpec { user, egress: open | none }`. It returns `SessionInfo`: 201 when created, 200 for the same spec again, 409 `E_SESSION_CONFLICT` for a different spec.
+  - `GET /v1/sessions/{id}`, `GET /v1/sessions`, and `DELETE /v1/sessions/{id}` (204).
+  - `ExecStartRequest.session` runs an exec in a session. An unknown session is 404 `E_SESSION_NOT_FOUND`.
+- **Checks, in order:**
+  - the id format;
+  - the user exists and is not root, else 400;
+  - the VM can fence, else 501 `E_SESSION_UNFENCED`. The daemon is root, `/sys/fs/cgroup` is cgroup v2 and writable, and a BPF program loads. This is checked once and cached; `/v1/health` lists `sessions` only when it holds.
+- **Cgroup and fence:** each session is `/sys/fs/cgroup/lmv/<id>`, with `lmv-bpf` programs attached (`BPF_F_ALLOW_MULTI`).
+  - `open`: `connect4` and `connect6` refuse `169.254.169.254` and its IPv4-mapped form.
+  - `none`: `connect4`, `connect6`, `sendmsg4` and `sendmsg6` allow only `127.0.0.0/8`, `::1` and `::ffff:127.0.0.0/104`.
+  - If a program fails to load or attach, the cgroup is removed and the request fails. No session exists without its fence.
+- **Starting an exec:**
+  - The daemon starts `lmv-init __session-exec <cgroup> <uid> <gid> <program> <argv...>` instead of the program.
+  - The helper runs before any runtime thread exists. It writes `0` to the cgroup's `cgroup.procs`, clears the supplementary groups, sets the real, effective and saved gid and uid, checks them, and `exec`s the program. So the program's first instruction already runs fenced, as the session's user.
+  - The exec's environment gets `LMV_SESSION=<id>`. A `user` other than the session's is refused (`E_EXEC_START`).
+- **`DELETE`:** removes the session from the table, writes `1` to `cgroup.kill`, waits up to 5 s for `populated 0`, and removes the directory.
+- **Where the code is:**
+  - `crates/lmv-bpf` is the workspace's only `unsafe` code, in its own crate so `lmv-init` keeps `unsafe_code = "forbid"`. Its tests run each program in a small interpreter.
+  - `crates/lmv-init/src/sessions.rs` holds the registry, the routes and the helper.
+- **SDKs:** Python and Node have `session_put/get/list/delete` (`sessionPut` and so on), and `run(..., session=...)`.

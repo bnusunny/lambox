@@ -119,7 +119,7 @@ pub fn rfc3339(t: SystemTime) -> String {
     )
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -452,21 +452,48 @@ impl Registry {
             env.extend(self.image_env.clone());
         }
 
+        // A session decides the user, and the exec starts inside its cgroup (see `sessions`).
+        let session = match &request.session {
+            Some(id) => Some(
+                shared
+                    .sessions
+                    .get(id)
+                    .ok_or_else(crate::sessions::not_found)?,
+            ),
+            None => None,
+        };
+
         // Who it runs as. Switching needs root; staying the daemon's own user does not.
         let own_uid = rustix::process::getuid().as_raw();
         let own_gid = rustix::process::getgid().as_raw();
         let mut ids: Option<(u32, u32)> = None;
         let mut home = None;
-        if let Some(who) = request
+        let account = if let Some(session) = &session {
+            if let Some(who) = &request.user {
+                let asked = users::lookup_user(who).map_err(start_error)?;
+                if asked.uid != session.account.uid {
+                    return Err(start_error(format!(
+                        "session {} runs as {}; leave user unset or name the same user",
+                        session.id, session.account.name
+                    )));
+                }
+            }
+            Some(session.account.clone())
+        } else if let Some(who) = request
             .user
             .clone()
             .or_else(|| shared.config.default_user.clone())
         {
-            let account = users::lookup_user(&who).map_err(start_error)?;
+            Some(users::lookup_user(&who).map_err(start_error)?)
+        } else {
+            None
+        };
+        if let Some(account) = account {
             if account.uid != own_uid {
                 if own_uid != 0 {
                     return Err(start_error(format!(
-                        "the daemon runs as uid {own_uid}, not root, so it cannot run as {who:?}"
+                        "the daemon runs as uid {own_uid}, not root, so it cannot run as {:?}",
+                        account.name
                     )));
                 }
                 ids = Some((account.uid, account.gid));
@@ -491,6 +518,9 @@ impl Registry {
         env.extend(request.env.clone());
         env.entry("PATH".into())
             .or_insert_with(|| DEFAULT_PATH.into());
+        if let Some(session) = &session {
+            env.insert("LMV_SESSION".into(), session.id.clone());
+        }
 
         // A bare program name resolves with the exec's own PATH, not the daemon's.
         let program = if request.argv[0].contains('/') {
@@ -503,19 +533,34 @@ impl Registry {
                 .find(|p| p.is_file())
                 .ok_or_else(|| start_error(format!("{:?} is not in PATH", request.argv[0])))?
         };
-        let mut command = Command::new(program);
-        command
-            .arg0(&request.argv[0])
-            .args(&request.argv[1..])
-            .env_clear()
-            .envs(&env);
-        if let Some((uid, gid)) = ids {
-            // As root, std drops the supplementary groups before switching.
-            command.uid(uid).gid(gid);
-        }
-        if let Some(gid) = group {
-            command.gid(gid);
-        }
+        let mut command = if let Some(session) = &session {
+            // The helper joins the cgroup and drops to the user before the program runs.
+            let (uid, gid) = ids.unwrap_or((session.account.uid, session.account.gid));
+            let gid = group.unwrap_or(gid);
+            let helper = std::env::current_exe()
+                .map_err(|e| start_error(format!("cannot find lmv-init itself: {e}")))?;
+            let mut c = Command::new(helper);
+            c.args(crate::sessions::helper_args(
+                &session.cgroup,
+                uid,
+                gid,
+                &program,
+                &request.argv,
+            ));
+            c
+        } else {
+            let mut c = Command::new(program);
+            c.arg0(&request.argv[0]).args(&request.argv[1..]);
+            if let Some((uid, gid)) = ids {
+                // As root, std drops the supplementary groups before switching.
+                c.uid(uid).gid(gid);
+            }
+            if let Some(gid) = group {
+                c.gid(gid);
+            }
+            c
+        };
+        command.env_clear().envs(&env);
 
         let cwd = match &request.cwd {
             Some(dir) => {

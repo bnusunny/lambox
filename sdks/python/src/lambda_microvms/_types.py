@@ -12,6 +12,7 @@ from ._model import _BOOL, _STR, Model
 __all__ = [
     "ApiError",
     "DaemonState",
+    "Egress",
     "ErrorCode",
     "ExecInfo",
     "ExecList",
@@ -25,6 +26,9 @@ __all__ = [
     "FsType",
     "FsWriteResult",
     "Health",
+    "SessionInfo",
+    "SessionList",
+    "SessionSpec",
 ]
 
 
@@ -49,6 +53,13 @@ class DaemonState(str, enum.Enum):
     READY = "ready"
 
 
+class Egress(str, enum.Enum):
+    """What a session's processes may reach over the network. Every policy refuses the metadata
+    service, where the VM's execution-role credentials are."""
+    OPEN = "open"
+    NONE = "none"
+
+
 class ErrorCode(str, enum.Enum):
     """Stable error codes. Clients branch on these, never on the message."""
     E_EXEC_NOT_FOUND = "E_EXEC_NOT_FOUND"
@@ -66,6 +77,10 @@ class ErrorCode(str, enum.Enum):
     E_FS_IO = "E_FS_IO"
     E_TCP_CONNECT = "E_TCP_CONNECT"
     E_TCP_LIMIT = "E_TCP_LIMIT"
+    E_SESSION_NOT_FOUND = "E_SESSION_NOT_FOUND"
+    E_SESSION_CONFLICT = "E_SESSION_CONFLICT"
+    E_SESSION_UNFENCED = "E_SESSION_UNFENCED"
+    E_INTERNAL = "E_INTERNAL"
 
 
 @dataclass
@@ -150,6 +165,8 @@ class ExecStartRequest(Model):
     group: Optional[str] = None
     inherit_image_env: bool = False
     kill_grace_sec: Optional[int] = None
+    session: Optional[str] = None
+    """Run in this session (`PUT /v1/sessions/{id}`): in its cgroup, under its fence, as its user. `user` must then be unset or the session's user."""
     stdin: bool = False
     timeout_sec: Optional[int] = None
     """Enforced by the daemon, so a client disconnect never leaves an unbounded process."""
@@ -163,6 +180,7 @@ class ExecStartRequest(Model):
         ("group", ("nullable", _STR), False, True),
         ("inherit_image_env", _BOOL, False, False),
         ("kill_grace_sec", ("nullable", ("int", 0)), False, True),
+        ("session", ("nullable", _STR), False, True),
         ("stdin", _BOOL, False, False),
         ("timeout_sec", ("nullable", ("int", 0)), False, True),
         ("user", ("nullable", _STR), False, True),
@@ -256,6 +274,51 @@ class Health(Model):
         ("app_exited", ("nullable", ("int", None)), False, True),
         ("features", ("list", _STR), False, False),
         ("resumed", _BOOL, False, False),
+    )
+
+
+@dataclass
+class SessionInfo(Model):
+    """Body of `GET /v1/sessions/{id}`, and of a successful `PUT`."""
+    cgroup: str
+    """The session's cgroup, as the daemon sees it."""
+    created_at: str
+    """RFC 3339, UTC."""
+    egress: "Egress"
+    id: str
+    uid: int
+    user: str
+
+    _FIELDS = (
+        ("cgroup", _STR, True, False),
+        ("created_at", _STR, True, False),
+        ("egress", ("named", "Egress"), True, False),
+        ("id", _STR, True, False),
+        ("uid", ("int", 0), True, False),
+        ("user", _STR, True, False),
+    )
+
+
+@dataclass
+class SessionList(Model):
+    """Body of `GET /v1/sessions`."""
+    sessions: List["SessionInfo"]
+
+    _FIELDS = (
+        ("sessions", ("list", ("named", "SessionInfo")), True, False),
+    )
+
+
+@dataclass
+class SessionSpec(Model):
+    """Body of `PUT /v1/sessions/{id}`."""
+    user: str
+    """The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not root, which could leave the session's cgroup."""
+    egress: "Egress" = field(default_factory=lambda: Egress.OPEN)
+
+    _FIELDS = (
+        ("user", _STR, True, False),
+        ("egress", ("named", "Egress"), False, False),
     )
 
 

@@ -259,6 +259,21 @@ IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGR
 
 SDK finding, not platform: websockets before 14.1 drops frames that are still buffered when the daemon closes an exec stream. With websockets 13.0 and 14.0, a replay read through `asyncio.wait_for` returned the stdout frame and then the close, with no stderr and no exit event; 14.1 and later return all three. The 14.1 changelog lists the fix for both the asyncio and the threading clients, so the sync SDK was exposed too; its test passed on 13.0 by timing. The SDK now requires websockets 14.2, which also stops `close()` from blocking when the network is gone. The floor check also found that `requires-python = ">=3.9"` was wrong: boto3 1.43.35 needs Python 3.10.
 
+## Sessions in lmv-init: 2026-12-10. Pass.
+`tools/e2e/session_probe.py lmv-init-sessions2-arm64 lmv-init-sessions-default-arm64`: 30 of 30 checks. The two images are built from one zip, the first with `ALL` and the second without. What was checked:
+- **The privileged VM:**
+  - Health lists `sessions`.
+  - A session exec, and its children, run as the session's user (`nobody`) in `/sys/fs/cgroup/lmv/<id>`, with `LMV_SESSION` set and `NoNewPrivs` 1.
+  - `open` refuses the metadata service and keeps other egress (Lambda 403) and DNS. The same user outside any session still reaches the metadata service, so the fence is the session's.
+  - `none` refuses a connect to `1.1.1.1` (curl exit 7) and every name lookup, and keeps loopback (the daemon's `/v1/health` answers).
+  - A session process cannot leave its cgroup, detach the programs, or call the daemon's `/v1/*` (`E_FORBIDDEN_PEER`).
+  - `PUT` again with the same spec returns the same session; a different spec is `E_SESSION_CONFLICT`; a different `user` on a session exec is refused.
+  - `DELETE` killed a running `sleep 300` in the session (result `signaled`, `KILL`) within 6 s, and removed the cgroup. After it, an exec in that session is `E_SESSION_NOT_FOUND`.
+  - After a suspend and resume, the remaining `none` session was still listed, still refused egress and still allowed loopback.
+- **The default VM:** health has no `sessions`, and `PUT` is 501 `E_SESSION_UNFENCED` ("no cgroup v2 hierarchy at /sys/fs/cgroup"). Nothing was created.
+
+Found on the way: the guest's `/etc/resolv.conf` names `127.0.0.2`, a resolver on loopback that forwards out. The first build's `none` allowed loopback, so names still resolved, which is a way out through DNS queries. `none` now also refuses port 53 on loopback (`lmv-bpf`, tested in its interpreter and live). The driver also gained a connect to a literal address, because with DNS refused a URL with a host name fails at resolution (curl exit 6) before any connect.
+
 ## Claude Code on Bedrock in a MicroVM: 2026-12-10. Pass.
 `tools/e2e/claude_probe.py lmv-agent-claude-arm64`, one privileged VM with `lmv-probe-exec-role` (inline policy `lmv-probe-bedrock`: invoke two Claude inference profiles).
 - Claude Code 2.1.341 ran headless as a non-root user. With the metadata service fenced from it, it took its AWS credentials from a root-owned container-credentials endpoint and called Bedrock (`us.anthropic.claude-sonnet-4-6`).

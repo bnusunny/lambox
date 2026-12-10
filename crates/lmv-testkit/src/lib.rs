@@ -78,6 +78,9 @@ pub fn check_vector_file(schema_dir: &Path, file: &VectorFile) -> Vec<String> {
         "FsStat" => check::<proto::FsStat>(schema_dir, file),
         "FsWriteResult" => check::<proto::FsWriteResult>(schema_dir, file),
         "FsTarResult" => check::<proto::FsTarResult>(schema_dir, file),
+        "SessionSpec" => check::<proto::SessionSpec>(schema_dir, file),
+        "SessionInfo" => check::<proto::SessionInfo>(schema_dir, file),
+        "SessionList" => check::<proto::SessionList>(schema_dir, file),
         other => vec![format!(
             "{other}: no Rust type is registered for this vector file"
         )],

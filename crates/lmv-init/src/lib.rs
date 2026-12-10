@@ -12,6 +12,7 @@ pub mod hooks;
 pub mod peer;
 pub mod reaper;
 pub mod ring;
+pub mod sessions;
 pub mod state;
 pub mod supervisor;
 pub mod tarx;
@@ -104,7 +105,18 @@ async fn health(State(shared): State<Arc<Shared>>) -> Json<Health> {
             DaemonState::Waiting
         },
         resumed,
-        features: FEATURES.iter().map(|f| (*f).to_string()).collect(),
+        features: FEATURES
+            .iter()
+            .map(|f| (*f).to_string())
+            // Only when this VM can fence one: a client can tell before it tries.
+            .chain(
+                shared
+                    .sessions
+                    .support()
+                    .is_ok()
+                    .then(|| "sessions".to_string()),
+            )
+            .collect(),
         app_exited: shared.app_exit_status(),
     })
 }
@@ -126,6 +138,13 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/v1/fs/file", get(fs::download).put(fs::upload))
         .route("/v1/fs/tar", get(fs::tar_download).put(fs::tar_upload))
         .route("/v1/tcp", get(tcp::open))
+        .route("/v1/sessions", get(sessions::list))
+        .route(
+            "/v1/sessions/{id}",
+            get(sessions::get)
+                .put(sessions::put)
+                .delete(sessions::delete),
+        )
         .route_layer(middleware::from_fn_with_state(shared.clone(), gate));
     Router::new()
         .route("/v1/health", get(health))

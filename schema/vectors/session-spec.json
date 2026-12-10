@@ -1,0 +1,17 @@
+{
+  "type": "SessionSpec",
+  "cases": [
+    {"name": "user-only", "valid": true,
+     "value": {"user": "agent"}},
+    {"name": "loopback-only", "valid": true,
+     "value": {"user": "1000", "egress": "none"}},
+    {"name": "open", "valid": true,
+     "value": {"user": "agent", "egress": "open"}},
+    {"name": "missing-user", "valid": false,
+     "value": {"egress": "open"}},
+    {"name": "unknown-egress", "valid": false,
+     "value": {"user": "agent", "egress": "some"}},
+    {"name": "user-is-a-number", "valid": false,
+     "value": {"user": 1000}}
+  ]
+}

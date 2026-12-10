@@ -101,6 +101,23 @@ pub enum ErrorCode {
     /// Too many tunnels are open. HTTP 429, retryable.
     #[serde(rename = "E_TCP_LIMIT")]
     TcpLimit,
+    /// No session with that id. HTTP 404.
+    #[serde(rename = "E_SESSION_NOT_FOUND")]
+    SessionNotFound,
+    /// A session with this id exists with a different spec, or too many sessions exist.
+    /// HTTP 409.
+    #[serde(rename = "E_SESSION_CONFLICT")]
+    SessionConflict,
+    /// This VM cannot fence a session: the daemon is not root, the cgroup v2 hierarchy is not
+    /// writable, or BPF programs cannot be loaded (the image needs
+    /// `additionalOsCapabilities: ["ALL"]`). HTTP 501. Nothing is created: the daemon never
+    /// runs a session without its fence.
+    #[serde(rename = "E_SESSION_UNFENCED")]
+    SessionUnfenced,
+    /// The daemon failed in a way the request cannot fix, for example a cgroup it could not
+    /// remove. HTTP 500.
+    #[serde(rename = "E_INTERNAL")]
+    Internal,
 }
 
 /// Body of every non-2xx response under `/v1/`.
@@ -137,6 +154,10 @@ pub struct ExecStartRequest {
     pub timeout_sec: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kill_grace_sec: Option<u32>,
+    /// Run in this session (`PUT /v1/sessions/{id}`): in its cgroup, under its fence, as its
+    /// user. `user` must then be unset or the session's user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// Coarse state of an exec.
@@ -252,9 +273,62 @@ pub struct FsTarResult {
     pub bytes: u64,
 }
 
+/// What a session's processes may reach over the network. Every policy refuses the metadata
+/// service, where the VM's execution-role credentials are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Egress {
+    /// Everything the VM can reach, except the metadata service.
+    #[default]
+    Open,
+    /// Loopback only: every TCP connect and UDP send to another address is refused, and so is
+    /// port 53 on loopback too, because the guest's resolver (127.0.0.2) forwards out. So
+    /// names do not resolve. Unix sockets are not affected.
+    None,
+}
+
+/// Body of `PUT /v1/sessions/{id}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionSpec {
+    /// The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not
+    /// root, which could leave the session's cgroup.
+    pub user: String,
+    #[serde(default)]
+    pub egress: Egress,
+}
+
+/// Body of `GET /v1/sessions/{id}`, and of a successful `PUT`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionInfo {
+    pub id: String,
+    pub user: String,
+    pub uid: u32,
+    pub egress: Egress,
+    /// The session's cgroup, as the daemon sees it.
+    pub cgroup: String,
+    /// RFC 3339, UTC.
+    pub created_at: String,
+}
+
+/// Body of `GET /v1/sessions`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionList {
+    pub sessions: Vec<SessionInfo>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_spec_needs_only_a_user() {
+        let spec: SessionSpec = serde_json::from_str(r#"{"user":"agent"}"#).unwrap();
+        assert_eq!(spec.egress, Egress::Open);
+        let none: SessionSpec =
+            serde_json::from_str(r#"{"user":"agent","egress":"none"}"#).unwrap();
+        assert_eq!(none.egress, Egress::None);
+        assert!(serde_json::from_str::<SessionSpec>(r#"{"user":"a","egress":"some"}"#).is_err());
+    }
 
     #[test]
     fn health_matches_the_draft_example() {

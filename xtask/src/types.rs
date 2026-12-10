@@ -302,6 +302,14 @@ pub fn python(defs: &BTreeMap<String, Def>) -> Result<String, String> {
                         String::new()
                     } else {
                         match (&f.default, &f.ty) {
+                            // An enum default must be the enum member, not its string. A
+                            // factory resolves the class when called, so module order does
+                            // not matter.
+                            (Some(Value::String(s)), Ty::Named(n))
+                                if matches!(defs.get(n), Some(Def::Enum { .. })) =>
+                            {
+                                format!(" = field(default_factory=lambda: {n}.{})", py_member(s))
+                            }
                             (Some(Value::Array(a)), _) if a.is_empty() => {
                                 " = field(default_factory=list)".into()
                             }
@@ -490,7 +498,8 @@ mod tests {
             "c":{"anyOf":[{"$ref":"#/$defs/E"},{"type":"null"}]},
             "d":{"type":"array","items":{"type":"string"},"default":[]},
             "e":{"type":"object","additionalProperties":{"type":"string"},"default":{}},
-            "f":{"type":"boolean","default":false}},
+            "f":{"type":"boolean","default":false},
+            "g":{"$ref":"#/$defs/E","default":"x"}},
             "$defs":{"E":{"oneOf":[{"type":"string","enum":["x","y"]},{"type":"string","const":"Z_1"}]}}}"##;
         let defs = collect(&[("T", schema.to_string())]).unwrap();
         assert_eq!(
@@ -514,6 +523,7 @@ mod tests {
         assert!(py.contains("    a: str\n"));
         assert!(py.contains("    d: List[str] = field(default_factory=list)"));
         assert!(py.contains("(\"b\", (\"nullable\", (\"int\", 0)), False, True)"));
+        assert!(py.contains("    g: \"E\" = field(default_factory=lambda: E.X)\n"));
         let ts = typescript(&defs).unwrap();
         assert!(ts.contains(
             "export const E = {\n  X: \"x\",\n  Y: \"y\",\n  Z_1: \"Z_1\",\n} as const;"

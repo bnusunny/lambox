@@ -1546,6 +1546,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lmv-bpf"
+version = "0.0.1"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "lmv-init"
 version = "0.0.1"
 dependencies = [
@@ -1553,6 +1560,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "lambda-microvm-proto",
+ "lmv-bpf",
  "rustix",
  "serde",
  "serde_json",
