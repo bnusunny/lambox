@@ -266,6 +266,19 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## Allow-list egress: 2026-12-10. Pass.
+`tools/e2e/egress_probe.py lmv-broker-egress2-arm64`, one privileged VM, one session `s-allow` (user `agent`) with `egress: allow` and `["github.com", "*.amazonaws.com:443", "1.1.1.1:443"]`, plus the Bedrock-only session role. 23 of 23 checks passed on the second run.
+
+The first run failed 3 checks, all DNS through Node's resolver (c-ares) to a named server: `ETIMEOUT`. c-ares drops an answer whose source is not the server it asked, and the answer came from the session's resolver on 127.0.0.1. glibc (`getent`) accepted it. The fix is a `recvmsg4` program that shows the original server as the source (CREDENTIAL-BROKER §16).
+
+- **Names:** `github.com` resolved and answered over HTTPS. `example.com` got `NXDOMAIN` (`getent` exit 2, curl exit 6). `bedrock-runtime.us-west-2.amazonaws.com` was reachable on 443 and refused on 80; `amazonaws.com` itself did not resolve.
+- **Addresses:** `1.1.1.1` was reachable on 443 and refused on 80; `1.0.0.1` was refused. An address learned from DNS (github.com's) was reachable by address.
+- **DNS bypass:** a query sent straight to 8.8.8.8 was answered by the session's resolver: `example.com` refused, `github.com` resolved. AAAA queries got no records, and an IPv6 connect was refused.
+- **Unchanged:** the metadata service is refused, the credentials endpoint on loopback works, and the same user outside the session reaches `example.com`.
+- **Claude Code** on Bedrock answered `832040` in 3 turns with only `*.amazonaws.com:443` allowed. Its only traffic was to Bedrock, with nonessential traffic off.
+- **Runtime log:** the resolver's start line (`allow list (3 entries), resolver on 127.0.0.1:<port>`) and each refused name (`example.com`, `amazonaws.com`).
+- The guest's `/etc/resolv.conf` lists `127.0.0.2` and then `169.254.53.53`.
+
 ## Claude Code on Bedrock on a real repository: 2026-12-10. Pass.
 `tools/e2e/claude_repo_probe.py lmv-broker-git-arm64`, one privileged 512 MiB VM, one session `s-claude` for the user `agent` with both kinds of brokered credentials: `lmv-probe-session-role` narrowed to Bedrock, and `bnusunny/lmv` with `contents: read` through `lmv-probe-github-vendor`. 7 of 7 checks passed.
 

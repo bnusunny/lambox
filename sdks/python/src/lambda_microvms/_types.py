@@ -60,6 +60,7 @@ class Egress(str, enum.Enum):
     service, where the VM's execution-role credentials are."""
     OPEN = "open"
     NONE = "none"
+    ALLOW = "allow"
 
 
 class ErrorCode(str, enum.Enum):
@@ -327,6 +328,8 @@ class SessionInfo(Model):
     id: str
     uid: int
     user: str
+    allow: List[str] = field(default_factory=list)
+    """With `egress: allow`, the allow list."""
     aws_role_arn: Optional[str] = None
     """The role the session's AWS credentials come from, when it has any."""
     git_hosts: List[str] = field(default_factory=list)
@@ -339,6 +342,7 @@ class SessionInfo(Model):
         ("id", _STR, True, False),
         ("uid", ("int", 0), True, False),
         ("user", _STR, True, False),
+        ("allow", ("list", _STR), False, False),
         ("aws_role_arn", ("nullable", _STR), False, True),
         ("git_hosts", ("list", _STR), False, False),
     )
@@ -359,6 +363,8 @@ class SessionSpec(Model):
     """Body of `PUT /v1/sessions/{id}`."""
     user: str
     """The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not root, which could leave the session's cgroup."""
+    allow: List[str] = field(default_factory=list)
+    """With `egress: allow`, what the session may reach. Each entry is a host name (`github.com`), a wildcard for its subdomains (`*.amazonaws.com`, not the name itself), an IPv4 address or network (`10.0.0.0/16`), optionally with `:port` (names and single addresses only). Nothing that covers the metadata service."""
     aws: Optional["SessionAws"] = None
     """AWS credentials for the session's processes. The daemon assumes this role with the VM's execution role and serves the result to the session only, through a container-credentials endpoint that AWS SDKs read on their own."""
     egress: "Egress" = field(default_factory=lambda: Egress.OPEN)
@@ -367,6 +373,7 @@ class SessionSpec(Model):
 
     _FIELDS = (
         ("user", _STR, True, False),
+        ("allow", ("list", _STR), False, False),
         ("aws", ("nullable", ("named", "SessionAws")), False, True),
         ("egress", ("named", "Egress"), False, False),
         ("git", ("list", ("named", "SessionGit")), False, False),

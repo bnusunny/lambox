@@ -4,6 +4,13 @@
   "description": "Body of `PUT /v1/sessions/{id}`.",
   "type": "object",
   "properties": {
+    "allow": {
+      "description": "With `egress: allow`, what the session may reach. Each entry is a host name\n(`github.com`), a wildcard for its subdomains (`*.amazonaws.com`, not the name itself),\nan IPv4 address or network (`10.0.0.0/16`), optionally with `:port` (names and single\naddresses only). Nothing that covers the metadata service.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "aws": {
       "description": "AWS credentials for the session's processes. The daemon assumes this role with the VM's\nexecution role and serves the result to the session only, through a container-credentials\nendpoint that AWS SDKs read on their own.",
       "anyOf": [
@@ -47,6 +54,11 @@
           "description": "Loopback only: every TCP connect and UDP send to another address is refused, and so is\nport 53 on loopback too, because the guest's resolver (127.0.0.2) forwards out. So\nnames do not resolve. Unix sockets are not affected.",
           "type": "string",
           "const": "none"
+        },
+        {
+          "description": "Only what `allow` lists, and loopback. Names resolve through the session's own resolver\nin the daemon, which answers only for allowed names and lets the session reach the\naddresses it returned. IPv4 only: no AAAA answers, and IPv6 is loopback only.",
+          "type": "string",
+          "const": "allow"
         }
       ]
     },

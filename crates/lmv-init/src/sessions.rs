@@ -51,6 +51,8 @@ pub struct Session {
     token: Option<String>,
     /// Where the token is, readable by the session's user only.
     pub token_file: Option<PathBuf>,
+    /// With `egress: allow`, the session's resolver and allow-list map.
+    egress: Option<crate::egress::Guard>,
 }
 
 impl Session {
@@ -60,6 +62,7 @@ impl Session {
             user: self.account.name.clone(),
             uid: self.account.uid,
             egress: self.spec.egress,
+            allow: self.spec.allow.clone(),
             cgroup: self.cgroup.display().to_string(),
             created_at: self.created_at.clone(),
             aws_role_arn: self.spec.aws.as_ref().map(|a| a.role_arn.clone()),
@@ -201,6 +204,8 @@ impl Sessions {
         }
         crate::broker::validate_git(&spec.git)
             .map_err(|e| fail(StatusCode::BAD_REQUEST, ErrorCode::BadRequest, e))?;
+        let rules = crate::egress::rules_of(&spec)
+            .map_err(|e| fail(StatusCode::BAD_REQUEST, ErrorCode::BadRequest, e))?;
         self.support().map_err(unfenced)?;
         let brokered = spec.aws.is_some() || !spec.git.is_empty();
 
@@ -244,14 +249,23 @@ impl Sessions {
         }
         std::fs::create_dir(&cgroup)
             .map_err(|e| unfenced(format!("cannot create {}: {e}", cgroup.display())))?;
-        let fence = match spec.egress {
-            Egress::Open => lmv_bpf::Fence::DenyMetadata,
-            Egress::None => lmv_bpf::Fence::LoopbackOnly,
+        let fenced = match spec.egress {
+            Egress::Open => lmv_bpf::attach(&cgroup, lmv_bpf::Fence::DenyMetadata).map(|()| None),
+            Egress::None => lmv_bpf::attach(&cgroup, lmv_bpf::Fence::LoopbackOnly).map(|()| None),
+            Egress::Allow => match crate::egress::start(id, &rules) {
+                Ok(guard) => {
+                    lmv_bpf::attach_allow(&cgroup, guard.map(), guard.port).map(|()| Some(guard))
+                }
+                Err(e) => Err(std::io::Error::other(e)),
+            },
         };
-        if let Err(e) = lmv_bpf::attach(&cgroup, fence) {
-            let _ = std::fs::remove_dir(&cgroup);
-            return Err(unfenced(format!("cannot attach the fence: {e}")));
-        }
+        let egress = match fenced {
+            Ok(guard) => guard,
+            Err(e) => {
+                let _ = std::fs::remove_dir(&cgroup);
+                return Err(unfenced(format!("cannot attach the fence: {e}")));
+            }
+        };
         let (token, token_file) = if brokered {
             let made = crate::broker::new_token().and_then(|token| {
                 crate::broker::write_token(id, &token, account.uid, account.gid)
@@ -280,6 +294,7 @@ impl Sessions {
             created_at: rfc3339(SystemTime::now()),
             token,
             token_file,
+            egress,
         });
         let info = session.info();
         table.insert(id.to_string(), session);
@@ -296,6 +311,9 @@ impl Sessions {
         let session = self.table().remove(id).ok_or_else(not_found)?;
         // The token stops working at once (it is no longer in the table); the file goes too.
         self.broker.forget(id);
+        if let Some(guard) = &session.egress {
+            guard.stop();
+        }
         if let Some(path) = &session.token_file {
             let _ = std::fs::remove_file(path);
         }

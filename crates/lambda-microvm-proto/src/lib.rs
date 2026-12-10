@@ -285,6 +285,10 @@ pub enum Egress {
     /// port 53 on loopback too, because the guest's resolver (127.0.0.2) forwards out. So
     /// names do not resolve. Unix sockets are not affected.
     None,
+    /// Only what `allow` lists, and loopback. Names resolve through the session's own resolver
+    /// in the daemon, which answers only for allowed names and lets the session reach the
+    /// addresses it returned. IPv4 only: no AAAA answers, and IPv6 is loopback only.
+    Allow,
 }
 
 /// Body of `PUT /v1/sessions/{id}`.
@@ -295,6 +299,12 @@ pub struct SessionSpec {
     pub user: String,
     #[serde(default)]
     pub egress: Egress,
+    /// With `egress: allow`, what the session may reach. Each entry is a host name
+    /// (`github.com`), a wildcard for its subdomains (`*.amazonaws.com`, not the name itself),
+    /// an IPv4 address or network (`10.0.0.0/16`), optionally with `:port` (names and single
+    /// addresses only). Nothing that covers the metadata service.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
     /// AWS credentials for the session's processes. The daemon assumes this role with the VM's
     /// execution role and serves the result to the session only, through a container-credentials
     /// endpoint that AWS SDKs read on their own.
@@ -345,6 +355,9 @@ pub struct SessionInfo {
     pub user: String,
     pub uid: u32,
     pub egress: Egress,
+    /// With `egress: allow`, the allow list.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
     /// The session's cgroup, as the daemon sees it.
     pub cgroup: String,
     /// RFC 3339, UTC.

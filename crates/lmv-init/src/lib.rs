@@ -6,6 +6,7 @@
 
 pub mod broker;
 pub mod config;
+pub mod egress;
 pub mod exec;
 pub mod forward;
 pub mod fs;

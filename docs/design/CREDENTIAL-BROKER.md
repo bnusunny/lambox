@@ -104,7 +104,7 @@ Protocol change: `ExecStartRequest` gains `session`. A new `PUT /v1/sessions/{id
 
 Egress limits where a leaked credential can go, and what an agent can reach at all.
 - **By address:** the session's `connect4`/`connect6`/`sendmsg` BPF programs allow listed CIDRs and ports and refuse the rest. This is measured (fence probe) and simple, but most hosts are behind CDNs with changing addresses.
-- **By name:** a later phase. The session's DNS traffic (`sendmsg4` to port 53) is redirected to a resolver in `lmv-init`. It answers only allowed names and adds each answer's addresses to a per-session BPF map of allowed addresses, until the record's TTL ends. This is the pattern FQDN network policies use. Not built or measured.
+- **By name:** the session's DNS traffic (port 53, to any address) is redirected to a resolver in `lmv-init`. It answers only allowed names and adds each answer's addresses to a per-session BPF map of allowed addresses. This is the pattern FQDN network policies use. **Built** (§16), without TTL expiry.
 - `open` mode (everything except the metadata service) stays available for trusted work.
 
 ## 8. Audit
@@ -146,7 +146,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 ## 11. Open points
 
 1. The token vendor for GitHub: which repositories and permissions a session may request. The test deployment lets any session ask for any repository the App is installed on, with any permission the App has; a production vendor needs a policy of its own (per tenant, per execution role). The App's private key lives in Secrets Manager, readable by the vendor's role only (§15).
-2. The DNS-based egress allow list (§7): build it, and measure it against CDN-hosted names.
+2. The DNS-based egress allow list (§16): addresses learned from DNS stay allowed for the session's life. Whether to expire them with the record's TTL, and how that behaves for CDN-hosted names whose addresses change under long-lived connections, is not measured.
 3. How Codex CLI and Kiro CLI authenticate in a VM: Bedrock or another AWS-signed provider, a headless token, or neither.
 4. Whether `SourceIdentity` and session tags are enough for per-session cost attribution of Bedrock usage, or a role per tenant is needed.
 5. Whether to serve the AWS endpoint over the unix socket as well, for agents whose SDK supports it.
@@ -156,7 +156,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
 2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail. **Built** (§14).
 3. The git helper and a GitHub token vendor. **Built** (§15): a session cloned, committed and pushed to a private repository with a GitHub App token, and a push to another repository was refused.
-4. Address-based egress for sessions, then the DNS-based allow list.
+4. Address-based egress for sessions, then the DNS-based allow list. **Built** together as `egress: allow` (§16).
 5. `lmv agent run`: a CLI command that starts a session and an agent in one step.
 
 ## 13. Sessions as built (step 1)
@@ -223,3 +223,18 @@ Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The c
   - Its role, `lmv-probe-github-vendor-role`, may read only that secret. The execution role never sees the key. `image/probe/iam/create-github-vendor.sh` creates both; the test App is `lmv-test-vendor-bnusunny`, registered with `image/probe/github-app/create-app.html` (GitHub's manifest flow) and installed on `bnusunny/lmv` only.
 
 Live (`tools/e2e/git_probe.py`, 20 of 20, stub vendor; `tools/e2e/git_push_probe.py`, 12 of 12, GitHub): see `PLATFORM-FINDINGS.md`, "The credential broker's git credentials" and "Pushing to GitHub from a session".
+
+## 16. Allow-list egress as built (step 4)
+
+- **Spec:** `egress: "allow"` with `allow`, a list of up to 256 entries: a host name (`github.com`), a wildcard for its subdomains (`*.amazonaws.com`, which does not cover `amazonaws.com` itself), or an IPv4 address or network (`10.0.0.0/16`). Names and single addresses take an optional `:port`. Checked before anything is created: anything that covers 169.254.169.254 is refused, as are IPv6 entries, a port on a network, and `allow` without `egress: allow`. Each failure is 400. `SessionInfo.allow` reports the list.
+- **Fence** (`lmv_bpf::attach_allow`), per session:
+  - `connect4` and `sendmsg4`: loopback is allowed. Port 53, to any address, is rewritten to the session's resolver on `127.0.0.1:<port>`. Anything else is allowed only when the session's LPM-trie map matches `{address, port}`. Entries are networks with any port, or one address with one port.
+  - `recvmsg4`: a datagram from the resolver shows as coming from the address the socket sent its query to. Resolvers such as c-ares drop answers from any other source. The DNS path records each socket's original destination in an LRU hash keyed by socket cookie.
+  - IPv6: loopback only (`LOOPBACK_ONLY_6`), and the resolver answers no AAAA records, so clients use IPv4.
+- **Resolver** (`crates/lmv-init/src/egress.rs`): UDP and TCP on the same loopback port, one per session, outside the session's cgroup.
+  - An allowed name with type `A` is forwarded to the guest's resolver (the first IPv4 `nameserver` in `/etc/resolv.conf`, 127.0.0.2 in the VM). Before the answer is returned, each address in it goes into the map, with the rule's port when it has one.
+  - Other types for an allowed name get an empty answer. Other names get `NXDOMAIN`, logged as `session <id> egress refused: <name> is not allowed`.
+  - Link-local and `0.0.0.0/8` answers are never added to the map, so an allowed name that resolves to the metadata service does not open it.
+- **Lifetime:** addresses learned from DNS stay in the map for the session's life (open point 2). `DELETE` stops the resolver; the cgroup and its programs go with the session.
+
+Live (`tools/e2e/egress_probe.py`, 23 of 23): see `PLATFORM-FINDINGS.md`, "Allow-list egress".

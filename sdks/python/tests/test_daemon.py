@@ -174,6 +174,21 @@ def test_sessions_fail_closed_on_a_daemon_that_cannot_fence(daemon):
     assert "sessions" not in daemon.health().features
 
 
+def test_session_allow_lists_reach_the_daemon(daemon):
+    if os.geteuid() == 0:
+        pytest.skip("as root the daemon may be able to fence")
+    with pytest.raises(ApiError) as e:
+        daemon.session_put("s-1", "nobody", egress="allow", allow=["169.254.169.254"])
+    assert (e.value.status, e.value.code) == (400, types.ErrorCode.E_BAD_REQUEST)
+    assert "metadata service" in str(e.value)
+    with pytest.raises(ApiError) as e:
+        daemon.session_put("s-1", "nobody", allow=["github.com"])
+    assert "egress: allow" in str(e.value)
+    with pytest.raises(ApiError) as e:
+        daemon.session_put("s-1", "nobody", egress="allow", allow=["github.com", "*.amazonaws.com:443"])
+    assert e.value.code == types.ErrorCode.E_SESSION_UNFENCED
+
+
 def test_session_git_settings_reach_the_daemon(daemon):
     if os.geteuid() == 0:
         pytest.skip("as root the daemon may be able to fence")

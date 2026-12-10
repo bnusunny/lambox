@@ -69,6 +69,60 @@ const fn exit() -> Insn {
     insn(EXIT, 0, 0, 0, 0)
 }
 
+const MOV64_X: u8 = 0xbf; // BPF_ALU64 | BPF_MOV | BPF_X
+const ADD64_K: u8 = 0x07; // BPF_ALU64 | BPF_ADD | BPF_K
+const STX_MEM_W: u8 = 0x63; // BPF_STX | BPF_MEM | BPF_W
+const ST_MEM_W: u8 = 0x62; // BPF_ST | BPF_MEM | BPF_W
+const JNE_K: u8 = 0x55; // BPF_JMP | BPF_JNE | BPF_K (64-bit, for pointers)
+const CALL: u8 = 0x85; // BPF_JMP | BPF_CALL
+const LD_IMM64: u8 = 0x18; // BPF_LD | BPF_IMM | BPF_DW
+/// `src` of a `LD_IMM64` whose immediate is a map's file descriptor.
+const PSEUDO_MAP_FD: u8 = 1;
+/// `bpf_map_lookup_elem`.
+const FN_MAP_LOOKUP: i32 = 1;
+/// `bpf_map_update_elem`.
+const FN_MAP_UPDATE: i32 = 2;
+/// `bpf_get_socket_cookie`.
+const FN_SOCKET_COOKIE: i32 = 46;
+const STX_MEM_DW: u8 = 0x7b; // BPF_STX | BPF_MEM | BPF_DW
+const JEQ_K: u8 = 0x15; // BPF_JMP | BPF_JEQ | BPF_K (64-bit)
+
+/// `*(u64 *)(dst + off) = src`.
+const fn stx_dw(dst: u8, src: u8, off: i16) -> Insn {
+    insn(STX_MEM_DW, dst, src, off, 0)
+}
+const fn jeq(dst: u8, imm: i32, off: i16) -> Insn {
+    insn(JEQ_K, dst, 0, off, imm)
+}
+
+const fn mov_reg(dst: u8, src: u8) -> Insn {
+    insn(MOV64_X, dst, src, 0, 0)
+}
+const fn add(dst: u8, imm: i32) -> Insn {
+    insn(ADD64_K, dst, 0, 0, imm)
+}
+/// `*(u32 *)(dst + off) = src`.
+const fn stx_w(dst: u8, src: u8, off: i16) -> Insn {
+    insn(STX_MEM_W, dst, src, off, 0)
+}
+/// `*(u32 *)(dst + off) = imm`.
+const fn st_w(dst: u8, off: i16, imm: i32) -> Insn {
+    insn(ST_MEM_W, dst, 0, off, imm)
+}
+const fn jne(dst: u8, imm: i32, off: i16) -> Insn {
+    insn(JNE_K, dst, 0, off, imm)
+}
+const fn call(helper: i32) -> Insn {
+    insn(CALL, 0, 0, 0, helper)
+}
+/// `dst = map` (two instruction slots).
+const fn ld_map(dst: u8, fd: i32) -> [Insn; 2] {
+    [
+        insn(LD_IMM64, dst, PSEUDO_MAP_FD, 0, fd),
+        insn(0, 0, 0, 0, 0),
+    ]
+}
+
 /// Offsets in `struct bpf_sock_addr`, the context of these programs.
 const USER_IP4: i16 = 4;
 const USER_IP6: i16 = 8;
@@ -143,8 +197,100 @@ pub const LOOPBACK_ONLY_6: &[Insn] = &[
     exit(),                 // 16
 ];
 
+/// The loopback address the allow-list program sends DNS to.
+const LOOPBACK4: i32 = word(127, 0, 0, 1);
+
+/// IPv4, for an allow list: DNS (port 53, to any address) goes to the session's resolver on
+/// 127.0.0.1:`dns_port`; loopback is allowed; anything else only when the map has it.
+///
+/// The map is an LPM trie keyed by `{prefixlen, address, port}` (see [`AllowMap`]): the lookup
+/// key has the full 64-bit prefix, so it matches an entry for the exact address and port, or
+/// for the address (or a network) with any port. Before it redirects DNS, the program records
+/// the socket's original destination in `orig`, keyed by socket cookie, for [`dns_reply_4`].
+pub fn allow_list_4(map_fd: i32, orig_fd: i32, dns_port: u16) -> Vec<Insn> {
+    let dns_to = u32::from(dns_port.to_be()) as i32;
+    let mut p = vec![
+        mov_reg(6, 1),          // 0: r6 = ctx
+        ldx_w(7, 6, USER_PORT), // 1
+        ldx_w(8, 6, USER_IP4),  // 2
+        jeq32(7, DNS_PORT, 14), // 3: port 53 -> resolver (18)
+        mov_reg(2, 8),          // 4
+        and32(2, 0xff),         // 5
+        jeq32(2, 0x7f, 28),     // 6: 127/8 -> allow (35)
+        st_w(10, -16, 64),      // 7: key.prefixlen = 64
+        stx_w(10, 8, -12),      // 8: key.address
+        stx_w(10, 7, -8),       // 9: key.port
+    ];
+    p.extend(ld_map(1, map_fd)); // 10, 11
+    p.extend([
+        mov_reg(2, 10),         // 12
+        add(2, -16),            // 13: r2 = &key
+        call(FN_MAP_LOOKUP),    // 14
+        jne(0, 0, 19),          // 15: found -> allow (35)
+        mov(0, 0),              // 16: refuse
+        exit(),                 // 17
+        mov_reg(1, 6),          // 18: resolver: remember where it was going
+        call(FN_SOCKET_COOKIE), // 19
+        stx_dw(10, 0, -8),      // 20: key = cookie
+        stx_w(10, 8, -16),      // 21: value.address
+        stx_w(10, 7, -12),      // 22: value.port
+    ]);
+    p.extend(ld_map(1, orig_fd)); // 23, 24
+    p.extend([
+        mov_reg(2, 10),         // 25
+        add(2, -8),             // 26
+        mov_reg(3, 10),         // 27
+        add(3, -16),            // 28
+        mov(4, 0),              // 29
+        call(FN_MAP_UPDATE),    // 30
+        mov(2, LOOPBACK4),      // 31
+        stx_w(6, 2, USER_IP4),  // 32
+        mov(2, dns_to),         // 33
+        stx_w(6, 2, USER_PORT), // 34
+        mov(0, 1),              // 35: allow
+        exit(),                 // 36
+    ]);
+    p
+}
+
+/// IPv4 `recvmsg`, for an allow list: a datagram from the session's resolver shows as coming
+/// from where the socket sent its query (from `orig`), because resolvers such as c-ares drop
+/// answers from any other address. Always lets the datagram through.
+pub fn dns_reply_4(orig_fd: i32, dns_port: u16) -> Vec<Insn> {
+    let dns_to = u32::from(dns_port.to_be()) as i32;
+    let mut p = vec![
+        mov_reg(6, 1),           // 0
+        ldx_w(7, 6, USER_PORT),  // 1
+        ldx_w(8, 6, USER_IP4),   // 2
+        jne32(8, LOOPBACK4, 14), // 3: not the resolver -> out (18)
+        jne32(7, dns_to, 13),    // 4
+        mov_reg(1, 6),           // 5
+        call(FN_SOCKET_COOKIE),  // 6
+        stx_dw(10, 0, -8),       // 7
+    ];
+    p.extend(ld_map(1, orig_fd)); // 8, 9
+    p.extend([
+        mov_reg(2, 10),         // 10
+        add(2, -8),             // 11
+        call(FN_MAP_LOOKUP),    // 12
+        jeq(0, 0, 4),           // 13: not recorded -> out (18)
+        ldx_w(2, 0, 0),         // 14
+        stx_w(6, 2, USER_IP4),  // 15
+        ldx_w(2, 0, 4),         // 16
+        stx_w(6, 2, USER_PORT), // 17
+        mov(0, 1),              // 18: out
+        exit(),                 // 19
+    ]);
+    p
+}
+
 // ---------------------------------------------------------------------------- bpf(2)
 
+const BPF_MAP_CREATE: c_long = 0;
+const BPF_MAP_UPDATE_ELEM: c_long = 2;
+const BPF_MAP_TYPE_LPM_TRIE: u32 = 11;
+const BPF_MAP_TYPE_LRU_HASH: u32 = 9;
+const BPF_F_NO_PREALLOC: u32 = 1;
 const BPF_PROG_LOAD: c_long = 5;
 const BPF_PROG_ATTACH: c_long = 8;
 const BPF_PROG_QUERY: c_long = 16;
@@ -159,6 +305,7 @@ pub enum Hook {
     Connect6 = 11,
     Sendmsg4 = 14,
     Sendmsg6 = 15,
+    Recvmsg4 = 19,
 }
 
 #[repr(C)]
@@ -195,6 +342,148 @@ struct ProgQuery {
     prog_ids: u64,
     prog_cnt: u32,
     _pad: u32,
+}
+
+#[repr(C)]
+struct MapCreate {
+    map_type: u32,
+    key_size: u32,
+    value_size: u32,
+    max_entries: u32,
+    map_flags: u32,
+}
+
+#[repr(C)]
+struct MapElem {
+    map_fd: u32,
+    _pad: u32,
+    key: u64,
+    value: u64,
+    flags: u64,
+}
+
+/// An allow list's map: an LPM trie of IPv4 networks, each with any port or one port.
+/// Programs that use it hold their own reference, so the map lives as long as the longer of
+/// this handle and the cgroup's programs.
+#[derive(Debug)]
+pub struct AllowMap {
+    lpm: OwnedFd,
+    /// Socket cookie -> where its DNS query was going (`{address, port}`).
+    orig: OwnedFd,
+}
+
+/// `{prefixlen, address, port}`: `port` as `user_port` holds it (network order in the low two
+/// bytes, as a little-endian u32).
+#[repr(C)]
+struct LpmKey {
+    prefixlen: u32,
+    address: [u8; 4],
+    port: u32,
+}
+
+impl AllowMap {
+    pub const MAX_ENTRIES: u32 = 16 * 1024;
+
+    pub fn new() -> io::Result<Self> {
+        let lpm = create_map(
+            BPF_MAP_TYPE_LPM_TRIE,
+            std::mem::size_of::<LpmKey>() as u32,
+            4,
+            Self::MAX_ENTRIES,
+            BPF_F_NO_PREALLOC,
+        )?;
+        let orig = create_map(BPF_MAP_TYPE_LRU_HASH, 8, 8, 4096, 0)?;
+        Ok(Self { lpm, orig })
+    }
+
+    pub fn fd(&self) -> i32 {
+        self.lpm.as_raw_fd()
+    }
+
+    pub fn orig_fd(&self) -> i32 {
+        self.orig.as_raw_fd()
+    }
+
+    /// Allow `network/prefix` with any port, or the one address with `port`.
+    pub fn allow(
+        &self,
+        network: std::net::Ipv4Addr,
+        prefix: u8,
+        port: Option<u16>,
+    ) -> io::Result<()> {
+        let (prefixlen, port) = match port {
+            Some(p) if prefix == 32 => (48, u32::from(p.to_be())),
+            Some(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a port needs a single address",
+                ));
+            }
+            None if prefix <= 32 => (u32::from(prefix), 0),
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "an IPv4 prefix is at most 32",
+                ));
+            }
+        };
+        let key = LpmKey {
+            prefixlen,
+            address: network.octets(),
+            port,
+        };
+        let value: u32 = 1;
+        let mut attr = MapElem {
+            map_fd: self.lpm.as_raw_fd() as u32,
+            _pad: 0,
+            key: &key as *const LpmKey as u64,
+            value: &value as *const u32 as u64,
+            flags: 0,
+        };
+        bpf(BPF_MAP_UPDATE_ELEM, &mut attr).map(|_| ())
+    }
+}
+
+fn create_map(
+    map_type: u32,
+    key_size: u32,
+    value_size: u32,
+    max_entries: u32,
+    map_flags: u32,
+) -> io::Result<OwnedFd> {
+    let mut attr = MapCreate {
+        map_type,
+        key_size,
+        value_size,
+        max_entries,
+        map_flags,
+    };
+    let fd = bpf(BPF_MAP_CREATE, &mut attr)?;
+    // SAFETY: a successful BPF_MAP_CREATE returns a new file descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+}
+
+/// Attach an allow-list fence: [`allow_list_4`] for IPv4 TCP connects and UDP sends,
+/// [`dns_reply_4`] for IPv4 UDP receives, and [`LOOPBACK_ONLY_6`] for IPv6 (an allow list is
+/// IPv4 only; the session's resolver answers no AAAA records, so clients use IPv4).
+pub fn attach_allow(cgroup: &Path, map: &AllowMap, dns_port: u16) -> io::Result<()> {
+    let dir = File::open(cgroup)?;
+    let v4 = allow_list_4(map.fd(), map.orig_fd(), dns_port);
+    let reply = dns_reply_4(map.orig_fd(), dns_port);
+    let loaded = [
+        (Hook::Connect4, v4.as_slice(), "lmv_al4"),
+        (Hook::Sendmsg4, v4.as_slice(), "lmv_al4u"),
+        (Hook::Recvmsg4, reply.as_slice(), "lmv_dns4r"),
+        (Hook::Connect6, LOOPBACK_ONLY_6, "lmv_lo6"),
+        (Hook::Sendmsg6, LOOPBACK_ONLY_6, "lmv_lo6u"),
+    ]
+    .iter()
+    .map(|(hook, insns, name)| load(insns, *hook, name).map(|fd| (*hook, fd)))
+    .collect::<io::Result<Vec<_>>>()?;
+    for (hook, fd) in &loaded {
+        attach_fd(&dir, fd, *hook)?;
+    }
+    Ok(())
 }
 
 fn bpf<T>(cmd: c_long, attr: &mut T) -> io::Result<c_long> {
@@ -368,44 +657,246 @@ mod tests {
         assert_eq!(std::mem::size_of::<ProgQuery>(), 32);
     }
 
-    /// A tiny interpreter for the instructions these programs use, so their logic is tested
-    /// without a kernel: it runs a program on a fake `bpf_sock_addr`.
     fn run(prog: &[Insn], ip4: [u8; 4], ip6: [u8; 16]) -> u64 {
         run_port(prog, ip4, ip6, 443)
     }
 
     fn run_port(prog: &[Insn], ip4: [u8; 4], ip6: [u8; 16], port: u16) -> u64 {
+        exec(prog, &mut ctx_of(ip4, ip6, port), &[])
+    }
+
+    fn ctx_of(ip4: [u8; 4], ip6: [u8; 16], port: u16) -> [u8; 64] {
         let mut ctx = [0u8; 64];
         ctx[4..8].copy_from_slice(&ip4);
         ctx[8..24].copy_from_slice(&ip6);
         // user_port: the port in network order in the low two bytes of the field.
         ctx[24..26].copy_from_slice(&port.to_be_bytes());
+        ctx
+    }
+
+    /// An LPM entry: `(prefixlen, the 8 data bytes)`.
+    type Entry = (u32, [u8; 8]);
+
+    fn lpm_match(map: &[Entry], key: &[u8]) -> bool {
+        let want = u32::from_le_bytes(key[..4].try_into().unwrap());
+        let data = &key[4..12];
+        map.iter().any(|(len, entry)| {
+            *len <= want
+                && (0..*len as usize).all(|bit| {
+                    let mask = 0x80u8 >> (bit % 8);
+                    data[bit / 8] & mask == entry[bit / 8] & mask
+                })
+        })
+    }
+
+    /// What the interpreter's helpers see: the allow list's entries, the `orig` map, and the
+    /// socket's cookie.
+    #[derive(Default)]
+    struct World {
+        lpm: Vec<Entry>,
+        orig: std::collections::HashMap<u64, [u8; 8]>,
+        cookie: u64,
+    }
+
+    const LPM_FD: i32 = 7;
+    const ORIG_FD: i32 = 8;
+
+    /// A tiny interpreter for the instructions these programs use, so their logic is tested
+    /// without a kernel: it runs a program on a fake `bpf_sock_addr`, with a 64-byte stack and
+    /// the helpers the programs call.
+    fn exec(prog: &[Insn], ctx: &mut [u8; 64], map: &[Entry]) -> u64 {
+        let mut world = World {
+            lpm: map.to_vec(),
+            ..World::default()
+        };
+        exec_in(prog, ctx, &mut world)
+    }
+
+    fn exec_in(prog: &[Insn], ctx: &mut [u8; 64], world: &mut World) -> u64 {
+        const CTX: u64 = 1 << 40;
+        const STACK_TOP: u64 = 2 << 40;
+        const VALUE: u64 = 3 << 40;
+        const MAP: u64 = 0xfe00;
+        let mut stack = [0u8; 64];
+        let mut value = [0u8; 8];
         let mut r = [0u64; 11];
+        r[1] = CTX;
+        r[10] = STACK_TOP;
         let mut pc = 0usize;
+        // Which buffer an address is in (0 ctx, 1 stack, 2 a map value), and where.
+        let mem = |base: u64, off: i16| -> (u8, usize) {
+            let at = base.wrapping_add(off as i64 as u64);
+            if (CTX..CTX + 64).contains(&at) {
+                (0, (at - CTX) as usize)
+            } else if (VALUE..VALUE + 8).contains(&at) {
+                (2, (at - VALUE) as usize)
+            } else {
+                assert!((STACK_TOP - 64..STACK_TOP).contains(&at), "out of bounds");
+                (1, (at - (STACK_TOP - 64)) as usize)
+            }
+        };
         loop {
             let i = prog[pc];
             let (dst, src) = ((i.regs & 0x0f) as usize, (i.regs >> 4) as usize);
             pc += 1;
+            let jump = |pc: usize| (pc as i64 + i64::from(i.off)) as usize;
             match i.code {
                 LDX_MEM_W => {
-                    assert_eq!(src, 1, "loads are from the context");
-                    let at = i.off as usize;
-                    r[dst] = u64::from(u32::from_le_bytes(ctx[at..at + 4].try_into().unwrap()));
+                    let (region, at) = mem(r[src], i.off);
+                    let buf: &[u8] = match region {
+                        0 => ctx,
+                        1 => &stack,
+                        _ => &value,
+                    };
+                    r[dst] = u64::from(u32::from_le_bytes(buf[at..at + 4].try_into().unwrap()));
+                }
+                STX_MEM_W | ST_MEM_W | STX_MEM_DW => {
+                    let bytes = match i.code {
+                        ST_MEM_W => (i.imm as u32).to_le_bytes().to_vec(),
+                        STX_MEM_W => (r[src] as u32).to_le_bytes().to_vec(),
+                        _ => r[src].to_le_bytes().to_vec(),
+                    };
+                    let (region, at) = mem(r[dst], i.off);
+                    let buf: &mut [u8] = match region {
+                        0 => ctx,
+                        1 => &mut stack,
+                        _ => panic!("the programs do not write map values"),
+                    };
+                    buf[at..at + bytes.len()].copy_from_slice(&bytes);
                 }
                 MOV64_K => r[dst] = i.imm as i64 as u64,
+                MOV64_X => r[dst] = r[src],
+                ADD64_K => r[dst] = r[dst].wrapping_add(i.imm as i64 as u64),
                 AND32_K => r[dst] = u64::from(r[dst] as u32 & i.imm as u32),
-                JA => pc = (pc as i64 + i64::from(i.off)) as usize,
-                JEQ32_K if r[dst] as u32 == i.imm as u32 => {
-                    pc = (pc as i64 + i64::from(i.off)) as usize
+                LD_IMM64 => {
+                    assert_eq!(src, PSEUDO_MAP_FD as usize);
+                    r[dst] = MAP + i.imm as u64;
+                    pc += 1;
                 }
-                JNE32_K if r[dst] as u32 != i.imm as u32 => {
-                    pc = (pc as i64 + i64::from(i.off)) as usize
+                CALL => {
+                    let key = |reg: u64, len: usize| {
+                        let (region, at) = mem(reg, 0);
+                        assert_eq!(region, 1, "keys and values are on the stack");
+                        stack[at..at + len].to_vec()
+                    };
+                    r[0] = match (i.imm, r[1]) {
+                        (FN_SOCKET_COOKIE, CTX) => world.cookie,
+                        (FN_MAP_LOOKUP, m) if m == MAP + LPM_FD as u64 => {
+                            u64::from(lpm_match(&world.lpm, &key(r[2], 12)))
+                        }
+                        (FN_MAP_LOOKUP, m) if m == MAP + ORIG_FD as u64 => {
+                            let k = u64::from_le_bytes(key(r[2], 8).try_into().unwrap());
+                            match world.orig.get(&k) {
+                                Some(v) => {
+                                    value = *v;
+                                    VALUE
+                                }
+                                None => 0,
+                            }
+                        }
+                        (FN_MAP_UPDATE, m) if m == MAP + ORIG_FD as u64 => {
+                            assert_eq!(r[4], 0);
+                            let k = u64::from_le_bytes(key(r[2], 8).try_into().unwrap());
+                            let v: [u8; 8] = key(r[3], 8).try_into().unwrap();
+                            world.orig.insert(k, v);
+                            0
+                        }
+                        other => panic!("unexpected call {other:?}"),
+                    };
                 }
-                JEQ32_K | JNE32_K => {}
+                JA => pc = jump(pc),
+                JEQ32_K if r[dst] as u32 == i.imm as u32 => pc = jump(pc),
+                JNE32_K if r[dst] as u32 != i.imm as u32 => pc = jump(pc),
+                JNE_K if r[dst] != i.imm as i64 as u64 => pc = jump(pc),
+                JEQ_K if r[dst] == i.imm as i64 as u64 => pc = jump(pc),
+                JEQ32_K | JNE32_K | JNE_K | JEQ_K => {}
                 EXIT => return r[0],
                 other => panic!("unexpected opcode {other:#x}"),
             }
         }
+    }
+
+    fn entry(a: [u8; 4], prefix: u32, port: Option<u16>) -> Entry {
+        let mut data = [0u8; 8];
+        data[..4].copy_from_slice(&a);
+        match port {
+            Some(p) => {
+                data[4..6].copy_from_slice(&p.to_be_bytes());
+                (48, data)
+            }
+            None => (prefix, data),
+        }
+    }
+
+    #[test]
+    fn allow_list_allows_what_the_map_has_and_sends_dns_to_the_resolver() {
+        let prog = allow_list_4(LPM_FD, ORIG_FD, 9353);
+        let map = [
+            entry([140, 82, 112, 3], 32, None),  // github.com, any port
+            entry([10, 1, 0, 0], 16, None),      // a network
+            entry([52, 1, 2, 3], 32, Some(443)), // one port
+        ];
+        let go = |ip: [u8; 4], port: u16| exec(&prog, &mut ctx_of(ip, [0; 16], port), &map);
+        assert_eq!(go([140, 82, 112, 3], 443), 1);
+        assert_eq!(go([140, 82, 112, 3], 22), 1);
+        assert_eq!(go([140, 82, 112, 4], 443), 0);
+        assert_eq!(go([10, 1, 200, 9], 8080), 1);
+        assert_eq!(go([10, 2, 0, 1], 8080), 0);
+        assert_eq!(go([52, 1, 2, 3], 443), 1);
+        assert_eq!(go([52, 1, 2, 3], 80), 0);
+        assert_eq!(go([169, 254, 169, 254], 80), 0, "the metadata service");
+        assert_eq!(go([127, 0, 0, 1], 9180), 1, "loopback");
+        // DNS to anywhere goes to 127.0.0.1:9353 and is allowed.
+        let mut ctx = ctx_of([8, 8, 8, 8], [0; 16], 53);
+        assert_eq!(exec(&prog, &mut ctx, &map), 1);
+        assert_eq!(ctx[4..8], [127, 0, 0, 1]);
+        assert_eq!(ctx[24..26], 9353u16.to_be_bytes());
+        let mut ctx = ctx_of([127, 0, 0, 2], [0; 16], 53);
+        assert_eq!(exec(&prog, &mut ctx, &map), 1);
+        assert_eq!(
+            ctx[24..26],
+            9353u16.to_be_bytes(),
+            "the guest's own resolver too"
+        );
+        assert_eq!(
+            exec(&prog, &mut ctx_of([1, 1, 1, 1], [0; 16], 443), &[]),
+            0,
+            "empty map"
+        );
+    }
+
+    #[test]
+    fn dns_replies_show_the_address_the_query_went_to() {
+        let send = allow_list_4(LPM_FD, ORIG_FD, 9353);
+        let recv = dns_reply_4(ORIG_FD, 9353);
+        let mut world = World {
+            cookie: 42,
+            ..World::default()
+        };
+        let mut out = ctx_of([8, 8, 8, 8], [0; 16], 53);
+        assert_eq!(exec_in(&send, &mut out, &mut world), 1);
+        assert_eq!(out[4..8], [127, 0, 0, 1]);
+        // The reply comes from the resolver; the program shows 8.8.8.8:53 instead.
+        let mut reply = ctx_of([127, 0, 0, 1], [0; 16], 9353);
+        assert_eq!(exec_in(&recv, &mut reply, &mut world), 1);
+        assert_eq!(reply[4..8], [8, 8, 8, 8]);
+        assert_eq!(reply[24..26], 53u16.to_be_bytes());
+        // Another socket's datagram from the resolver is left alone, and so is anything else.
+        world.cookie = 43;
+        let mut other = ctx_of([127, 0, 0, 1], [0; 16], 9353);
+        assert_eq!(exec_in(&recv, &mut other, &mut world), 1);
+        assert_eq!(other[4..8], [127, 0, 0, 1]);
+        world.cookie = 42;
+        let mut elsewhere = ctx_of([1, 1, 1, 1], [0; 16], 443);
+        assert_eq!(exec_in(&recv, &mut elsewhere, &mut world), 1);
+        assert_eq!(elsewhere[4..8], [1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn map_structs_match_the_kernel_layout() {
+        assert_eq!(std::mem::size_of::<MapCreate>(), 20);
+        assert_eq!(std::mem::size_of::<MapElem>(), 32);
+        assert_eq!(std::mem::size_of::<LpmKey>(), 12);
     }
 
     fn v4(a: [u8; 4]) -> u64 {

@@ -31,6 +31,7 @@ defineEnum("DaemonState", Object.values(DaemonState));
 export const Egress = {
   OPEN: "open",
   NONE: "none",
+  ALLOW: "allow",
 } as const;
 export type Egress = (typeof Egress)[keyof typeof Egress];
 defineEnum("Egress", Object.values(Egress));
@@ -300,6 +301,8 @@ export const SessionGit = defineModel<SessionGit>("SessionGit", [
 
 /** Body of `GET /v1/sessions/{id}`, and of a successful `PUT`. */
 export interface SessionInfo {
+  /** With `egress: allow`, the allow list. */
+  allow?: string[];
   /** The role the session's AWS credentials come from, when it has any. */
   aws_role_arn?: string | null;
   /** The session's cgroup, as the daemon sees it. */
@@ -314,6 +317,7 @@ export interface SessionInfo {
   user: string;
 }
 export const SessionInfo = defineModel<SessionInfo>("SessionInfo", [
+  ["allow", ["list", "str"], false, false, []],
   ["aws_role_arn", ["nullable", "str"], false, true, null],
   ["cgroup", "str", true, false, undefined],
   ["created_at", "str", true, false, undefined],
@@ -335,6 +339,13 @@ export const SessionList = defineModel<SessionList>("SessionList", [
 /** Body of `PUT /v1/sessions/{id}`. */
 export interface SessionSpec {
   /**
+   * With `egress: allow`, what the session may reach. Each entry is a host name
+   * (`github.com`), a wildcard for its subdomains (`*.amazonaws.com`, not the name itself),
+   * an IPv4 address or network (`10.0.0.0/16`), optionally with `:port` (names and single
+   * addresses only). Nothing that covers the metadata service.
+   */
+  allow?: string[];
+  /**
    * AWS credentials for the session's processes. The daemon assumes this role with the VM's
    * execution role and serves the result to the session only, through a container-credentials
    * endpoint that AWS SDKs read on their own.
@@ -354,6 +365,7 @@ export interface SessionSpec {
   user: string;
 }
 export const SessionSpec = defineModel<SessionSpec>("SessionSpec", [
+  ["allow", ["list", "str"], false, false, []],
   ["aws", ["nullable", ["named", "SessionAws"]], false, true, null],
   ["egress", ["named", "Egress"], false, false, "open"],
   ["git", ["list", ["named", "SessionGit"]], false, false, []],
