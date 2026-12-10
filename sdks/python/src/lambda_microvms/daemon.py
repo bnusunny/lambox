@@ -48,7 +48,7 @@ _CHUNK = 256 * 1024
 Body = Union[bytes, bytearray, IO[bytes], None]
 
 # The SDK keeps connections open beyond one `with` block. websockets 17 asks for `legacy=True`
-# for that and warns otherwise; 13 to 16 have no such argument.
+# for that and warns otherwise; 14 to 16 have no such argument.
 _LEGACY = {"legacy": True} if "legacy" in inspect.signature(connect).parameters else {}
 
 
@@ -170,6 +170,55 @@ def exit_status(result: t.ExecResult) -> int:
     return result.code if result.code is not None else 1
 
 
+def _decode(message: Union[str, bytes], offsets: Offsets) -> Optional[ExecEvent]:
+    """One exec stream frame as an event, advancing `offsets`; None for a frame to skip."""
+    if isinstance(message, str) or not message:
+        return None
+    channel, payload = message[0], bytes(message[1:])
+    if channel == 1:
+        offsets.stdout += len(payload)
+        return Stdout(payload)
+    if channel == 2:
+        offsets.stderr += len(payload)
+        return Stderr(payload)
+    if channel == 3:
+        event = json.loads(payload)
+        if event.get("event") == "exit":
+            return Exit(t.ExecResult.from_dict(event["result"]))
+        if event.get("event") == "gap":
+            gap = Gap(int(event["channel"]), int(event["from"]), int(event["to"]))
+            if gap.channel == 1:
+                offsets.stdout = gap.end
+            elif gap.channel == 2:
+                offsets.stderr = gap.end
+            return gap
+    return None
+
+
+def _stdin_frame(data: bytes) -> bytes:
+    return b"\x04" + bytes(data)
+
+
+def _control_frame(op: dict) -> bytes:
+    return b"\x05" + json.dumps(op).encode()
+
+
+def _tunnel_close_error(closed: ConnectionClosed) -> Optional[TransportError]:
+    """The error a tunnel's close means, or None for a clean end (close 1000)."""
+    if closed.rcvd is not None and closed.rcvd.code == 1000:
+        return None
+    reason = closed.rcvd.reason if closed.rcvd else "no close frame"
+    return TransportError(f"the guest connection failed: {reason}")
+
+
+def _command_request(argv, cwd, env, inherit_image_env, user, stdin: bool, timeout) -> t.ExecStartRequest:
+    """The exec request `run` sends, under a fresh id."""
+    return t.ExecStartRequest(
+        id="py-" + os.urandom(6).hex(), argv=list(argv), cwd=cwd, env=dict(env or {}),
+        inherit_image_env=inherit_image_env, user=user, stdin=stdin, timeout_sec=timeout,
+    )
+
+
 class ExecStream:
     """One WebSocket on an exec's output. Not safe for use from several threads at once."""
 
@@ -184,35 +233,18 @@ class ExecStream:
                 message = self._ws.recv(timeout=timeout)
             except ConnectionClosed:
                 return None
-            if isinstance(message, str) or not message:
-                continue
-            channel, payload = message[0], bytes(message[1:])
-            if channel == 1:
-                self.offsets.stdout += len(payload)
-                return Stdout(payload)
-            if channel == 2:
-                self.offsets.stderr += len(payload)
-                return Stderr(payload)
-            if channel == 3:
-                event = json.loads(payload)
-                if event.get("event") == "exit":
-                    return Exit(t.ExecResult.from_dict(event["result"]))
-                if event.get("event") == "gap":
-                    gap = Gap(int(event["channel"]), int(event["from"]), int(event["to"]))
-                    if gap.channel == 1:
-                        self.offsets.stdout = gap.end
-                    elif gap.channel == 2:
-                        self.offsets.stderr = gap.end
-                    return gap
+            event = _decode(message, self.offsets)
+            if event is not None:
+                return event
 
     def send_stdin(self, data: bytes) -> None:
-        self._ws.send(b"\x04" + bytes(data))
+        self._ws.send(_stdin_frame(data))
 
     def close_stdin(self) -> None:
-        self._ws.send(b"\x05" + json.dumps({"op": "stdin_close"}).encode())
+        self._ws.send(_control_frame({"op": "stdin_close"}))
 
     def signal(self, sig: str) -> None:
-        self._ws.send(b"\x05" + json.dumps({"op": "signal", "sig": sig}).encode())
+        self._ws.send(_control_frame({"op": "signal", "sig": sig}))
 
     def close(self) -> None:
         self._ws.close()
@@ -308,10 +340,9 @@ class Tunnel:
                 try:
                     message = self._ws.recv()
                 except ConnectionClosed as closed:
-                    code = closed.rcvd.code if closed.rcvd else None
-                    if code not in (1000, None) or closed.rcvd is None:
-                        reason = closed.rcvd.reason if closed.rcvd else "no close frame"
-                        raise TransportError(f"the guest connection failed: {reason}") from None
+                    error = _tunnel_close_error(closed)
+                    if error is not None:
+                        raise error from None
                     break
                 if isinstance(message, str):
                     if json.loads(message).get("op") == "eof":
@@ -518,11 +549,8 @@ class Daemon:
     ) -> CommandResult:
         """Run a command to its end and return its status and output. Output also goes to the
         callbacks as it arrives. The exec is acknowledged afterwards, so it does not linger."""
-        exec_id = "py-" + os.urandom(6).hex()
-        request = t.ExecStartRequest(
-            id=exec_id, argv=list(argv), cwd=cwd, env=dict(env or {}), inherit_image_env=inherit_image_env,
-            user=user, stdin=stdin is not None, timeout_sec=timeout,
-        )
+        request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout)
+        exec_id = request.id
         self.exec_start(request)
         follower = self.exec_follow(exec_id)
         if stdin is not None:
@@ -625,26 +653,38 @@ class Daemon:
 
     # ------------------------------------------------------------------ websockets
 
-    def _websocket(self, path: str) -> ClientConnection:
+    def _ws_handshake(self, path: str, fresh: bool) -> Tuple[str, Dict[str, str], Optional[List[str]]]:
+        """The URL, headers and subprotocols for a WebSocket to `path`. May mint a token."""
         scheme = "wss" if self.base_url.startswith("https://") else "ws"
         url = f"{scheme}://{self.base_url.split('://', 1)[1]}{path}"
+        headers = self._headers(fresh)
+        subprotocols = None
+        if self._auth is not None:
+            # The platform also takes its token as WebSocket subprotocols (TEST-PLAN T1).
+            subprotocols = [
+                f"lambda-microvms.authentication.{headers['X-aws-proxy-auth']}",
+                "lambda-microvms",
+                f"lambda-microvms.port.{self.port}",
+            ]
+        return url, headers, subprotocols
+
+    def _ws_refused(self, e: InvalidStatus, fresh: bool) -> Optional[LmvError]:
+        """The error for a refused handshake, or None when a fresh platform token is worth a try."""
+        status = e.response.status_code
+        error = from_http(status, bytes(e.response.body or b"").decode(errors="replace"))
+        if status == 403 and not fresh and self._auth is not None and not isinstance(error, ApiError):
+            return None
+        return error
+
+    def _websocket(self, path: str) -> ClientConnection:
         fresh = False
         while True:
-            headers = self._headers(fresh)
-            subprotocols = None
-            if self._auth is not None:
-                # The platform also takes its token as WebSocket subprotocols (TEST-PLAN T1).
-                subprotocols = [
-                    f"lambda-microvms.authentication.{headers['X-aws-proxy-auth']}",
-                    "lambda-microvms",
-                    f"lambda-microvms.port.{self.port}",
-                ]
+            url, headers, subprotocols = self._ws_handshake(path, fresh)
             try:
                 return connect(url, additional_headers=headers, subprotocols=subprotocols, open_timeout=30, max_size=None, **_LEGACY)
             except InvalidStatus as e:
-                status = e.response.status_code
-                error = from_http(status, bytes(e.response.body or b"").decode(errors="replace"))
-                if status == 403 and not fresh and self._auth is not None and not isinstance(error, ApiError):
+                error = self._ws_refused(e, fresh)
+                if error is None:
                     fresh = True
                     continue
                 raise error from None

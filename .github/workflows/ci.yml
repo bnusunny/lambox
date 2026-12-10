@@ -25,13 +25,27 @@ jobs:
 
   python-sdk:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The newest Python, with the newest dependencies.
+          - python: "3.13"
+            pins: ""
+          # The oldest the package declares: requires-python and each dependency's floor.
+          - python: "3.10"
+            pins: "websockets==14.2 boto3==1.43.35"
+    name: python-sdk (${{ matrix.python }})
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
       - run: rustup toolchain install
       # The tests run against a real lmv-init.
       - run: cargo build -p lmv-init
-      - run: python3 -m venv sdks/python/.venv
-      - run: sdks/python/.venv/bin/pip install -e 'sdks/python[test]'
+      - run: python -m venv sdks/python/.venv
+      - run: sdks/python/.venv/bin/pip install -e 'sdks/python[test]' ${{ matrix.pins }}
       - run: .venv/bin/python -m pytest -q -W error::DeprecationWarning
         working-directory: sdks/python
 

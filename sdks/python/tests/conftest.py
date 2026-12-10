@@ -49,6 +49,7 @@ def daemon_process():
     yield base
     proc.kill()
     proc.wait()
+    proc.stderr.close()
 
 
 def start_vm(base: str) -> None:

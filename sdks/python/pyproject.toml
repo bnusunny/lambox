@@ -8,13 +8,16 @@ version = "0.0.1"
 description = "Python SDK for AWS Lambda MicroVMs: control plane and the lmv-init daemon client"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.9"
+# boto3 1.43.35, the first with lambda-microvms, needs Python 3.10.
+requires-python = ">=3.10"
 dependencies = [
   # botocore 1.43.35 is the first release with the lambda-microvms service model (checked
   # against the published wheels, 2026-12-10); boto3 releases share botocore's version.
   "boto3>=1.43.35",
-  # The sync WebSocket client (websockets.sync) is in 11.0 and later.
-  "websockets>=13",
+  # 14.1 lets recv() return frames buffered before the server closed; before it, the end of an
+  # exec's output (the last frames and the exit event) can be lost. 14.2 stops close() from
+  # blocking when the network is gone, as it is after a suspend. Tested on 14.2 and 17.4.
+  "websockets>=14.2",
 ]
 
 [project.optional-dependencies]

@@ -254,6 +254,11 @@ IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGR
 ## The Python SDK end to end: 2026-12-10. Pass.
 `sdks/python/.venv/bin/python tools/e2e/python_sdk_e2e.py lmv-init-peer2-arm64`: 14 of 14 checks pass against one VM (Python 3.12, boto3 1.44.22, websockets 17.4). `Microvms.run` returned a ready VM in 1.4 s. Checked: health; `Daemon.run` output, status 7 with stderr, stdin, a timeout as 124; upload, stat and a byte-identical 1 MiB download; tar up and down; `E_FS_NOT_FOUND` for a missing file; `forward(9101)` reaching the app and listening on loopback only; a 20-second command across `suspend` and `resume`, all 20 lines in order, with at least one automatic reconnect of the follower; terminate.
 
+## The Python SDK's asyncio API end to end: 2026-12-10. Pass.
+`sdks/python/.venv/bin/python tools/e2e/python_sdk_aio_e2e.py lmv-init-peer2-arm64`: 16 of 16 checks pass against one VM (Python 3.12, websockets 17.4). `AsyncMicrovms.run` returned a ready VM in 2.4 s. It checks the same things as the sync run above, plus two more. Ten `sleep 2` commands run with `asyncio.gather` all returned their own output. One `forward(9101)` carried five concurrent HTTP requests to the app with no errors. The suspend and resume ran as a task on the same event loop while the follower read the 20-second command. After the asyncio change to `daemon.py`, the sync run passed 14 of 14 again.
+
+SDK finding, not platform: websockets before 14.1 drops frames that are still buffered when the daemon closes an exec stream. With websockets 13.0 and 14.0, a replay read through `asyncio.wait_for` returned the stdout frame and then the close, with no stderr and no exit event; 14.1 and later return all three. The 14.1 changelog lists the fix for both the asyncio and the threading clients, so the sync SDK was exposed too; its test passed on 13.0 by timing. The SDK now requires websockets 14.2, which also stops `close()` from blocking when the network is gone. The floor check also found that `requires-python = ">=3.9"` was wrong: boto3 1.43.35 needs Python 3.10.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.

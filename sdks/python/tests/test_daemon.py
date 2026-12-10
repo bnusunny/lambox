@@ -131,6 +131,7 @@ def _upper_server():
 
     def serve():
         conn, _ = srv.accept()
+        srv.close()
         data = b""
         while chunk := conn.recv(65536):
             data += chunk

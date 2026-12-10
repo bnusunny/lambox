@@ -3,6 +3,7 @@
 - `Microvms`: the control plane (run, get, list, suspend, resume, terminate), over boto3.
 - `Daemon`: the client for the `lmv-init` daemon in a VM: commands with output that follows
   reconnects, files and tar, and TCP tunnels.
+- `lambda_microvms.aio`: the same operations for asyncio (`AsyncMicrovms`, `AsyncDaemon`).
 
 Access to a VM's daemon is the IAM permission `CreateMicrovmAuthToken` on that VM; the daemon
 has no token of its own. Any VM whose image runs `lmv-init` can be used, whoever started it.

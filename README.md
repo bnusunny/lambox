@@ -12,7 +12,7 @@ CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, 
 | Conformance runner | `lmv-testkit` | runs `schema/vectors` against the schemas and the Rust types |
 | Live-test server | `lmv-probe` | built. Ran in MicroVMs in the first live round |
 | Live-test driver | `tools/probe-driver` | Python, runs the checks against any probe URL |
-| Python SDK | `lambda-microvms` (`sdks/python`) | control plane over boto3, daemon client (commands with output that follows reconnects, files, tar, port forwarding). Sync API; no asyncio yet. Types generated from `schema/`, passes `schema/vectors`. Verified against a real MicroVM (`tools/e2e/python_sdk_e2e.py`) |
+| Python SDK | `lambda-microvms` (`sdks/python`) | control plane over boto3, daemon client (commands with output that follows reconnects, files, tar, port forwarding). Sync and asyncio (`lambda_microvms.aio`) APIs. Types generated from `schema/`, passes `schema/vectors`. Verified against a real MicroVM (`tools/e2e/python_sdk_e2e.py`, `tools/e2e/python_sdk_aio_e2e.py`) |
 | Node.js SDK | `lambda-microvms` | not started |
 | Base image | `lmv-base` | not published. `image/probe/variants/init` is a test image with the same layout |
 
@@ -77,7 +77,9 @@ with d.forward(5432) as fwd:             # 127.0.0.1:<fwd.port> here -> 5432 in 
 vms.terminate(vm.microvm_id)
 ```
 
-Requires Python 3.9 or later (tested on 3.12), `boto3>=1.43.35` (the first release with the `lambda-microvms` model) and `websockets>=13`. Tests: `cargo build -p lmv-init`, then `pip install -e 'sdks/python[test]'` and `pytest` in `sdks/python`; they run against a real `lmv-init`.
+The same operations for asyncio are in `lambda_microvms.aio` (`AsyncMicrovms`, `AsyncDaemon`): `await d.run(...)`, `async for` over a download or an exec's events, `async with d.forward(5432) as fwd`. Exec streams and tunnels run on the event loop; the short calls run in a worker thread through the sync client.
+
+Requires Python 3.10 or later, `boto3>=1.43.35` (the first release with the `lambda-microvms` model; it needs Python 3.10) and `websockets>=14.2` (earlier releases can drop the last frames of an exec's output when the daemon closes the stream). CI tests both the newest versions and those floors. Tests: `cargo build -p lmv-init`, then `pip install -e 'sdks/python[test]'` and `pytest` in `sdks/python`; they run against a real `lmv-init`.
 
 ## Live platform tests
 
