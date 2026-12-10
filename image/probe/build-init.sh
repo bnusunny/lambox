@@ -17,7 +17,8 @@ for pair in arm64:aarch64-unknown-linux-musl x86_64:x86_64-unknown-linux-musl; d
   case " ${LMV_INIT_ARCHES:-arm64 x86_64} " in *" $arch "*) ;; *) continue ;; esac
   cargo build --release -p lmv-init -p lmv-probe --target "$target" --manifest-path "$root/Cargo.toml"
   stage=$(mktemp -d)
-  cp "$here/variants/$variant/Dockerfile" "$stage/Dockerfile"
+  # The variant's whole directory is the build context: its Dockerfile and any sources it uses.
+  cp "$here/variants/$variant/"* "$stage/"
   for bin in lmv-init lmv-probe; do
     binary="$root/target/$target/release/$bin"
     if [ "$(readelf -d "$binary" 2>/dev/null | grep -c NEEDED || true)" != "0" ] || readelf -l "$binary" | grep -q INTERP; then
@@ -28,7 +29,7 @@ for pair in arm64:aarch64-unknown-linux-musl x86_64:x86_64-unknown-linux-musl; d
     chmod 755 "$stage/$bin"
   done
   rm -f "$here/dist/$variant-$arch.zip"
-  (cd "$stage" && zip -q -X "$here/dist/$variant-$arch.zip" Dockerfile lmv-init lmv-probe)
+  (cd "$stage" && zip -q -X "$here/dist/$variant-$arch.zip" ./*)
   rm -rf "$stage"
   echo "built $here/dist/$variant-$arch.zip"
 done

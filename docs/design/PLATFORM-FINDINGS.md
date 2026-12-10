@@ -283,11 +283,32 @@ What the source says (read 2026-12-10):
   - `MODULES` and `IKCONFIG` are not set, so nothing can be loaded and there is no `/proc/config.gz`.
   - `IP_MULTIPLE_TABLES=y`, which is why the uid routing rule works.
   - `CGROUP_BPF=y` and `BPF_SYSCALL=y`, so a `cgroup/connect4` program is another possible fence.
-- **The same kernel family, probed by another team.** LNCEgressControlsPOC (`gateway-poc/evidence/m1a/SUMMARY.md`) probed the fleet guest kernels 6.1.188 and 6.18.51 and found the same base: an `ip`-family nft rule with `meta mark set` passes, and `inet` fails. Since `meta` works in the `ip` family, `ip daddr 169.254.169.254 meta skuid != 0 drop` in an `ip`-family output chain should work. It must use `drop`, since `reject` is not built. Not tested.
+- **The same kernel family, probed by another team.** LNCEgressControlsPOC (`gateway-poc/evidence/m1a/SUMMARY.md`) probed the fleet guest kernels 6.1.188 and 6.18.51 and found the same base: an `ip`-family nft rule with `meta mark set` passes, and `inet` fails. Since `meta` works in the `ip` family, a `meta skuid` rule in an `ip`-family output chain should work, with `drop` because `reject` is not built. It does: see the fence probe below.
 - **Another team's notes on the same kernel** (AWSWaypointIsobarMetaRepo `docs/NOTES.md`, kernel `6.1.189-236.400.amzn2023.aarch64.microvm`): Landlock ABI 2, so no network rules; no `/dev/net/tun`; and "credentials resolved before a MicroVM snapshot survive it. The first MicroVM read S3 as the *build* role". So the metadata service serves the build role's credentials during the image build. Anything that caches credentials before the snapshot keeps the wrong identity.
 - Not found: the MicroVMs guest kernel's own config or build package. The match with Firecracker's CI config rests on the measured behaviour and on the LNC team's statement that the fleet kernels come from that base.
 
 Meaning for the design: in a privileged image, `lmv-init` can install the routing rule at boot, before the snapshot, so that only root reaches the execution role's credentials. Agent code then runs as a non-root uid, and the dispatcher becomes a real boundary. Not checked yet, and needing an execution role: that the credentials do appear at `iam/security-credentials/` and refresh; that runtime log delivery to CloudWatch still works with the rule in place (the routing rule applies to the whole VM network namespace, including any non-root platform agent that reads MMDS); and whether MMDS also answers on an IPv6 address.
+
+## Metadata fences: nftables and cgroup BPF: 2026-12-10. Pass.
+`tools/e2e/fence_probe.py lmv-init-priv2-arm64`, one VM of the privileged image (`ALL`). The image now also builds `bpf-fence` (`image/probe/variants/priv/bpf-fence.c`), a loader that makes raw `bpf(2)` calls with hand-assembled instructions, because the guest has no BTF and no JIT. `mdcheck` reports the IMDSv2 token `PUT`, the GET, the same through `::ffff:169.254.169.254`, and the public Lambda endpoint. curl exit 7 is a refused connect and 28 a timeout. No execution role.
+
+- **cgroups.** The guest uses cgroup v2 (`cgroup2fs`). The container's cgroup namespace puts it at `/`, with no controllers in `cgroup.subtree_control`. `/sys/fs/cgroup` is writable by root only (`755`, `cgroup.procs` `644`).
+- **nftables fence.** `table ip` with an output chain and `ip daddr 169.254.169.254 meta skuid != 0 counter drop` loads; `counter` works.
+  - Root still gets 200.
+  - `nobody` times out (exit 28) on both the IPv4 address and the IPv4-mapped address, and the Lambda endpoint still answers 403.
+  - `nobody` cannot flush the ruleset or delete the table ("Operation not permitted").
+- **BPF fence.** `cgroup/connect4` and `cgroup/connect6` programs load and attach to `/sys/fs/cgroup/lmvfence` (`BPF_F_ALLOW_MULTI`). They stay attached after the loader exits.
+  - Root and `nobody` outside the cgroup reach the metadata service (200).
+  - Root and `nobody` inside it are refused at connect (exit 7), the IPv4-mapped form included, and keep other egress (Lambda 403).
+  - A `nobody` process in the cgroup cannot move itself out (writing `/sys/fs/cgroup/cgroup.procs`: "Permission denied") and cannot query or detach the programs ("Operation not permitted").
+- **The uid helper.** `bpf_get_current_uid_gid` is allowed in `cgroup/connect4` programs (the verifier accepted it), so a BPF fence could also decide by uid.
+- **Suspend and resume.** With both fences on, both were still present after a suspend and resume (ready 1.2 s after `ResumeMicrovm`). The results were the same: `nobody` outside the cgroup timed out through nft, both users inside the cgroup were refused through BPF, and root outside got 200.
+
+Meaning for the design: three fences work in a privileged VM: uid policy routing, an nft `meta skuid` drop, and a cgroup BPF refusal.
+- The routing and nft fences decide by uid.
+- The BPF fence decides by cgroup, so it can confine an agent's commands even when they run as root. That root would still have to be denied the capabilities to leave the cgroup or detach the programs; the measured case is a non-root process.
+- BPF also refuses at connect time, so a call fails at once rather than timing out.
+- Per-session egress policy (allow lists, the functions socket only) fits BPF: one cgroup per session, each with its own program.
 
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
