@@ -18,6 +18,8 @@ pub struct RunOptions {
     pub suspended_seconds: i32,
     pub auto_resume: bool,
     pub max_duration_seconds: i32,
+    /// Network connector ARNs for the VM's outbound traffic. Empty: the platform's default.
+    pub egress_connectors: Vec<String>,
 }
 
 impl RunOptions {
@@ -29,6 +31,7 @@ impl RunOptions {
             suspended_seconds: 300,
             auto_resume: true,
             max_duration_seconds: 3600,
+            egress_connectors: Vec::new(),
         }
     }
 }
@@ -145,6 +148,9 @@ impl Microvms {
             .run_microvm()
             .image_identifier(&image_arn)
             .ingress_network_connectors(ingress_connector(&self.region))
+            .set_egress_network_connectors(
+                Some(options.egress_connectors.clone()).filter(|c| !c.is_empty()),
+            )
             .idle_policy(idle)
             .maximum_duration_in_seconds(options.max_duration_seconds)
             .set_run_hook_payload(options.app_payload.clone())

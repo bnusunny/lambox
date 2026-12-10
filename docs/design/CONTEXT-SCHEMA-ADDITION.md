@@ -1,6 +1,6 @@
 # Plugin context schema 1: `microvm_images` addition
 
-Status: draft for review, 2026-12-09. Nothing here is implemented.
+Status: draft for review, 2026-12-09. The plugin side (section 6) is implemented in `lmv` (2026-12-10: `crates/lmv-plugin`, tested with a context SAM CLI wrote and through SAM CLI's launcher, `PLATFORM-FINDINGS.md`). The SAM CLI side (sections 2 to 4) is not: SAM CLI does not write `microvm_images` yet, so `lmv run` needs an image argument until it does.
 Base: `samcli/lib/plugins/context_schema_v1.json` on the `feat/sam-dev-ldk` branch of a SAM CLI development checkout.
 Context: research README §10 and §14.
 
@@ -118,11 +118,12 @@ The ARN shape above is illustrative. The real image ARN format was not checked.
 
 | Command | Reads |
 |---|---|
-| `run [IMAGE]` | `IMAGE` is a logical ID: match `logical_id`, use `image_arn`, `latest_active_version`, `egress_network_connectors`, `hook_port`. With one entry and no argument, use it. With several, refuse and list the logical IDs, as `ldk` does for functions |
-| `exec`, `cp`, `connect` | Nothing from the image once the MicroVM exists |
-| `run` safety checks | If `base_container_image` is not a daemon image, tell the user `exec`, `cp` and tunnels will not work on that image. Whether it is a daemon image is the plugin's rule, not SAM CLI's |
+| `run [IMAGE]` | When `IMAGE` matches a `logical_id`: run `image_arn`, else `physical_id`; refuse an image with neither as not deployed. `egress_network_connectors` become the VM's unless `--egress-connector` is typed. An `IMAGE` that matches no logical ID is an image name or ARN. With no `IMAGE`: the only entry; several are refused with their logical IDs, as `ldk` does for functions. `latest_active_version` is not used: lmv passes no `imageVersion`, so the platform picks the version (which one it picks is not checked) |
+| every command | `region` and `profile` unless typed; `samconfig` for `run` (`idle_timeout`, `suspended_for`, `max_duration`, `payload`, `no_auto_resume`, `no_wait`, `egress_connector`, `image`) unless typed |
+| `exec`, `cp`, `port-forward` | Nothing from the image once the MicroVM exists |
+| `run` warnings | A `hook_port` other than 9100 (lmv-init's port), and a `dockerfile` that mentions neither `lmv-init` nor `lmv-base`: `exec`, `cp` and tunnels will not work on that image. The run goes ahead. Whether an image has the daemon is lmv's rule, not SAM CLI's |
 
-The plugin ignores `microvm_images` when launched standalone. Non-SAM callers supply `--image`.
+Absent `microvm_images` means "not provided": `lmv run` then needs `IMAGE`. Callers other than SAM CLI pass a schema-1 file with `--context` or `LMV_CONTEXT_FILE`.
 
 ## 7. Compatibility and tests
 

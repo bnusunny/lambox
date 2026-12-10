@@ -51,6 +51,7 @@ pub async fn run(daemon: Daemon, local: u16, remote: u16) -> Result<()> {
                 });
             }
             _ = tokio::signal::ctrl_c() => return Ok(()),
+            () = crate::signals::terminate() => return Ok(()),
         }
     }
 }

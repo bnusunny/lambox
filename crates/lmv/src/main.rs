@@ -4,16 +4,25 @@
 //! The VM commands work on any MicroVM whose image runs `lmv-init`, whoever started it.
 //! Reaching a VM takes the same AWS permissions as `CreateMicrovmAuthToken` for that VM.
 
+//! Plugin mode: when SAM CLI launches `lmv` for `sam microvm <cmd>` it sets `SAM_PLUGIN_API`
+//! and `SAM_CONTEXT_FILE` (any other caller can pass `--context`). `lmv` then takes the
+//! region, profile, output mode and `run` defaults from the context, and `run` can pick the
+//! image from the template's `microvm_images`. A flag typed on the command line always wins.
+
 mod cp;
 mod exec;
 mod forward;
 mod progress;
+mod signals;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::parser::ValueSource;
+use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use lambda_microvm::{Daemon, Error, Info, Microvms, Result, RunOptions};
+use lmv_plugin::Context;
 
 #[derive(Debug, Parser)]
 #[command(name = "lmv", version, about = "CLI for AWS Lambda MicroVMs")]
@@ -32,36 +41,48 @@ struct Global {
     /// AWS profile.
     #[arg(long, global = true)]
     profile: Option<String>,
-    /// Print JSON instead of text.
+    /// Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`.
     #[arg(long, global = true)]
     json: bool,
+    /// A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI
+    /// passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works.
+    #[arg(long, global = true, value_name = "FILE")]
+    context: Option<PathBuf>,
+}
+
+#[derive(Debug, Clone, Args)]
+struct RunArgs {
+    /// Image name or ARN, or in plugin mode the template's logical ID. Optional when the
+    /// template has exactly one MicroVM image.
+    image: Option<String>,
+    /// The app's own run-hook payload, delivered to its /run hook.
+    #[arg(long)]
+    payload: Option<String>,
+    /// Seconds without outside traffic before the VM suspends.
+    #[arg(long, default_value_t = 900)]
+    idle_timeout: i32,
+    /// Seconds a suspended VM is kept before it ends.
+    #[arg(long, default_value_t = 300)]
+    suspended_for: i32,
+    /// Do not resume a suspended VM when a request arrives.
+    #[arg(long)]
+    no_auto_resume: bool,
+    /// Most seconds the VM may live.
+    #[arg(long, default_value_t = 3600)]
+    max_duration: i32,
+    /// A network connector ARN for outbound traffic. Repeatable. In plugin mode, defaults to
+    /// the connectors the template's image declares.
+    #[arg(long = "egress-connector", value_name = "ARN")]
+    egress_connector: Vec<String>,
+    /// Return once the platform accepts the VM, without waiting for the daemon.
+    #[arg(long)]
+    no_wait: bool,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Start a MicroVM from an image and wait until its daemon is ready. Prints the id.
-    Run {
-        /// Image name or ARN.
-        image: String,
-        /// The app's own run-hook payload, delivered to its /run hook.
-        #[arg(long)]
-        payload: Option<String>,
-        /// Seconds without outside traffic before the VM suspends.
-        #[arg(long, default_value_t = 900)]
-        idle_timeout: i32,
-        /// Seconds a suspended VM is kept before it ends.
-        #[arg(long, default_value_t = 300)]
-        suspended_for: i32,
-        /// Do not resume a suspended VM when a request arrives.
-        #[arg(long)]
-        no_auto_resume: bool,
-        /// Most seconds the VM may live.
-        #[arg(long, default_value_t = 3600)]
-        max_duration: i32,
-        /// Return once the platform accepts the VM, without waiting for the daemon.
-        #[arg(long)]
-        no_wait: bool,
-    },
+    Run(RunArgs),
     /// List MicroVMs in the region.
     List,
     /// Show one MicroVM.
@@ -123,8 +144,123 @@ enum Command {
     PluginManifest,
 }
 
+/// The manifest, with the `microvm` mount's help taken from this command line, so the two
+/// cannot drift.
 fn manifest_json() -> String {
-    lmv_plugin::Manifest::current("lmv", env!("CARGO_PKG_VERSION")).to_json()
+    let cli = Cli::command();
+    let subcommands = cli
+        .get_subcommands()
+        .filter(|c| c.get_name() != "plugin-manifest")
+        .map(|c| lmv_plugin::Subcommand {
+            name: c.get_name().to_string(),
+            short_help: c.get_about().map(|a| a.to_string()).unwrap_or_default(),
+        })
+        .collect();
+    let mount = lmv_plugin::Mount {
+        path: vec!["microvm".into()],
+        kind: vec!["group".into(), "microvm".into()],
+        passthrough: true,
+        short_help: "Run commands, copy files and forward ports in Lambda MicroVMs".into(),
+        subcommands,
+    };
+    lmv_plugin::Manifest::current("lmv", env!("CARGO_PKG_VERSION"), vec![mount]).to_json()
+}
+
+// --------------------------------------------------------------------------- samconfig
+
+fn int(key: &str, v: &serde_json::Value) -> Result<i32> {
+    v.as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .ok_or_else(|| Error::Invalid(format!("samconfig {key} = {v} is not a whole number")))
+}
+
+fn boolean(key: &str, v: &serde_json::Value) -> Result<bool> {
+    v.as_bool()
+        .ok_or_else(|| Error::Invalid(format!("samconfig {key} = {v} is not true or false")))
+}
+
+fn text(key: &str, v: &serde_json::Value) -> Result<String> {
+    v.as_str()
+        .map(String::from)
+        .ok_or_else(|| Error::Invalid(format!("samconfig {key} = {v} is not a string")))
+}
+
+/// Fill `run` settings the user did not type from samconfig's `[*.microvm_run.parameters]`.
+/// Keys are the option names with `-` as `_`, as in every SAM CLI command's samconfig.
+/// Unknown keys are left alone: SAM CLI merges its global parameters into this section.
+fn apply_samconfig(
+    samconfig: &serde_json::Map<String, serde_json::Value>,
+    typed: impl Fn(&str) -> bool,
+    run: &mut RunArgs,
+) -> Result<()> {
+    for (key, v) in samconfig {
+        // Ask clap only about its own argument ids: it panics on others.
+        if !SAMCONFIG_KEYS.contains(&key.as_str()) || typed(key) {
+            continue;
+        }
+        apply_one(key, v, run)?;
+    }
+    Ok(())
+}
+
+/// The `run` settings samconfig may hold: each is an argument id of `lmv run`.
+const SAMCONFIG_KEYS: &[&str] = &[
+    "image",
+    "payload",
+    "idle_timeout",
+    "suspended_for",
+    "max_duration",
+    "no_auto_resume",
+    "no_wait",
+    "egress_connector",
+];
+
+fn apply_one(key: &str, v: &serde_json::Value, run: &mut RunArgs) -> Result<()> {
+    match key {
+        "image" => run.image = Some(text(key, v)?),
+        "payload" => run.payload = Some(text(key, v)?),
+        "idle_timeout" => run.idle_timeout = int(key, v)?,
+        "suspended_for" => run.suspended_for = int(key, v)?,
+        "max_duration" => run.max_duration = int(key, v)?,
+        "no_auto_resume" => run.no_auto_resume = boolean(key, v)?,
+        "no_wait" => run.no_wait = boolean(key, v)?,
+        "egress_connector" => {
+            run.egress_connector = match v {
+                serde_json::Value::Array(items) => {
+                    items.iter().map(|i| text(key, i)).collect::<Result<_>>()?
+                }
+                other => vec![text(key, other)?],
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Whether argument `id` was typed on the command line (rather than defaulted).
+fn typed_in(matches: Option<&ArgMatches>, id: &str) -> bool {
+    matches.is_some_and(|m| m.value_source(id) == Some(ValueSource::CommandLine))
+}
+
+fn read_file(path: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(path).ok()
+}
+
+/// What `lmv run` will start, with the context and samconfig applied.
+fn resolve_run(
+    mut run: RunArgs,
+    ctx: Option<&Context>,
+    typed: impl Fn(&str) -> bool,
+) -> Result<(RunArgs, lmv_plugin::ImageChoice)> {
+    if let Some(ctx) = ctx {
+        apply_samconfig(&ctx.samconfig, &typed, &mut run)?;
+    }
+    let choice = lmv_plugin::select_image(ctx, run.image.as_deref(), &read_file)
+        .map_err(|e| Error::Invalid(e.0))?;
+    if !typed("egress_connector") && run.egress_connector.is_empty() {
+        run.egress_connector = choice.egress_network_connectors.clone();
+    }
+    Ok((run, choice))
 }
 
 fn print_info(info: &Info, json: bool) {
@@ -153,13 +289,56 @@ fn print_info(info: &Info, json: bool) {
     }
 }
 
-async fn control(global: &Global) -> Result<Microvms> {
-    Microvms::from_env(global.profile.as_deref(), global.region.as_deref()).await
+/// Settings every command shares, after the context is applied.
+struct Settings {
+    region: Option<String>,
+    profile: Option<String>,
+    json: bool,
+    context: Option<Context>,
+}
+
+impl Settings {
+    fn new(g: &Global, context: Option<Context>, json_env: bool) -> Self {
+        let pick = |typed: &Option<String>, from_ctx: Option<&String>| {
+            typed
+                .clone()
+                .or_else(|| from_ctx.filter(|s| !s.is_empty()).cloned())
+        };
+        Self {
+            region: pick(&g.region, context.as_ref().and_then(|c| c.region.as_ref())),
+            profile: pick(
+                &g.profile,
+                context.as_ref().and_then(|c| c.profile.as_ref()),
+            ),
+            json: g.json || json_env,
+            context,
+        }
+    }
+}
+
+async fn control(s: &Settings) -> Result<Microvms> {
+    Microvms::from_env(s.profile.as_deref(), s.region.as_deref()).await
 }
 
 /// The daemon of VM `id`, through its platform endpoint.
-async fn daemon_for(global: &Global, id: &str) -> Result<Daemon> {
-    control(global).await?.daemon(id).await
+async fn daemon_for(s: &Settings, id: &str) -> Result<Daemon> {
+    control(s).await?.daemon(id).await
+}
+
+/// A stable name for an error, for `{"event":"error"}` lines.
+fn error_code(e: &Error) -> String {
+    match e {
+        Error::Api { error, .. } => serde_json::to_value(error.code)
+            .ok()
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_else(|| "E_API".into()),
+        Error::Http { .. } => "E_HTTP".into(),
+        Error::Transport(_) => "E_TRANSPORT".into(),
+        Error::Aws(_) => "E_AWS".into(),
+        Error::Proto(_) => "E_PROTOCOL".into(),
+        Error::Io(_) => "E_IO".into(),
+        Error::Invalid(_) => "E_INVALID".into(),
+    }
 }
 
 fn parse_env(pairs: &[String]) -> Result<Vec<(String, String)>> {
@@ -174,67 +353,110 @@ fn parse_env(pairs: &[String]) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
-async fn dispatch(cli: Cli) -> Result<i32> {
-    let g = &cli.global;
+/// Wait for a started VM's daemon. `Ok(None)` when SIGTERM arrived first.
+async fn wait_ready(microvms: &Microvms, id: &str, endpoint: &str) -> Result<Option<String>> {
+    let waiting = async {
+        microvms
+            .wait(id, &["RUNNING"], Duration::from_secs(300))
+            .await?;
+        let daemon = Daemon::platform(microvms.client().clone(), id, endpoint);
+        let health = daemon.wait_ready(Duration::from_secs(120)).await?;
+        Ok::<_, Error>(format!(
+            "lmv-init {} (protocol {}), features {}",
+            health.daemon,
+            health.proto,
+            health.features.join(", ")
+        ))
+    };
+    tokio::select! {
+        ready = waiting => ready.map(Some),
+        () = signals::terminate() => Ok(None),
+    }
+}
+
+async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
+    if matches!(cli.command, Command::PluginManifest) {
+        println!("{}", manifest_json());
+        return Ok(0);
+    }
+    let context =
+        lmv_plugin::load(cli.global.context.as_deref()).map_err(|e| Error::Invalid(e.0))?;
+    let s = &Settings::new(
+        &cli.global,
+        context,
+        lmv_plugin::output_is_json(|k| std::env::var(k).ok()),
+    );
     match cli.command {
-        Command::PluginManifest => {
-            println!("{}", manifest_json());
-        }
-        Command::Run {
-            image,
-            payload,
-            idle_timeout,
-            suspended_for,
-            no_auto_resume,
-            max_duration,
-            no_wait,
-        } => {
-            let microvms = control(g).await?;
+        Command::PluginManifest => unreachable!("handled above"),
+        Command::Run(args) => {
+            let run_matches = matches.subcommand_matches("run");
+            let typed = |id: &str| typed_in(run_matches, id);
+            let (run, choice) = resolve_run(args, s.context.as_ref(), typed)?;
+            for warning in &choice.warnings {
+                eprintln!("lmv: warning: {warning}");
+            }
+            if let Some(id) = &choice.logical_id {
+                eprintln!("Image: {id} ({})", choice.identifier);
+            }
+            let microvms = control(s).await?;
             let options = RunOptions {
-                app_payload: payload,
-                max_idle_seconds: idle_timeout,
-                suspended_seconds: suspended_for,
-                auto_resume: !no_auto_resume,
-                max_duration_seconds: max_duration,
-                ..RunOptions::new(image)
+                app_payload: run.payload,
+                max_idle_seconds: run.idle_timeout,
+                suspended_seconds: run.suspended_for,
+                auto_resume: !run.no_auto_resume,
+                max_duration_seconds: run.max_duration,
+                egress_connectors: run.egress_connector,
+                ..RunOptions::new(choice.identifier.clone())
             };
             let started = microvms.run(&options).await?;
-            if !no_wait {
+            let mut event = "started";
+            if !run.no_wait {
                 eprintln!("Waiting for {} ...", started.microvm_id);
-                microvms
-                    .wait(&started.microvm_id, &["RUNNING"], Duration::from_secs(300))
-                    .await?;
-                let daemon = Daemon::platform(
-                    microvms.client().clone(),
-                    &started.microvm_id,
-                    &started.endpoint,
-                );
-                let health = daemon.wait_ready(Duration::from_secs(120)).await?;
-                eprintln!(
-                    "Ready: lmv-init {} (protocol {}), features {}",
-                    health.daemon,
-                    health.proto,
-                    health.features.join(", ")
-                );
+                match wait_ready(&microvms, &started.microvm_id, &started.endpoint).await? {
+                    Some(ready) => {
+                        eprintln!("Ready: {ready}");
+                        event = "ready";
+                    }
+                    None => {
+                        // Stopped while waiting. The VM exists; say which, so it is not lost.
+                        eprintln!(
+                            "lmv: stopped while waiting; {} is still starting",
+                            started.microvm_id
+                        );
+                        if s.json {
+                            println!(
+                                "{}",
+                                serde_json::json!({"event": "started", "microvmId": started.microvm_id})
+                            );
+                        } else {
+                            println!("{}", started.microvm_id);
+                        }
+                        return Ok(signals::TERMINATED);
+                    }
+                }
             }
-            if g.json {
-                println!(
-                    "{}",
-                    serde_json::json!({"microvmId": started.microvm_id, "endpoint": started.endpoint})
-                );
+            if s.json {
+                let line = serde_json::json!({
+                    "event": event,
+                    "microvmId": started.microvm_id,
+                    "endpoint": started.endpoint,
+                    "image": choice.identifier,
+                    "logicalId": choice.logical_id,
+                });
+                println!("{line}");
             } else {
                 println!("{}", started.microvm_id);
             }
         }
         Command::List => {
-            for info in control(g).await?.list().await? {
-                print_info(&info, g.json);
+            for info in control(s).await?.list().await? {
+                print_info(&info, s.json);
             }
         }
-        Command::Get { id } => print_info(&control(g).await?.get(&id).await?, g.json),
+        Command::Get { id } => print_info(&control(s).await?.get(&id).await?, s.json),
         Command::Health { id } => {
-            let health = daemon_for(g, &id).await?.health().await?;
-            if g.json {
+            let health = daemon_for(s, &id).await?.health().await?;
+            if s.json {
                 println!(
                     "{}",
                     serde_json::to_string(&health).map_err(|e| Error::Invalid(e.to_string()))?
@@ -250,7 +472,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::Suspend { id, wait } => {
-            let microvms = control(g).await?;
+            let microvms = control(s).await?;
             microvms.suspend(&id).await?;
             if wait {
                 microvms
@@ -259,7 +481,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::Resume { id, wait } => {
-            let microvms = control(g).await?;
+            let microvms = control(s).await?;
             microvms.resume(&id).await?;
             if wait {
                 microvms
@@ -268,7 +490,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             }
         }
         Command::Terminate { id } => {
-            control(g).await?.terminate(&id).await?;
+            control(s).await?.terminate(&id).await?;
         }
         Command::Exec {
             id,
@@ -280,7 +502,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             timeout,
             command,
         } => {
-            let daemon = daemon_for(g, &id).await?;
+            let daemon = daemon_for(s, &id).await?;
             let args = exec::ExecArgs {
                 argv: command,
                 cwd,
@@ -298,10 +520,10 @@ async fn dispatch(cli: Cli) -> Result<i32> {
             parents,
         } => match (cp::parse(&source), cp::parse(&destination)) {
             (cp::Location::Local(local), cp::Location::Remote { id, path }) => {
-                cp::upload(&daemon_for(g, &id).await?, &local, &path, parents).await?;
+                cp::upload(&daemon_for(s, &id).await?, &local, &path, parents).await?;
             }
             (cp::Location::Remote { id, path }, cp::Location::Local(local)) => {
-                cp::download(&daemon_for(g, &id).await?, &path, &local).await?;
+                cp::download(&daemon_for(s, &id).await?, &path, &local).await?;
             }
             _ => {
                 return Err(Error::Invalid(
@@ -311,7 +533,7 @@ async fn dispatch(cli: Cli) -> Result<i32> {
         },
         Command::PortForward { id, ports } => {
             let (local, remote) = forward::parse(&ports)?;
-            forward::run(daemon_for(g, &id).await?, local, remote).await?;
+            forward::run(daemon_for(s, &id).await?, local, remote).await?;
         }
     }
     Ok(0)
@@ -319,10 +541,21 @@ async fn dispatch(cli: Cli) -> Result<i32> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match dispatch(Cli::parse()).await {
+    let matches = Cli::command().get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
+    let json = cli.global.json || lmv_plugin::output_is_json(|k| std::env::var(k).ok());
+    match dispatch(cli, &matches).await {
         Ok(status) => ExitCode::from(u8::try_from(status.clamp(0, 255)).unwrap_or(1)),
         Err(e) => {
             eprintln!("lmv: {e}");
+            if json {
+                // Machine readers get the failure on stdout too (plugin-system design 3.6).
+                let line = serde_json::json!({"event": "error", "code": error_code(&e), "message": e.to_string()});
+                println!("{line}");
+            }
             ExitCode::from(1)
         }
     }
@@ -339,10 +572,164 @@ mod tests {
     }
 
     #[test]
-    fn manifest_names_this_binary_and_its_schema() {
-        let json = manifest_json();
-        assert!(json.contains(r#""name":"lmv""#));
-        assert!(json.contains(r#""api":{"min":1,"max":1}"#));
+    fn manifest_names_this_binary_its_schema_and_the_microvm_mount() {
+        let manifest: lmv_plugin::Manifest = serde_json::from_str(&manifest_json()).unwrap();
+        assert_eq!(
+            (manifest.name.as_str(), manifest.api.min, manifest.api.max),
+            ("lmv", 1, 1)
+        );
+        let mount = &manifest.commands[0];
+        assert_eq!(mount.path, ["microvm"]);
+        assert!(mount.passthrough);
+        let names: Vec<&str> = mount.subcommands.iter().map(|s| s.name.as_str()).collect();
+        assert!(
+            names.contains(&"run") && names.contains(&"port-forward"),
+            "{names:?}"
+        );
+        assert!(!names.contains(&"plugin-manifest"));
+        assert!(mount.subcommands.iter().all(|s| !s.short_help.is_empty()));
+    }
+
+    const SAM_WROTE: &str = include_str!("../../lmv-plugin/testdata/sam-context-v1.json");
+    const WITH_IMAGES: &str =
+        include_str!("../../lmv-plugin/testdata/context-with-microvm-images.json");
+
+    fn run_from(
+        argv: &[&str],
+        ctx: Option<&Context>,
+    ) -> Result<(RunArgs, lmv_plugin::ImageChoice)> {
+        let matches = Cli::command().try_get_matches_from(argv).unwrap();
+        let Command::Run(args) = Cli::from_arg_matches(&matches).unwrap().command else {
+            panic!("not run")
+        };
+        let run_matches = matches.subcommand_matches("run");
+        resolve_run(args, ctx, |id| typed_in(run_matches, id))
+    }
+
+    #[test]
+    fn samconfig_fills_what_was_not_typed() {
+        let ctx = lmv_plugin::parse(SAM_WROTE).unwrap();
+        // samconfig in the fixture: idle_timeout = 120, max_duration = 900.
+        let (run, choice) = run_from(&["lmv", "run", "my-image"], Some(&ctx)).unwrap();
+        assert_eq!(
+            (
+                run.idle_timeout,
+                run.max_duration,
+                choice.identifier.as_str()
+            ),
+            (120, 900, "my-image")
+        );
+        let (run, _) = run_from(
+            &["lmv", "run", "my-image", "--idle-timeout", "60"],
+            Some(&ctx),
+        )
+        .unwrap();
+        assert_eq!(
+            (run.idle_timeout, run.max_duration),
+            (60, 900),
+            "a typed flag wins"
+        );
+        // Standalone: the defaults.
+        let (run, _) = run_from(&["lmv", "run", "my-image"], None).unwrap();
+        assert_eq!((run.idle_timeout, run.max_duration), (900, 3600));
+    }
+
+    #[test]
+    fn every_samconfig_key_is_an_argument_of_run() {
+        let cli = Cli::command();
+        let run = cli.find_subcommand("run").unwrap();
+        let ids: Vec<&str> = run.get_arguments().map(|a| a.get_id().as_str()).collect();
+        for key in SAMCONFIG_KEYS {
+            assert!(
+                ids.contains(key),
+                "{key} is not an argument of lmv run ({ids:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn samconfig_values_of_the_wrong_type_are_refused_by_key() {
+        let mut ctx = lmv_plugin::parse(SAM_WROTE).unwrap();
+        ctx.samconfig
+            .insert("idle_timeout".into(), serde_json::json!("soon"));
+        let e = run_from(&["lmv", "run", "x"], Some(&ctx)).unwrap_err();
+        assert!(e.to_string().contains("idle_timeout"), "{e}");
+        // Keys lmv does not know (SAM CLI merges global parameters in) are left alone.
+        let mut ctx = lmv_plugin::parse(SAM_WROTE).unwrap();
+        ctx.samconfig
+            .insert("beta_features".into(), serde_json::json!(true));
+        assert!(run_from(&["lmv", "run", "x"], Some(&ctx)).is_ok());
+    }
+
+    #[test]
+    fn the_image_and_its_connectors_come_from_the_template() {
+        let mut ctx = lmv_plugin::parse(WITH_IMAGES).unwrap();
+        let (run, choice) = run_from(&["lmv", "run", "Sandbox"], Some(&ctx)).unwrap();
+        assert!(choice.identifier.ends_with(":microvm-image:my-sandbox"));
+        assert_eq!(
+            run.egress_connector,
+            ["arn:aws:lambda:us-west-2:123456789012:network-connector:nc-1"]
+        );
+        let (run, _) = run_from(
+            &["lmv", "run", "Sandbox", "--egress-connector", "arn:typed"],
+            Some(&ctx),
+        )
+        .unwrap();
+        assert_eq!(
+            run.egress_connector,
+            ["arn:typed"],
+            "a typed connector replaces the template's"
+        );
+        assert!(
+            run_from(&["lmv", "run"], Some(&ctx)).is_err(),
+            "two images, no name: refused"
+        );
+        ctx.microvm_images.as_mut().unwrap().truncate(1);
+        let (_, choice) = run_from(&["lmv", "run"], Some(&ctx)).unwrap();
+        assert_eq!(choice.logical_id.as_deref(), Some("Sandbox"));
+        // samconfig can name the image too, and a typed one wins.
+        let mut ctx = lmv_plugin::parse(SAM_WROTE).unwrap();
+        ctx.samconfig
+            .insert("image".into(), serde_json::json!("from-samconfig"));
+        assert_eq!(
+            run_from(&["lmv", "run"], Some(&ctx)).unwrap().1.identifier,
+            "from-samconfig"
+        );
+        assert_eq!(
+            run_from(&["lmv", "run", "typed"], Some(&ctx))
+                .unwrap()
+                .1
+                .identifier,
+            "typed"
+        );
+        assert!(run_from(&["lmv", "run"], None).is_err());
+    }
+
+    #[test]
+    fn settings_take_region_and_profile_from_the_context_unless_typed() {
+        let ctx = lmv_plugin::parse(SAM_WROTE).unwrap();
+        let g = Global {
+            region: None,
+            profile: None,
+            json: false,
+            context: None,
+        };
+        let s = Settings::new(&g, Some(ctx.clone()), false);
+        assert_eq!(
+            (s.region.as_deref(), s.profile.as_deref(), s.json),
+            (Some("us-west-2"), None, false)
+        );
+        let g = Global {
+            region: Some("eu-west-1".into()),
+            profile: Some("p".into()),
+            json: false,
+            context: None,
+        };
+        let s = Settings::new(&g, Some(ctx), true);
+        assert_eq!(
+            (s.region.as_deref(), s.profile.as_deref(), s.json),
+            (Some("eu-west-1"), Some("p"), true)
+        );
     }
 
     #[test]

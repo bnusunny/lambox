@@ -4,7 +4,7 @@ CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, 
 
 | Part | Name | State |
 |---|---|---|
-| CLI (also a SAM CLI plugin) | `lmv` | `run`, `list`, `get`, `health`, `suspend`, `resume`, `terminate`, `exec`, `cp`, `port-forward`, `plugin-manifest`. Plugin mode (reading SAM CLI's context) not wired yet |
+| CLI (also a SAM CLI plugin) | `lmv` | `run`, `list`, `get`, `health`, `suspend`, `resume`, `terminate`, `exec`, `cp`, `port-forward`, `plugin-manifest`. Plugin mode reads SAM CLI's context (region, profile, samconfig, the image), tested through SAM CLI's own launcher; SAM CLI does not mount `sam microvm` yet |
 | In-guest daemon (container entrypoint) | `lmv-init` | supervisor, hooks, health, exec, files, TCP tunnel. Verified in MicroVMs |
 | Rust SDK | `lambda-microvm` | control plane, daemon client (exec that follows reconnects, files, tar, tunnels) |
 | Protocol types | `lambda-microvm-proto` | v1 types, JSON Schemas generated into `schema/` |

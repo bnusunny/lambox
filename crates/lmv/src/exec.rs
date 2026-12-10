@@ -101,6 +101,7 @@ pub async fn run(daemon: &Daemon, args: ExecArgs) -> Result<i32> {
     }
     let mut stdin_open = args.stdin;
     let mut interrupts = 0u32;
+    let mut terminated = false;
     let (mut out, mut err) = (std::io::stdout(), std::io::stderr());
     loop {
         tokio::select! {
@@ -123,6 +124,12 @@ pub async fn run(daemon: &Daemon, args: ExecArgs) -> Result<i32> {
                     let _ = daemon.exec_kill(&id).await;
                 }
             }
+            // Asked to stop (SAM CLI's stop signal): stop the remote command too, rather than
+            // leave it running in the VM, then exit once it has ended.
+            () = crate::signals::terminate(), if !terminated => {
+                terminated = true;
+                let _ = daemon.exec_kill(&id).await;
+            }
             event = follower.next() => match event? {
                 Some(ExecEvent::Stdout(b)) => {
                     out.write_all(&b)?;
@@ -141,7 +148,7 @@ pub async fn run(daemon: &Daemon, args: ExecArgs) -> Result<i32> {
                     if follower.reconnects() > 0 {
                         eprintln!("lmv: the output stream reconnected {} time(s)", follower.reconnects());
                     }
-                    return Ok(exit_status(&result));
+                    return Ok(if terminated { crate::signals::TERMINATED } else { exit_status(&result) });
                 }
                 None => return Err(Error::Invalid("the exec stream ended without a result".into())),
             },

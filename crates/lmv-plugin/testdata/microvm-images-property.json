@@ -1,0 +1,30 @@
+{
+  "type": "array",
+  "description": "Every MicrovmImage resource in the template's root stack. Absent or empty when there are none. Proposed addition to schema 1, docs/design/CONTEXT-SCHEMA-ADDITION.md section 2.",
+  "items": {
+    "type": "object",
+    "required": ["logical_id", "resource_type"],
+    "properties": {
+      "logical_id": { "type": "string" },
+      "resource_type": { "enum": ["AWS::Serverless::MicrovmImage", "AWS::Lambda::MicrovmImage"] },
+      "name": { "type": ["string", "null"] },
+      "physical_id": { "type": ["string", "null"] },
+      "image_arn": { "type": ["string", "null"] },
+      "latest_active_version": { "type": ["string", "null"] },
+      "code_uri": { "type": ["string", "null"] },
+      "code_artifact": {
+        "type": ["object", "null"],
+        "properties": { "bucket": { "type": "string" }, "key": { "type": "string" } }
+      },
+      "dockerfile": { "type": ["string", "null"] },
+      "base_container_image": { "type": ["string", "null"] },
+      "base_image_arn": { "type": ["string", "null"] },
+      "base_image_version": { "type": ["string", "null"] },
+      "architectures": { "type": "array", "items": { "enum": ["x86_64", "arm64"] } },
+      "memory_mib": { "type": ["integer", "null"] },
+      "additional_os_capabilities": { "type": "array", "items": { "type": "string" } },
+      "egress_network_connectors": { "type": "array", "items": { "type": "string" } },
+      "hook_port": { "type": ["integer", "null"] }
+    }
+  }
+}
