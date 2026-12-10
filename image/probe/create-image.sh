@@ -20,6 +20,10 @@ zip=${LMV_PROBE_ZIP:-probe-$arch.zip}
 # Environment variables baked into the image, as a JSON object. For example the open-bind
 # variant of T23: LMV_PROBE_IMAGE_ENV='{"LMV_PROBE_BIND":"0.0.0.0"}'
 image_env=${LMV_PROBE_IMAGE_ENV:-"{}"}
+# additionalOsCapabilities, as a JSON list; left out when unset. Privileged mode:
+# LMV_PROBE_CAPS='["ALL"]'
+caps_field=""
+[ -n "${LMV_PROBE_CAPS:-}" ] && caps_field="\"additionalOsCapabilities\": $LMV_PROBE_CAPS,"
 # GetMicrovmImage takes the image ARN, not the name (measured 2026-12-09).
 image_arn=arn:aws:lambda:$region:$account:microvm-image:$name
 input=$(mktemp)
@@ -46,6 +50,7 @@ cat >"$input" <<JSON
     }
   },
   "tags": { "project": "lmv-probe" },
+  $caps_field
   "environmentVariables": $image_env
 }
 JSON
