@@ -1,0 +1,160 @@
+# Credential broker: short-lived, scoped credentials for coding agents in a MicroVM
+
+Status: design for review, 2026-12-10. Option 2 of the coding-agent options: the agent runs inside the VM, unmodified, and `lmv-init` hands it credentials that are short-lived, narrow, and tied to one session. A prototype (Claude Code on Bedrock, §10) is measured. The broker itself is not implemented.
+
+Related: `VIRTUAL-FUNCTIONS.md` (code mode, where the agent gets no credential at all) and `REMOTE-EXECUTOR.md` (the agent runs outside and the VM only executes its tools).
+
+## 1. Problem
+
+A coding agent (Claude Code, Codex CLI, Kiro CLI) is a process that makes its own network calls: to a model API, to a git host, to package registries, to documentation. It needs credentials in its own process, and its tools (shell, git, npm) call the network directly. Virtual functions cannot serve it, and a credential-injecting proxy (option 3) costs a TLS man-in-the-middle and per-service auth logic.
+
+So the agent holds credentials. The design question is which ones, for how long, and how far they reach:
+- never the execution role, and never a long-lived secret;
+- per session, so two agents in one VM, or two runs, get different credentials;
+- refreshed by the broker, so the agent never needs a long-lived one;
+- recorded, by the broker and on the AWS side.
+
+## 2. Platform facts this relies on
+
+The same facts as `VIRTUAL-FUNCTIONS.md` §2, all measured on 2026-12-10:
+- the execution role's credentials in IMDSv2;
+- the STS session name naming the VM;
+- privileged images, and the uid routing fence and cgroup BPF fence that keep the metadata service from non-root processes or from a cgroup;
+- runtime logs unaffected by the fences;
+- no IPv6 metadata address.
+
+New here: AWS SDKs read credentials from a container-credentials endpoint (`AWS_CONTAINER_CREDENTIALS_FULL_URI`, a loopback HTTP URL, with `AWS_CONTAINER_AUTHORIZATION_TOKEN` or `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`). The prototype measured this with Claude Code on Bedrock (§10).
+
+## 3. Trust model
+
+| Party | Holds | Runs as |
+|---|---|---|
+| `lmv-init` (the broker) | the execution role's credentials; the right to mint session credentials | root |
+| The client that starts a session (CLI, SDK, orchestrator) | the decision of what a session may have | outside the VM |
+| The agent and its tools | its session's credentials only | a non-root uid, in the session's cgroup |
+| Token vendors (Lambda functions) | long-lived secrets: a GitHub App's private key, API keys | outside the VM |
+
+The agent is trusted to use what it is given and nothing more. Not defended: an agent that misuses or leaks its own credentials. The design bounds that by scope, lifetime and egress (§7), and records it (§8). A credential the agent can use, it can also copy; to an allowed host such as github.com, nothing in the VM can stop that.
+
+## 4. Credential kinds
+
+### 4.1 AWS, including the model: a per-session role
+
+- At session start, `lmv-init` calls `sts:AssumeRole` with the execution role's credentials. It assumes the session role the client named, adds a session policy that narrows it further, and sets the duration.
+  - Session tags: `lmv:session`, `lmv:microvm`.
+  - `SourceIdentity`: the session id. It stays on every later chained session, so CloudTrail ties each call to the session.
+- This is role chaining, so a session credential lasts at most one hour. The broker refreshes it before expiry from the platform's current execution-role credentials.
+- The agent reads it from a container-credentials endpoint served by `lmv-init` on loopback:
+  - `AWS_CONTAINER_CREDENTIALS_FULL_URI=http://127.0.0.1:9180/v1/creds/aws`;
+  - `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` names a file owned by the session's uid, mode `0400`, holding a token unique to the session.
+  - The broker checks the token, and also the caller: its socket's uid and cgroup, read as the existing peer check reads them. A token copied into another session fails.
+- No key is ever in the agent's environment. AWS SDKs and the AWS CLI refresh from the endpoint on their own.
+- Models: Claude Code calls Bedrock with these credentials (`CLAUDE_CODE_USE_BEDROCK=1`; measured, §10). The session policy names the inference profiles the session may use. Other agents that can use Bedrock work the same way.
+
+The session role's trust policy allows the execution role to assume it. One execution role per deployment, and one session role per kind of task (read-only, deploy to a dev account, and so on). The session policy narrows the role per session.
+
+### 4.2 Git: a credential helper
+
+- The image carries `lmv-git-credential`, a small binary configured as git's credential helper. git runs it for every operation that needs a credential. It asks `lmv-init` over the unix socket for the session's credential for that host.
+- For GitHub: `lmv-init` asks a token vendor, a Lambda function invoked with the execution role (the virtual-function path). The vendor holds the GitHub App's private key and returns an installation token. The token is limited to the session's repositories and permissions (for example `contents: write` on one repository), and GitHub expires it after one hour.
+- GitLab and others: project or group access tokens, minted the same way with the shortest lifetime the host allows.
+- The App's private key never enters the VM. `lmv-init` caches the token per session until shortly before expiry.
+
+### 4.3 Package registries
+
+- Public registries need no credential.
+- Private ones: CodeArtifact tokens come from the session's AWS credentials (`codeartifact:GetAuthorizationToken`, with a short `durationSeconds`). Others use a token vendor, as git does.
+
+### 4.4 Third-party API keys
+
+Some agents need a key that has no short-lived form, for example an OpenAI or Anthropic API key for an agent that cannot use Bedrock. The options, in order of preference:
+1. Use a provider the session's AWS credentials can reach (Bedrock).
+2. Keep the key out of the VM: run the agent in the vendor's hosted or remote mode (`REMOTE-EXECUTOR.md`), or send that host through a credential-injecting proxy (option 3).
+3. Hand the key to the session, scoped by the vendor's project and spend limits, and say plainly that it is long-lived.
+
+## 5. Sessions
+
+A session is the unit of policy. The client, which is trusted, declares it when it starts the agent's first exec.
+
+```json
+{
+  "session": "s-7",
+  "uid": 1000,
+  "aws": { "role_arn": "arn:aws:iam::123456789012:role/agent-dev", "policy": { … }, "duration_seconds": 3600 },
+  "git": [{ "host": "github.com", "repositories": ["org/app"], "permissions": { "contents": "write" } }],
+  "egress": { "allow": ["bedrock-runtime.us-west-2.amazonaws.com", "github.com", "registry.npmjs.org"] }
+}
+```
+
+Then `lmv-init`:
+- creates the cgroup `/sys/fs/cgroup/lmv/s-7` and attaches the session's BPF programs, which refuse the metadata service and carry the egress policy;
+- writes the token file, creates the session's home if needed, and sets the agent's environment (the credentials URI, the token file, the git helper);
+- starts the exec in the cgroup as `uid`.
+
+Protocol change: `ExecStartRequest` gains `session`. A new `PUT /v1/sessions/{id}` carries the declaration above. Both are on the root-only `/v1/*` API, where the client is the caller. `DELETE /v1/sessions/{id}` ends a session: it revokes its tokens, kills its processes and detaches its programs. Revoking an STS credential early is not possible; ending a session stops the broker from refreshing it, so it lapses within the hour.
+
+## 6. Lifecycle
+
+- **Start:** mint lazily, on the first request for each kind, so a session that never pushes never gets a git token.
+- **Refresh:** AWS SDKs ask the endpoint again before expiry; the git helper runs per operation; the broker re-mints when a cached credential has under 5 minutes left.
+- **Suspend and resume:** a suspended VM can sleep past expiry. In the `/resume` hook the broker drops every cached session credential, and mints new ones on the next request, from the platform's refreshed execution-role credentials. The prototype ran a second agent call after a resume (§10).
+- **Snapshot:** nothing is minted before the snapshot. During the image build the metadata service serves the build role.
+
+## 7. Egress
+
+Egress limits where a leaked credential can go, and what an agent can reach at all.
+- **By address:** the session's `connect4`/`connect6`/`sendmsg` BPF programs allow listed CIDRs and ports and refuse the rest. This is measured (fence probe) and simple, but most hosts are behind CDNs with changing addresses.
+- **By name:** a later phase. The session's DNS traffic (`sendmsg4` to port 53) is redirected to a resolver in `lmv-init`. It answers only allowed names and adds each answer's addresses to a per-session BPF map of allowed addresses, until the record's TTL ends. This is the pattern FQDN network policies use. Not built or measured.
+- `open` mode (everything except the metadata service) stays available for trusted work.
+
+## 8. Audit
+
+- `lmv-init` writes one line per issuance to its stdout, which goes to the VM's runtime log stream: session, kind, scope, expiry, and the requesting pid. Credential values are never logged.
+- CloudTrail records every `AssumeRole` with the session tags and `SourceIdentity`, and every later AWS call, Bedrock included, with the role session name and `SourceIdentity`.
+- GitHub's audit log shows the App's installation tokens and what they did.
+
+## 9. Limits
+
+- An agent holds working credentials for its session. Scope, lifetime and egress bound the damage; they do not prevent misuse within that bound.
+- The agent must run as a non-root uid. An image that runs it as root defeats the fences.
+- Role chaining caps AWS sessions at one hour; refresh hides that.
+- GitHub App installation tokens cannot be narrowed below one hour, or below repository and permission level.
+- Address-based egress is coarse until the DNS-based allow list exists.
+
+## 10. Prototype: Claude Code on Bedrock
+
+`tools/e2e/claude_probe.py`, image `lmv-agent-claude-arm64` (`image/probe/variants/agent`, built with `additionalOsCapabilities: ["ALL"]`), execution role `lmv-probe-exec-role` with an inline policy for two Claude inference profiles (`image/probe/iam/exec-role-bedrock-policy.json`). A stand-in for the broker, `broker-shim.mjs`, runs as root. It serves the execution role's own credentials through the container-credentials format to callers holding the token in a root:agent `0640` file. It has no per-session role, no session policy and no egress allow list. Results: see §10.1.
+
+### 10.1 Results (2026-12-10, one VM)
+
+- The image has Node 22.23.5 (AL2023's `nodejs22`) and Claude Code 2.1.341 from npm.
+- **Fence.** With the routing fence on, `agent` could not connect to the metadata service (curl exit 7).
+- **The endpoint.**
+  - With the token, `agent` got a container-credentials document (`AccessKeyId`, `SecretAccessKey`, `Token`, `Expiration`); without it, 403.
+  - The agent's environment had no AWS key variables: only the endpoint URL and the token file's path.
+- **The agent.** As `agent`, `claude -p` ran with `CLAUDE_CODE_USE_BEDROCK=1`, model `us.anthropic.claude-sonnet-4-6`, and `--dangerously-skip-permissions` (refused for root, so a non-root user is needed anyway).
+  - The task: write `fib.js` printing the 30th Fibonacci number, run it, reply with the number. Result `832040` in 3 turns.
+  - 5.5 s inside Claude Code, 8.8 s for the whole exec. The JSON reported `provider: bedrock` and a list-price cost of $0.10.
+  - The file was correct, owned by `agent`, and printed `832040` when root ran it.
+- **After a suspend and resume**, a second `claude -p` ran `fib.js` again and returned `832040`: 2 turns, 2.3 s, $0.03.
+- **What the run shows.** An unmodified coding agent runs as non-root in a MicroVM and reaches Bedrock using only credentials served by a root-owned endpoint, with the role fenced away from it.
+- **What it does not show:**
+  - a per-session role or session policy (the shim serves the execution role's own credentials);
+  - an egress allow list;
+  - which provider in Claude Code's AWS SDK read the endpoint. The shim's request count was not captured: the driver's `pkill -f broker-shim.mjs` matched its own shell, now fixed. The agent had neither the metadata service nor keys, so the endpoint was its only source.
+
+## 11. Open points
+
+1. The token vendor for GitHub: where the App's private key lives, and which repositories and permissions a session may request.
+2. The DNS-based egress allow list (§7): build it, and measure it against CDN-hosted names.
+3. How Codex CLI and Kiro CLI authenticate in a VM: Bedrock or another AWS-signed provider, a headless token, or neither.
+4. Whether `SourceIdentity` and session tags are enough for per-session cost attribution of Bedrock usage, or a role per tenant is needed.
+5. Whether to serve the AWS endpoint over the unix socket as well, for agents whose SDK supports it.
+
+## 12. Plan
+
+1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment.
+2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail.
+3. The git helper and a GitHub token vendor. Probe: clone, commit and push to a test repository; a push to another repository is refused.
+4. Address-based egress for sessions, then the DNS-based allow list.
+5. `lmv agent run`: a CLI command that starts a session and an agent in one step.

@@ -259,6 +259,14 @@ IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGR
 
 SDK finding, not platform: websockets before 14.1 drops frames that are still buffered when the daemon closes an exec stream. With websockets 13.0 and 14.0, a replay read through `asyncio.wait_for` returned the stdout frame and then the close, with no stderr and no exit event; 14.1 and later return all three. The 14.1 changelog lists the fix for both the asyncio and the threading clients, so the sync SDK was exposed too; its test passed on 13.0 by timing. The SDK now requires websockets 14.2, which also stops `close()` from blocking when the network is gone. The floor check also found that `requires-python = ">=3.9"` was wrong: boto3 1.43.35 needs Python 3.10.
 
+## Claude Code on Bedrock in a MicroVM: 2026-12-10. Pass.
+`tools/e2e/claude_probe.py lmv-agent-claude-arm64`, one privileged VM with `lmv-probe-exec-role` (inline policy `lmv-probe-bedrock`: invoke two Claude inference profiles).
+- Claude Code 2.1.341 ran headless as a non-root user. With the metadata service fenced from it, it took its AWS credentials from a root-owned container-credentials endpoint and called Bedrock (`us.anthropic.claude-sonnet-4-6`).
+- It wrote and ran a program, and gave the right answer in 3 turns (5.5 s, $0.10 at list price).
+- After a suspend and resume it did a second task in 2 turns (2.3 s, $0.03).
+- The image build installed Node 22 and Claude Code with `dnf` and `npm` over the build's default egress.
+- Details in `CREDENTIAL-BROKER.md` §10.
+
 ## The Node.js SDK end to end: 2026-12-10. Pass.
 `node tools/e2e/node_sdk_e2e.mjs lmv-init-peer2-arm64`: 17 of 17 checks pass against one VM (Node 24.21, `@aws-sdk/client-lambda-microvms` 3.1188, `ws` 8.23). Two runs; the second was after a code path was removed, see below. `Microvms.run` returned a ready VM in 2.5 to 2.6 s.
 - The checks are the asyncio driver's: ten concurrent commands, five concurrent connections through one forward, and a 20-second command across suspend and resume with all 20 lines and at least one reconnect.
