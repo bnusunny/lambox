@@ -47,6 +47,10 @@ pub struct Session {
     pub account: Account,
     pub cgroup: PathBuf,
     created_at: String,
+    /// The token for the AWS credentials endpoint, when the session has `aws`.
+    aws_token: Option<String>,
+    /// Where the token is, for the session's `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`.
+    pub aws_token_file: Option<PathBuf>,
 }
 
 impl Session {
@@ -58,6 +62,7 @@ impl Session {
             egress: self.spec.egress,
             cgroup: self.cgroup.display().to_string(),
             created_at: self.created_at.clone(),
+            aws_role_arn: self.spec.aws.as_ref().map(|a| a.role_arn.clone()),
         }
     }
 }
@@ -67,6 +72,7 @@ pub struct Sessions {
     root: PathBuf,
     table: Mutex<BTreeMap<String, Arc<Session>>>,
     support: OnceLock<Result<(), String>>,
+    pub broker: crate::broker::Broker,
 }
 
 impl Default for Sessions {
@@ -101,7 +107,20 @@ impl Sessions {
             root,
             table: Mutex::new(BTreeMap::new()),
             support: OnceLock::new(),
+            broker: crate::broker::Broker::default(),
         }
+    }
+
+    /// The session whose AWS token this is.
+    pub fn by_token(&self, token: &str) -> Option<Arc<Session>> {
+        self.table()
+            .values()
+            .find(|s| {
+                s.aws_token
+                    .as_deref()
+                    .is_some_and(|t| crate::broker::same_token(t, token))
+            })
+            .cloned()
     }
 
     fn table(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Arc<Session>>> {
@@ -151,7 +170,14 @@ impl Sessions {
     }
 
     /// Create a session, or return the existing one for a repeated identical spec.
-    pub fn put(&self, id: &str, spec: SessionSpec) -> Result<(StatusCode, SessionInfo), Failure> {
+    /// `open_endpoint` opens the AWS credentials endpoint; it runs only for a session with
+    /// `aws`, after every check and before anything is created.
+    pub fn put(
+        &self,
+        id: &str,
+        spec: SessionSpec,
+        open_endpoint: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(StatusCode, SessionInfo), Failure> {
         if !valid_id(id) {
             return Err(fail(
                 StatusCode::BAD_REQUEST,
@@ -167,6 +193,10 @@ impl Sessions {
                 ErrorCode::BadRequest,
                 "a session cannot run as root: root could leave its cgroup and detach its fence",
             ));
+        }
+        if let Some(aws) = &spec.aws {
+            crate::broker::validate(aws)
+                .map_err(|e| fail(StatusCode::BAD_REQUEST, ErrorCode::BadRequest, e))?;
         }
         self.support().map_err(unfenced)?;
 
@@ -189,6 +219,16 @@ impl Sessions {
                 format!("{SESSIONS_MAX} sessions exist; delete one first"),
             ));
         }
+        if spec.aws.is_some() {
+            open_endpoint().map_err(|e| {
+                Failure(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorCode::Internal,
+                    format!("cannot open the AWS credentials endpoint: {e}"),
+                    false,
+                )
+            })?;
+        }
         let cgroup = self.parent().join(id);
         // A directory left by an interrupted delete is reused only when it is empty.
         if cgroup.exists() && std::fs::remove_dir(&cgroup).is_err() {
@@ -208,12 +248,34 @@ impl Sessions {
             let _ = std::fs::remove_dir(&cgroup);
             return Err(unfenced(format!("cannot attach the fence: {e}")));
         }
+        let (aws_token, aws_token_file) = if spec.aws.is_some() {
+            let made = crate::broker::new_token().and_then(|token| {
+                crate::broker::write_token(id, &token, account.uid, account.gid)
+                    .map(|path| (token, path))
+            });
+            match made {
+                Ok((token, path)) => (Some(token), Some(path)),
+                Err(e) => {
+                    let _ = std::fs::remove_dir(&cgroup);
+                    return Err(Failure(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        ErrorCode::Internal,
+                        format!("cannot write the session's AWS token: {e}"),
+                        false,
+                    ));
+                }
+            }
+        } else {
+            (None, None)
+        };
         let session = Arc::new(Session {
             id: id.to_string(),
             spec,
             account,
             cgroup,
             created_at: rfc3339(SystemTime::now()),
+            aws_token,
+            aws_token_file,
         });
         let info = session.info();
         table.insert(id.to_string(), session);
@@ -228,6 +290,11 @@ impl Sessions {
     /// [`KILL_WAIT`].
     pub fn delete(&self, id: &str) -> Result<(), Failure> {
         let session = self.table().remove(id).ok_or_else(not_found)?;
+        // The token stops working at once (it is no longer in the table); the file goes too.
+        self.broker.forget(id);
+        if let Some(path) = &session.aws_token_file {
+            let _ = std::fs::remove_file(path);
+        }
         if let Err(e) = std::fs::write(session.cgroup.join("cgroup.kill"), "1") {
             return Err(Failure(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -280,7 +347,8 @@ pub async fn put(
             .into_response();
         }
     };
-    match shared.sessions.put(&id, spec) {
+    let endpoint = || shared.sessions.broker.ensure_listener(&shared);
+    match shared.sessions.put(&id, spec, endpoint) {
         Ok((status, info)) => (status, Json(info)).into_response(),
         Err(f) => f.into_response(),
     }

@@ -520,6 +520,29 @@ impl Registry {
             .or_insert_with(|| DEFAULT_PATH.into());
         if let Some(session) = &session {
             env.insert("LMV_SESSION".into(), session.id.clone());
+            if let Some(token_file) = &session.aws_token_file {
+                // Where AWS SDKs find the session's credentials. No key is ever in the
+                // environment, and these two are set by the daemon, not the request.
+                env.insert(
+                    "AWS_CONTAINER_CREDENTIALS_FULL_URI".into(),
+                    format!(
+                        "http://127.0.0.1:{}{}",
+                        shared.config.creds_port,
+                        crate::broker::CREDS_PATH
+                    ),
+                );
+                env.insert(
+                    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE".into(),
+                    token_file.display().to_string(),
+                );
+                for name in ["AWS_REGION", "AWS_DEFAULT_REGION"] {
+                    if !env.contains_key(name)
+                        && let Ok(region) = std::env::var("AWS_REGION")
+                    {
+                        env.insert(name.into(), region);
+                    }
+                }
+            }
         }
 
         // A bare program name resolves with the exec's own PATH, not the daemon's.

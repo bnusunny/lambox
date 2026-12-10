@@ -4,6 +4,7 @@
 //! platform's hook port, and serves the control API (`docs/design/PROTOCOL-DRAFT.md`): health
 //! and ping, exec (`exec`), files (`fs`, `tarx`) and TCP tunnels (`tcp`).
 
+pub mod broker;
 pub mod config;
 pub mod exec;
 pub mod forward;

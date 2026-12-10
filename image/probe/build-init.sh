@@ -15,7 +15,13 @@ for pair in arm64:aarch64-unknown-linux-musl x86_64:x86_64-unknown-linux-musl; d
   arch=${pair%%:*}
   target=${pair##*:}
   case " ${LMV_INIT_ARCHES:-arm64 x86_64} " in *" $arch "*) ;; *) continue ;; esac
-  cargo build --release -p lmv-init -p lmv-probe --target "$target" --manifest-path "$root/Cargo.toml"
+  # lmv-init uses the AWS SDK, whose TLS crypto (aws-lc-rs) compiles C. zig is the C cross
+  # compiler for the musl targets (cargo install cargo-zigbuild, and zig on PATH).
+  if ! command -v cargo-zigbuild >/dev/null; then
+    echo "error: cargo-zigbuild is needed to build lmv-init for $target" >&2
+    exit 1
+  fi
+  cargo zigbuild --release -p lmv-init -p lmv-probe --target "$target" --manifest-path "$root/Cargo.toml"
   stage=$(mktemp -d)
   # The variant's whole directory is the build context: its Dockerfile and any sources it uses.
   cp "$here/variants/$variant/"* "$stage/"

@@ -163,14 +163,58 @@ pub fn find_process_with_uid(uid: u32) -> Option<Process> {
     None
 }
 
-/// Check a live connection against the kernel's tables.
-pub fn check(peer: SocketAddr, port: u16) -> Verdict {
+fn tables() -> Vec<SocketRow> {
     let mut rows = Vec::new();
     for table in ["/proc/net/tcp", "/proc/net/tcp6"] {
         if let Ok(text) = std::fs::read_to_string(table) {
             rows.extend(parse_table(&text));
         }
     }
+    rows
+}
+
+/// The kernel's row for a loopback connection from `peer` to this host's `port`.
+pub fn socket_of(peer: SocketAddr, port: u16) -> Option<SocketRow> {
+    tables()
+        .into_iter()
+        .find(|r| r.local == peer && r.remote.port() == port && r.remote.ip().is_loopback())
+}
+
+/// The pid of a process that holds the socket with `inode`. Reading other users' fd links
+/// needs `CAP_SYS_PTRACE`, which root has in a privileged image (sessions exist only there).
+pub fn pid_holding(inode: u64) -> Option<u32> {
+    let target = format!("socket:[{inode}]");
+    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let Ok(fds) = std::fs::read_dir(entry.path().join("fd")) else {
+            continue;
+        };
+        for fd in fds.flatten() {
+            if std::fs::read_link(fd.path()).is_ok_and(|l| l.as_os_str() == target.as_str()) {
+                return Some(pid);
+            }
+        }
+    }
+    None
+}
+
+/// The cgroup v2 path of `pid`, as this daemon sees it (`0::/lmv/s-1` gives `/lmv/s-1`).
+pub fn cgroup_of(pid: u32) -> Option<String> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    text.lines()
+        .find_map(|l| l.strip_prefix("0::"))
+        .map(str::to_string)
+}
+
+/// Check a live connection against the kernel's tables.
+pub fn check(peer: SocketAddr, port: u16) -> Verdict {
+    let rows = tables();
     decide(
         peer,
         port,
@@ -303,6 +347,22 @@ mod tests {
         let (_server_side, peer_addr) = listener.accept().unwrap();
         assert_eq!(peer_addr, client.local_addr().unwrap());
         assert_eq!(check(peer_addr, port), Verdict::Allow);
+    }
+
+    #[test]
+    fn a_live_connection_is_traced_to_this_process_and_its_cgroup() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (_server_side, peer_addr) = listener.accept().unwrap();
+        let row = socket_of(peer_addr, port).expect("the client's row");
+        assert_eq!(row.uid, rustix::process::geteuid().as_raw());
+        assert_eq!(pid_holding(row.inode), Some(std::process::id()));
+        // cgroup v2 hosts give a path; a v1-only host gives none.
+        if let Some(cg) = cgroup_of(std::process::id()) {
+            assert!(cg.starts_with('/'), "{cg}");
+        }
+        drop(client);
     }
 
     #[test]

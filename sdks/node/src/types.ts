@@ -253,8 +253,31 @@ export const Health = defineModel<Health>("Health", [
   ["state", ["named", "DaemonState"], true, false, undefined],
 ]);
 
+/** How a session gets AWS credentials (`docs/design/CREDENTIAL-BROKER.md` §4.1). */
+export interface SessionAws {
+  /**
+   * How long each credential lasts: 900 to 3600. Assuming a role from a role caps it at one
+   * hour; the daemon renews before expiry. Default 3600.
+   */
+  duration_seconds?: number | null;
+  /** An IAM policy document, as JSON text, that narrows the role further for this session. */
+  policy?: string | null;
+  /**
+   * The role to assume. Its trust policy must let the VM's execution role call
+   * `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity` on it.
+   */
+  role_arn: string;
+}
+export const SessionAws = defineModel<SessionAws>("SessionAws", [
+  ["duration_seconds", ["nullable", ["int", 0]], false, true, null],
+  ["policy", ["nullable", "str"], false, true, null],
+  ["role_arn", "str", true, false, undefined],
+]);
+
 /** Body of `GET /v1/sessions/{id}`, and of a successful `PUT`. */
 export interface SessionInfo {
+  /** The role the session's AWS credentials come from, when it has any. */
+  aws_role_arn?: string | null;
   /** The session's cgroup, as the daemon sees it. */
   cgroup: string;
   /** RFC 3339, UTC. */
@@ -265,6 +288,7 @@ export interface SessionInfo {
   user: string;
 }
 export const SessionInfo = defineModel<SessionInfo>("SessionInfo", [
+  ["aws_role_arn", ["nullable", "str"], false, true, null],
   ["cgroup", "str", true, false, undefined],
   ["created_at", "str", true, false, undefined],
   ["egress", ["named", "Egress"], true, false, undefined],
@@ -283,6 +307,12 @@ export const SessionList = defineModel<SessionList>("SessionList", [
 
 /** Body of `PUT /v1/sessions/{id}`. */
 export interface SessionSpec {
+  /**
+   * AWS credentials for the session's processes. The daemon assumes this role with the VM's
+   * execution role and serves the result to the session only, through a container-credentials
+   * endpoint that AWS SDKs read on their own.
+   */
+  aws?: SessionAws | null;
   egress?: Egress;
   /**
    * The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not
@@ -291,6 +321,7 @@ export interface SessionSpec {
   user: string;
 }
 export const SessionSpec = defineModel<SessionSpec>("SessionSpec", [
+  ["aws", ["nullable", ["named", "SessionAws"]], false, true, null],
   ["egress", ["named", "Egress"], false, false, "open"],
   ["user", "str", true, false, undefined],
 ]);

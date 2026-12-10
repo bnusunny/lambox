@@ -154,7 +154,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 ## 12. Plan
 
 1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
-2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail.
+2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail. **Built** (§14).
 3. The git helper and a GitHub token vendor. Probe: clone, commit and push to a test repository; a push to another repository is refused.
 4. Address-based egress for sessions, then the DNS-based allow list.
 5. `lmv agent run`: a CLI command that starts a session and an agent in one step.
@@ -184,3 +184,26 @@ What exists now, narrower than §5's full declaration: a session has a user and 
   - `crates/lmv-bpf` is the workspace's only `unsafe` code, in its own crate so `lmv-init` keeps `unsafe_code = "forbid"`. Its tests run each program in a small interpreter.
   - `crates/lmv-init/src/sessions.rs` holds the registry, the routes and the helper.
 - **SDKs:** Python and Node have `session_put/get/list/delete` (`sessionPut` and so on), and `run(..., session=...)`.
+
+## 14. Per-session AWS credentials as built (step 2)
+
+- **Spec:** `SessionSpec.aws { role_arn, policy?, duration_seconds? }`, where `policy` is the JSON text of an IAM policy document. `SessionInfo.aws_role_arn` reports the role.
+  - Checked before anything is created: a role ARN, a duration of 900 to 3600, and a policy that parses as a JSON object. Each failure is 400.
+  - The session role's trust policy must let the execution role call `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity`.
+- **Endpoint:** `GET http://127.0.0.1:9180/v1/creds/aws` (`LMV_INIT_CREDS_PORT`), a separate loopback listener opened with the first session that has `aws`. It answers in the container-credentials format: `AccessKeyId`, `SecretAccessKey`, `Token`, `Expiration`.
+  - A session exec gets `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, and `AWS_REGION`/`AWS_DEFAULT_REGION` from the daemon's own region.
+  - The token is 32 random bytes as hex, in `/run/lmv/sessions/<id>.aws-token` (mode 0400, owned by the session's user).
+- **Who is served,** in order:
+  - the `Authorization` header is a session's token (compared without early exit);
+  - the connection's socket belongs to the session's uid (`/proc/net/tcp`);
+  - the process holding the socket is in the session's cgroup (`/proc/*/fd`, then `/proc/<pid>/cgroup`).
+
+  Anything else is 403, with the reason logged. A copied token fails: another session of the same user, the same user outside any session, and root were all refused (measured).
+- **Minting:** `aws-sdk-sts` `AssumeRole`, with the execution role from the IMDS credentials provider and nothing else.
+  - `RoleSessionName` and `SourceIdentity` are `lmv-<id>`; tags are `lmv:session` and `lmv:microvm`; the session policy is added when there is one; the duration defaults to 3600.
+  - The result is cached per session behind an async lock, so concurrent requests mint once, and renewed when under 5 minutes are left. A failed `AssumeRole` is 502 with STS's error.
+  - The `/resume` hook drops every cached credential. `DELETE` drops the session's and removes its token file.
+- **Audit:** lines on stderr in the runtime log, for example `session s-agent aws credentials for <role> as lmv-s-agent, until <time>` and `session s-agent aws credentials refused: pid 105 is in /lmv/s-wide, not the session's cgroup`. No values.
+- **Build:** `lmv-init` now links the AWS SDK and rustls with aws-lc-rs, which compiles C. `image/probe/build-init.sh` therefore builds with `cargo zigbuild` (zig as the musl C cross compiler). The static aarch64 binary grew from 2.1 MB to 9.6 MB.
+
+Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The credential broker's AWS credentials".

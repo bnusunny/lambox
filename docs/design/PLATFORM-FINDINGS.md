@@ -259,6 +259,29 @@ IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGR
 
 SDK finding, not platform: websockets before 14.1 drops frames that are still buffered when the daemon closes an exec stream. With websockets 13.0 and 14.0, a replay read through `asyncio.wait_for` returned the stdout frame and then the close, with no stderr and no exit event; 14.1 and later return all three. The 14.1 changelog lists the fix for both the asyncio and the threading clients, so the sync SDK was exposed too; its test passed on 13.0 by timing. The SDK now requires websockets 14.2, which also stops `close()` from blocking when the network is gone. The floor check also found that `requires-python = ">=3.9"` was wrong: boto3 1.43.35 needs Python 3.10.
 
+## The credential broker's AWS credentials: 2026-12-10. Pass.
+`tools/e2e/broker_probe.py lmv-broker-claude-arm64`, one privileged VM with `lmv-probe-exec-role`, which may now assume `lmv-probe-session-role` (`image/probe/iam/create-session-role.sh`). The session role may call two Claude profiles and `s3:ListAllMyBuckets`. Two sessions ran for the same user `agent`:
+- **`s-agent`:** the session role with a session policy allowing Bedrock only.
+- **`s-wide`:** the same role with no session policy.
+
+19 of 19 checks passed on the second run. The first run failed two checks on a bug in the driver's signing helper, which gave curl the service name as an extra URL. In that run S3 still answered `AccessDenied` for `s-agent`, and CloudTrail showed the denial.
+
+- **Environment:** a session exec sees `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_DEFAULT_REGION` and `AWS_REGION`, and no key. The token file is `400 agent`.
+- **Identity:** with credentials from the endpoint, STS reported `assumed-role/lmv-probe-session-role/lmv-s-agent` (and `.../lmv-s-wide`). The metadata service stayed refused to the session.
+- **Narrowing:** `ListBuckets` was 403 for `s-agent`, whose session policy took it away, and 200 for `s-wide`.
+- **Refusals,** each logged with its reason:
+  - `s-agent`'s token used from `s-wide`: "pid 105 is in /lmv/s-wide, not the session's cgroup";
+  - the same user outside any session: "pid 120 is in /";
+  - root: "the connection belongs to uid 0, not the session's 1000";
+  - another user, who could not read the file: "no session has this token".
+- **Claude Code** 2.1.341 ran in `s-agent` with only its Bedrock settings in the request's environment. Its AWS SDK found the endpoint on its own, and it returned `832040` in 3 turns (19.8 s, $0.02 at list price).
+- **Resume:** after a suspend and resume, the endpoint served new credentials (a different key id, a later expiry): the `/resume` reset works. Renewal near expiry was not observed (it needs a VM kept for 55 minutes).
+- **Delete:** after `DELETE`, the token is refused and its file is gone.
+- **Runtime log:** it has each mint and each refusal, and no credential value.
+- **CloudTrail:**
+  - `AssumeRole` by `lmv-probe-exec-role/Lambda-microvmsExecutor-microvm-b33a2f77-...` (this run's VM), with `sourceIdentity` `lmv-s-agent`, tags `lmv:session` and `lmv:microvm`, and the session policy.
+  - A `ListBuckets` `AccessDenied` for `assumed-role/lmv-probe-session-role/lmv-s-agent` with `sourceIdentity` `lmv-s-agent`. That event is matched by session name, and both runs' `s-agent` were denied, so it may be the first run's.
+
 ## Sessions in lmv-init: 2026-12-10. Pass.
 `tools/e2e/session_probe.py lmv-init-sessions2-arm64 lmv-init-sessions-default-arm64`: 30 of 30 checks. The two images are built from one zip, the first with `ALL` and the second without. What was checked:
 - **The privileged VM:**

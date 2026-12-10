@@ -295,6 +295,26 @@ pub struct SessionSpec {
     pub user: String,
     #[serde(default)]
     pub egress: Egress,
+    /// AWS credentials for the session's processes. The daemon assumes this role with the VM's
+    /// execution role and serves the result to the session only, through a container-credentials
+    /// endpoint that AWS SDKs read on their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aws: Option<SessionAws>,
+}
+
+/// How a session gets AWS credentials (`docs/design/CREDENTIAL-BROKER.md` §4.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionAws {
+    /// The role to assume. Its trust policy must let the VM's execution role call
+    /// `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity` on it.
+    pub role_arn: String,
+    /// An IAM policy document, as JSON text, that narrows the role further for this session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<String>,
+    /// How long each credential lasts: 900 to 3600. Assuming a role from a role caps it at one
+    /// hour; the daemon renews before expiry. Default 3600.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<u32>,
 }
 
 /// Body of `GET /v1/sessions/{id}`, and of a successful `PUT`.
@@ -308,6 +328,9 @@ pub struct SessionInfo {
     pub cgroup: String,
     /// RFC 3339, UTC.
     pub created_at: String,
+    /// The role the session's AWS credentials come from, when it has any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aws_role_arn: Option<String>,
 }
 
 /// Body of `GET /v1/sessions`.

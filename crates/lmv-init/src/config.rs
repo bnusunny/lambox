@@ -51,6 +51,9 @@ pub struct Config {
     pub tcp_max_tunnels: usize,
     /// Most execs running at once.
     pub exec_max: usize,
+    /// Loopback port of the sessions' AWS credentials endpoint, opened with the first session
+    /// that has AWS credentials.
+    pub creds_port: u16,
 }
 
 impl Default for Config {
@@ -70,6 +73,7 @@ impl Default for Config {
             fs_max_bytes: 8 * 1024 * 1024 * 1024,
             tcp_max_tunnels: 64,
             exec_max: 16,
+            creds_port: 9180,
         }
     }
 }
@@ -96,6 +100,9 @@ impl Config {
         }
         if let Some(v) = get("PORT") {
             config.port = number("PORT", &v)?;
+        }
+        if let Some(v) = get("CREDS_PORT") {
+            config.creds_port = number("CREDS_PORT", &v)?;
         }
         if let Some(v) = get("APP_HOOK_PORT") {
             config.app_hook_port = Some(number("APP_HOOK_PORT", &v)?);

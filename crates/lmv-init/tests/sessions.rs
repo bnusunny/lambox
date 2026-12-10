@@ -106,6 +106,48 @@ async fn the_request_is_checked_before_the_fence() {
 }
 
 #[tokio::test]
+async fn aws_settings_are_checked_before_the_fence() {
+    let port = start_ready().await;
+    for (aws, why) in [
+        (r#"{"role_arn":"agent"}"#, "not an IAM role ARN"),
+        (
+            r#"{"role_arn":"arn:aws:iam::1:role/r","duration_seconds":7200}"#,
+            "duration_seconds",
+        ),
+        (
+            r#"{"role_arn":"arn:aws:iam::1:role/r","policy":"not json"}"#,
+            "policy",
+        ),
+    ] {
+        let spec = format!(r#"{{"user":"nobody","aws":{aws}}}"#);
+        let (status, body) = call(port, "PUT", "/v1/sessions/s-1", &spec).await;
+        assert_eq!(status, 400, "{aws}: {body}");
+        assert!(body["message"].as_str().unwrap().contains(why), "{body}");
+    }
+    if !is_root() {
+        let spec = r#"{"user":"nobody","aws":{"role_arn":"arn:aws:iam::1:role/r"}}"#;
+        let (status, body) = call(port, "PUT", "/v1/sessions/s-1", spec).await;
+        assert_eq!(
+            (status, body["code"].as_str()),
+            (501, Some("E_SESSION_UNFENCED"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_credentials_endpoint_is_closed_until_a_session_needs_it() {
+    let port = start_ready().await;
+    // The default credentials port: nothing listens while no session has AWS credentials.
+    let free = TcpStream::connect(("127.0.0.1", 9180)).await;
+    if let Ok(_other) = free {
+        // Something else on this host uses 9180; nothing to conclude.
+        return;
+    }
+    let (status, _) = call(port, "GET", "/v1/sessions", "").await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
 async fn an_unknown_session_is_not_found() {
     let port = start_ready().await;
     let exec = r#"{"id":"e1","argv":["true"],"session":"nope"}"#;

@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "TheProbeExecutionRoleAssumesItForASession",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::048972532408:role/lmv-probe-exec-role" },
+      "Action": ["sts:AssumeRole", "sts:TagSession", "sts:SetSourceIdentity"]
+    }
+  ]
+}

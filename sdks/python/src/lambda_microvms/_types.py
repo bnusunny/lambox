@@ -26,6 +26,7 @@ __all__ = [
     "FsType",
     "FsWriteResult",
     "Health",
+    "SessionAws",
     "SessionInfo",
     "SessionList",
     "SessionSpec",
@@ -278,6 +279,23 @@ class Health(Model):
 
 
 @dataclass
+class SessionAws(Model):
+    """How a session gets AWS credentials (`docs/design/CREDENTIAL-BROKER.md` §4.1)."""
+    role_arn: str
+    """The role to assume. Its trust policy must let the VM's execution role call `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity` on it."""
+    duration_seconds: Optional[int] = None
+    """How long each credential lasts: 900 to 3600. Assuming a role from a role caps it at one hour; the daemon renews before expiry. Default 3600."""
+    policy: Optional[str] = None
+    """An IAM policy document, as JSON text, that narrows the role further for this session."""
+
+    _FIELDS = (
+        ("role_arn", _STR, True, False),
+        ("duration_seconds", ("nullable", ("int", 0)), False, True),
+        ("policy", ("nullable", _STR), False, True),
+    )
+
+
+@dataclass
 class SessionInfo(Model):
     """Body of `GET /v1/sessions/{id}`, and of a successful `PUT`."""
     cgroup: str
@@ -288,6 +306,8 @@ class SessionInfo(Model):
     id: str
     uid: int
     user: str
+    aws_role_arn: Optional[str] = None
+    """The role the session's AWS credentials come from, when it has any."""
 
     _FIELDS = (
         ("cgroup", _STR, True, False),
@@ -296,6 +316,7 @@ class SessionInfo(Model):
         ("id", _STR, True, False),
         ("uid", ("int", 0), True, False),
         ("user", _STR, True, False),
+        ("aws_role_arn", ("nullable", _STR), False, True),
     )
 
 
@@ -314,10 +335,13 @@ class SessionSpec(Model):
     """Body of `PUT /v1/sessions/{id}`."""
     user: str
     """The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not root, which could leave the session's cgroup."""
+    aws: Optional["SessionAws"] = None
+    """AWS credentials for the session's processes. The daemon assumes this role with the VM's execution role and serves the result to the session only, through a container-credentials endpoint that AWS SDKs read on their own."""
     egress: "Egress" = field(default_factory=lambda: Egress.OPEN)
 
     _FIELDS = (
         ("user", _STR, True, False),
+        ("aws", ("nullable", ("named", "SessionAws")), False, True),
         ("egress", ("named", "Egress"), False, False),
     )
 

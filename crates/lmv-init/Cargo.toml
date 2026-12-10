@@ -16,6 +16,8 @@ name = "lmv-init"
 path = "src/main.rs"
 
 [dependencies]
+aws-config.workspace = true
+aws-sdk-sts.workspace = true
 axum.workspace = true
 bytes = "1"
 futures-util.workspace = true

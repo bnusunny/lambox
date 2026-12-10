@@ -243,6 +243,8 @@ async fn resume(shared: &Shared, body: &[u8]) -> Response {
         lifecycle.suspended = false;
         lifecycle.resumed = true;
     }
+    // A suspended VM can sleep past a credential's expiry: mint afresh on the next request.
+    shared.sessions.broker.forget_all();
     match forward_to_app(shared, "resume", body, true).await {
         Ok(()) => respond(200, "ok"),
         Err((status, why)) => respond(status, why),

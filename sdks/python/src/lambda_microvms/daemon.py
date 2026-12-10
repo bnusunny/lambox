@@ -581,12 +581,29 @@ class Daemon:
 
     # ------------------------------------------------------------------- sessions
 
-    def session_put(self, session_id: str, user: str, *, egress: str = "open") -> t.SessionInfo:
+    def session_put(
+        self,
+        session_id: str,
+        user: str,
+        *,
+        egress: str = "open",
+        aws_role_arn: Optional[str] = None,
+        aws_policy: Union[str, dict, None] = None,
+        aws_duration_seconds: Optional[int] = None,
+    ) -> t.SessionInfo:
         """Create a session (or get the same one again): a cgroup with a network fence and a
         non-root user, for an agent's execs. `egress` is "open" (everything but the metadata
         service) or "none" (loopback only). Raises `ApiError` `E_SESSION_UNFENCED` on a VM
-        that cannot fence one (the image needs `additionalOsCapabilities: ["ALL"]`)."""
-        spec = t.SessionSpec(user=user, egress=t.Egress(egress))
+        that cannot fence one (the image needs `additionalOsCapabilities: ["ALL"]`).
+
+        With `aws_role_arn`, the session's execs get credentials for that role, narrowed by
+        `aws_policy` (a policy document, as a dict or JSON text), through the daemon's
+        container-credentials endpoint; AWS SDKs in the session find them on their own."""
+        aws = None
+        if aws_role_arn is not None:
+            policy = json.dumps(aws_policy) if isinstance(aws_policy, dict) else aws_policy
+            aws = t.SessionAws(role_arn=aws_role_arn, policy=policy, duration_seconds=aws_duration_seconds)
+        spec = t.SessionSpec(user=user, egress=t.Egress(egress), aws=aws)
         return t.SessionInfo.from_dict(self._json("PUT", f"/v1/sessions/{_quote(session_id)}", spec.to_dict()))
 
     def session_get(self, session_id: str) -> t.SessionInfo:

@@ -34,6 +34,13 @@
       "description": "Body of `GET /v1/sessions/{id}`, and of a successful `PUT`.",
       "type": "object",
       "properties": {
+        "aws_role_arn": {
+          "description": "The role the session's AWS credentials come from, when it has any.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "cgroup": {
           "description": "The session's cgroup, as the daemon sees it.",
           "type": "string"
