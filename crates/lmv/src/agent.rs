@@ -2,7 +2,8 @@
 //!
 //! It starts a VM, creates a session (`docs/design/CREDENTIAL-BROKER.md`) whose processes get
 //! Bedrock through a session role, git through a token vendor and only the network the allow
-//! list names, clones the repository, runs Claude Code on the task and streams what it does.
+//! list names, clones the repository, runs the agent (Claude Code or Codex on Bedrock, or Kiro
+//! CLI with the caller's `KIRO_API_KEY`) on the task and streams what it does.
 //! At the end the agent's changes are pushed to a branch (`--push`) or saved as a patch here,
 //! and the VM is terminated (unless `--keep`).
 
@@ -29,6 +30,52 @@ const GIT_IDENTITY: [&str; 4] = [
     "user.email=lmv-agent@users.noreply.github.com",
 ];
 
+/// Which coding agent runs the task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum AgentKind {
+    /// Claude Code on Bedrock, through the session role.
+    Claude,
+    /// OpenAI Codex CLI on Bedrock (`amazon-bedrock-runtime`), through the session role.
+    Codex,
+    /// Kiro CLI, on Kiro's own service, with `KIRO_API_KEY` from this machine's environment.
+    Kiro,
+}
+
+impl AgentKind {
+    fn program(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "claude",
+            AgentKind::Codex => "codex",
+            AgentKind::Kiro => "kiro-cli",
+        }
+    }
+
+    fn default_model(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some("us.anthropic.claude-sonnet-4-6"),
+            AgentKind::Codex => Some("us.openai.gpt-6-astra"),
+            AgentKind::Kiro => None,
+        }
+    }
+
+    fn uses_bedrock(self) -> bool {
+        self != AgentKind::Kiro
+    }
+
+    /// Root commands that install the agent when the image lacks it.
+    fn install(self) -> &'static str {
+        match self {
+            AgentKind::Claude => "npm install -g --prefix /usr/local @anthropic-ai/claude-code",
+            AgentKind::Codex => "npm install -g --prefix /usr/local @openai/codex",
+            AgentKind::Kiro => {
+                "dnf install -y unzip >/dev/null && curl -fsSL https://cli.kiro.dev/install -o /tmp/kiro-install.sh \
+                 && bash /tmp/kiro-install.sh --force --no-modify-path </dev/null \
+                 && install -m 755 /root/.local/bin/kiro-cli /usr/local/bin/kiro-cli"
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum EgressMode {
     /// Only the allow list: Bedrock, github.com with --repo, and each --allow.
@@ -39,9 +86,13 @@ pub enum EgressMode {
 
 #[derive(Debug, Clone, Args)]
 pub struct AgentRunArgs {
-    /// Image name or ARN: one with lmv-init, Claude Code and git, created with
-    /// `additionalOsCapabilities: ["ALL"]` so the daemon can fence a session.
+    /// Image name or ARN: one with lmv-init and git, created with
+    /// `additionalOsCapabilities: ["ALL"]` so the daemon can fence a session. An agent the image
+    /// lacks is installed first (npm, or Kiro's installer).
     pub image: String,
+    /// The coding agent.
+    #[arg(long, value_enum, default_value_t = AgentKind::Claude)]
+    pub agent: AgentKind,
     /// The task: the prompt the agent gets.
     #[arg(
         long,
@@ -75,9 +126,9 @@ pub struct AgentRunArgs {
     #[arg(long, env = "LMV_EXECUTION_ROLE", value_name = "ARN")]
     pub execution_role: String,
     /// The role the agent's AWS calls use. Narrowed to Bedrock InvokeModel unless
-    /// --session-policy is given.
+    /// --session-policy is given. Needed for the Bedrock agents (claude, codex).
     #[arg(long, env = "LMV_SESSION_ROLE", value_name = "ARN")]
-    pub session_role: String,
+    pub session_role: Option<String>,
     /// An IAM policy document (JSON file) that narrows --session-role instead.
     #[arg(long, value_name = "FILE")]
     pub session_policy: Option<PathBuf>,
@@ -87,12 +138,15 @@ pub struct AgentRunArgs {
     /// `:port`. Repeatable. For example `registry.npmjs.org` or `pypi.org`.
     #[arg(long = "allow", value_name = "ENTRY")]
     pub allow: Vec<String>,
-    /// The Bedrock model or inference profile for the agent.
-    #[arg(long, default_value = "us.anthropic.claude-sonnet-4-6")]
-    pub model: String,
-    /// The Bedrock model for the agent's small, fast calls.
+    /// The model. Default: `us.anthropic.claude-sonnet-4-6` for claude,
+    /// `us.openai.gpt-6-astra` for codex (Bedrock inference profiles), Kiro's own default for
+    /// kiro.
+    #[arg(long)]
+    pub model: Option<String>,
+    /// Claude Code's model for small, fast calls.
     #[arg(long, default_value = "us.anthropic.claude-haiku-4-5-20251001-v1:0")]
     pub small_model: String,
+    /// Most turns (claude only).
     #[arg(long, default_value_t = 50)]
     pub max_turns: u32,
     /// Seconds the agent may run before it is stopped.
@@ -137,9 +191,39 @@ fn valid_branch(branch: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'/'))
 }
 
-/// The session the agent runs in.
+fn valid_model(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 200
+        && model
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':' | b'/'))
+}
+
+/// Codex's configuration: its built-in Bedrock provider, signing with the session's
+/// credentials. No OpenAI login.
+pub fn codex_config(model: &str) -> String {
+    format!(
+        "model_provider = \"amazon-bedrock-runtime\"\nmodel = \"{model}\"\nweb_search = \"disabled\"\n"
+    )
+}
+
+/// The hosts each agent needs.
+fn agent_hosts(kind: AgentKind, region: &str) -> Vec<String> {
+    match kind {
+        AgentKind::Claude | AgentKind::Codex => {
+            vec![format!("bedrock-runtime.{region}.amazonaws.com:443")]
+        }
+        // kiro.dev/docs/privacy-and-security/firewalls
+        AgentKind::Kiro => vec![
+            "*.kiro.dev:443".into(),
+            "q.us-east-1.amazonaws.com:443".into(),
+        ],
+    }
+}
+
+/// The session the agent runs in. `policy` narrows the session role, when there is one.
 pub fn session_spec(a: &AgentRunArgs, region: &str, policy: String) -> SessionSpec {
-    let mut allow = vec![format!("bedrock-runtime.{region}.amazonaws.com:443")];
+    let mut allow = agent_hosts(a.agent, region);
     if a.repo.is_some() {
         allow.push("github.com:443".into());
     }
@@ -167,8 +251,8 @@ pub fn session_spec(a: &AgentRunArgs, region: &str, policy: String) -> SessionSp
         } else {
             Vec::new()
         },
-        aws: Some(SessionAws {
-            role_arn: a.session_role.clone(),
+        aws: a.session_role.as_ref().map(|role| SessionAws {
+            role_arn: role.clone(),
             policy: Some(policy),
             duration_seconds: None,
         }),
@@ -176,36 +260,73 @@ pub fn session_spec(a: &AgentRunArgs, region: &str, policy: String) -> SessionSp
     }
 }
 
-/// Claude Code's command line and environment.
-pub fn claude_request(id: String, a: &AgentRunArgs, task: &str) -> ExecStartRequest {
-    let env: BTreeMap<String, String> = [
-        ("HOME", HOME),
-        ("PATH", PATH),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("CLAUDE_CODE_USE_BEDROCK", "1"),
-        ("ANTHROPIC_MODEL", a.model.as_str()),
-        ("ANTHROPIC_SMALL_FAST_MODEL", a.small_model.as_str()),
-        ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-        ("DISABLE_AUTOUPDATER", "1"),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.to_string(), v.to_string()))
-    .collect();
-    ExecStartRequest {
-        id,
-        argv: [
-            "claude",
-            "-p",
+/// The agent's command line and environment. `kiro_key` is the caller's `KIRO_API_KEY`, for
+/// kiro only: it goes in this exec's environment and nowhere else.
+pub fn agent_request(
+    id: String,
+    a: &AgentRunArgs,
+    task: &str,
+    kiro_key: Option<&str>,
+) -> ExecStartRequest {
+    let model = a.model.as_deref().or(a.agent.default_model());
+    let mut env: BTreeMap<String, String> =
+        [("HOME", HOME), ("PATH", PATH), ("GIT_TERMINAL_PROMPT", "0")]
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+    let mut set = |k: &str, v: &str| {
+        env.insert(k.to_string(), v.to_string());
+    };
+    let argv: Vec<String> = match a.agent {
+        AgentKind::Claude => {
+            set("CLAUDE_CODE_USE_BEDROCK", "1");
+            set("ANTHROPIC_MODEL", model.unwrap_or_default());
+            set("ANTHROPIC_SMALL_FAST_MODEL", &a.small_model);
+            set("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+            set("DISABLE_AUTOUPDATER", "1");
+            [
+                "claude",
+                "-p",
+                task,
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--dangerously-skip-permissions",
+                "--max-turns",
+                &a.max_turns.to_string(),
+            ]
+            .map(String::from)
+            .to_vec()
+        }
+        // The session is the sandbox; Codex's own needs kernel features the VM may lack.
+        AgentKind::Codex => [
+            "codex",
+            "exec",
+            "--skip-git-repo-check",
+            "--sandbox",
+            "danger-full-access",
             task,
-            "--output-format",
-            "stream-json",
-            "--verbose",
-            "--dangerously-skip-permissions",
-            "--max-turns",
-            &a.max_turns.to_string(),
         ]
         .map(String::from)
         .to_vec(),
+        AgentKind::Kiro => {
+            if let Some(key) = kiro_key {
+                set("KIRO_API_KEY", key);
+            }
+            let mut argv: Vec<String> =
+                ["kiro-cli", "chat", "--no-interactive", "--trust-all-tools"]
+                    .map(String::from)
+                    .to_vec();
+            if let Some(m) = model {
+                argv.extend(["--model".to_string(), m.to_string()]);
+            }
+            argv.push(task.to_string());
+            argv
+        }
+    };
+    ExecStartRequest {
+        id,
+        argv,
         cwd: Some(WORK.into()),
         env,
         inherit_image_env: false,
@@ -301,8 +422,14 @@ pub fn render(line: &str) -> Vec<String> {
 
 // ----------------------------------------------------------------------------- execs
 
-/// Run a command in the session and collect its output.
-async fn capture(daemon: &Daemon, argv: &[&str], timeout: u32) -> Result<(i32, Vec<u8>, String)> {
+/// Run a command, in the session or (`session` None) as root outside it, and collect its
+/// output.
+async fn capture(
+    daemon: &Daemon,
+    argv: &[&str],
+    timeout: u32,
+    session: Option<&str>,
+) -> Result<(i32, Vec<u8>, String)> {
     let id = crate::exec::new_id()?;
     let request = ExecStartRequest {
         id: id.clone(),
@@ -319,7 +446,7 @@ async fn capture(daemon: &Daemon, argv: &[&str], timeout: u32) -> Result<(i32, V
         stdin: false,
         timeout_sec: Some(timeout),
         kill_grace_sec: None,
-        session: Some(SESSION.into()),
+        session: session.map(String::from),
     };
     daemon.exec_start(&request).await?;
     let mut follower = daemon.exec_follow(&id);
@@ -348,7 +475,7 @@ async fn capture(daemon: &Daemon, argv: &[&str], timeout: u32) -> Result<(i32, V
 
 /// Run a step that must succeed.
 async fn step(daemon: &Daemon, what: &str, argv: &[&str]) -> Result<Vec<u8>> {
-    let (code, out, err) = capture(daemon, argv, 600).await?;
+    let (code, out, err) = capture(daemon, argv, 600, Some(SESSION)).await?;
     if code != 0 {
         return Err(Error::Invalid(format!(
             "{what} failed ({code}): {}",
@@ -358,8 +485,33 @@ async fn step(daemon: &Daemon, what: &str, argv: &[&str]) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// Run the agent, printing what it does. Returns whether it reported success.
-async fn run_agent(daemon: &Daemon, request: ExecStartRequest, json: bool) -> Result<bool> {
+/// Install the agent as root, outside any session, when the image lacks it.
+async fn ensure_installed(daemon: &Daemon, kind: AgentKind) -> Result<()> {
+    let check = format!("command -v {}", kind.program());
+    let (found, _, _) = capture(daemon, &["/bin/sh", "-c", &check], 30, None).await?;
+    if found == 0 {
+        return Ok(());
+    }
+    eprintln!("lmv: installing {} in the VM", kind.program());
+    let (code, _, err) = capture(daemon, &["/bin/sh", "-c", kind.install()], 900, None).await?;
+    if code != 0 {
+        return Err(Error::Invalid(format!(
+            "installing {} failed ({code}): {}",
+            kind.program(),
+            err.trim().lines().last().unwrap_or("")
+        )));
+    }
+    Ok(())
+}
+
+/// Run the agent, printing what it does. Claude Code's `stream-json` is rendered as steps; the
+/// other agents' output passes through. Returns whether the agent succeeded.
+async fn run_agent(
+    daemon: &Daemon,
+    request: ExecStartRequest,
+    kind: AgentKind,
+    json: bool,
+) -> Result<bool> {
     let id = request.id.clone();
     daemon.exec_start(&request).await?;
     let mut follower = daemon.exec_follow(&id);
@@ -385,7 +537,7 @@ async fn run_agent(daemon: &Daemon, request: ExecStartRequest, json: bool) -> Re
                                 .and_then(|v| v.get("is_error").and_then(|e| e.as_bool()))
                                 == Some(false);
                         }
-                        if json {
+                        if json || kind != AgentKind::Claude {
                             write!(stdout, "{line}")?;
                         } else {
                             for l in render(&line) {
@@ -401,9 +553,15 @@ async fn run_agent(daemon: &Daemon, request: ExecStartRequest, json: bool) -> Re
                 Some(ExecEvent::Gap { .. }) => {}
                 Some(ExecEvent::Exit(result)) => {
                     let _ = daemon.exec_ack(&id).await;
+                    if !pending.is_empty() {
+                        stdout.write_all(&pending)?;
+                        writeln!(stdout)?;
+                    }
                     if result.kind == ExecResultKind::Timeout {
                         eprintln!("lmv: the agent ran out of time");
                     }
+                    let exited_ok = result.kind == ExecResultKind::Exited && result.code == Some(0);
+                    let ok = if kind == AgentKind::Claude { ok } else { exited_ok };
                     return Ok(ok && !interrupted);
                 }
                 None => return Err(Error::Invalid("the agent's output stream ended without a result".into())),
@@ -422,8 +580,13 @@ pub struct Outcome {
     pub patch: Option<PathBuf>,
 }
 
-/// Check the arguments before anything is started.
-pub fn check(a: &AgentRunArgs) -> Result<String> {
+/// Check the arguments before anything is started. Returns the task, and for kiro the
+/// caller's `KIRO_API_KEY`.
+pub fn check(a: &AgentRunArgs) -> Result<(String, Option<String>)> {
+    check_with(a, std::env::var("KIRO_API_KEY").ok())
+}
+
+fn check_with(a: &AgentRunArgs, kiro_env: Option<String>) -> Result<(String, Option<String>)> {
     let task = match (&a.task, &a.task_file) {
         (Some(t), _) => t.clone(),
         (None, Some(f)) => std::fs::read_to_string(f)?,
@@ -453,11 +616,31 @@ pub fn check(a: &AgentRunArgs) -> Result<String> {
             "--branch {b:?} is not a branch name lmv accepts"
         )));
     }
-    Ok(task)
+    if let Some(m) = &a.model
+        && !valid_model(m)
+    {
+        return Err(Error::Invalid(format!("--model {m:?} is not a model id")));
+    }
+    if a.agent.uses_bedrock() && a.session_role.is_none() {
+        return Err(Error::Invalid(format!(
+            "--agent {} uses Bedrock: give --session-role (or LMV_SESSION_ROLE)",
+            a.agent.program()
+        )));
+    }
+    let kiro_key = match a.agent {
+        AgentKind::Kiro => Some(kiro_env.filter(|k| !k.trim().is_empty()).ok_or_else(|| {
+            Error::Invalid(
+                "--agent kiro needs KIRO_API_KEY in this environment (a Kiro API key, paid plans)"
+                    .into(),
+            )
+        })?),
+        _ => None,
+    };
+    Ok((task, kiro_key))
 }
 
 pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Outcome> {
-    let task = check(&a)?;
+    let (task, kiro_key) = check(&a)?;
     let policy = match &a.session_policy {
         Some(f) => std::fs::read_to_string(f)?,
         None => bedrock_only(),
@@ -478,6 +661,7 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
             .await?;
         let daemon = Daemon::platform(microvms.client().clone(), &id, &started.endpoint);
         daemon.wait_ready(Duration::from_secs(120)).await?;
+        ensure_installed(&daemon, a.agent).await?;
         let spec = session_spec(&a, microvms.region(), policy);
         daemon.session_put(SESSION, &spec).await?;
         eprintln!(
@@ -535,12 +719,27 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
             }
             None => String::new(),
         };
-        let ok = run_agent(
-            &daemon,
-            claude_request(crate::exec::new_id()?, &a, &task),
-            json,
-        )
-        .await?;
+        if a.agent == AgentKind::Codex {
+            let model = a
+                .model
+                .as_deref()
+                .or(a.agent.default_model())
+                .unwrap_or_default();
+            step(
+                &daemon,
+                "writing Codex's configuration",
+                &[
+                    "/bin/sh",
+                    "-c",
+                    "mkdir -p \"$HOME/.codex\" && printf %s \"$1\" > \"$HOME/.codex/config.toml\"",
+                    "sh",
+                    &codex_config(model),
+                ],
+            )
+            .await?;
+        }
+        let request = agent_request(crate::exec::new_id()?, &a, &task, kiro_key.as_deref());
+        let ok = run_agent(&daemon, request, a.agent, json).await?;
 
         let (mut pushed, mut patch) = (false, None);
         if let (Some(repo), Some(branch)) = (&a.repo, &branch) {
@@ -754,7 +953,7 @@ mod tests {
     #[test]
     fn claude_runs_in_the_session_without_a_shell() {
         let a = args(&["--max-turns", "9"]);
-        let r = claude_request("e1".into(), &a, "it's $HOME; rm -rf /");
+        let r = agent_request("e1".into(), &a, "it's $HOME; rm -rf /", None);
         assert_eq!(r.argv[..3], ["claude", "-p", "it's $HOME; rm -rf /"]);
         assert!(r.argv.windows(2).any(|w| w == ["--max-turns", "9"]));
         assert_eq!(
@@ -762,10 +961,88 @@ mod tests {
             (Some("agent"), Some(WORK))
         );
         assert_eq!(r.env["CLAUDE_CODE_USE_BEDROCK"], "1");
+        assert_eq!(r.env["ANTHROPIC_MODEL"], "us.anthropic.claude-sonnet-4-6");
         assert!(
             !r.env.keys().any(|k| k.starts_with("AWS_")),
             "the daemon sets the endpoint, not the request"
         );
+    }
+
+    #[test]
+    fn codex_runs_on_bedrock_with_its_own_configuration() {
+        let a = args(&["--agent", "codex"]);
+        let r = agent_request("e1".into(), &a, "do it", None);
+        assert_eq!(
+            r.argv,
+            [
+                "codex",
+                "exec",
+                "--skip-git-repo-check",
+                "--sandbox",
+                "danger-full-access",
+                "do it"
+            ]
+        );
+        assert!(
+            !r.env
+                .keys()
+                .any(|k| k.contains("OPENAI") || k.starts_with("AWS_"))
+        );
+        assert_eq!(
+            codex_config("us.openai.gpt-6-astra"),
+            "model_provider = \"amazon-bedrock-runtime\"\nmodel = \"us.openai.gpt-6-astra\"\nweb_search = \"disabled\"\n"
+        );
+        let spec = session_spec(&a, "us-west-2", bedrock_only());
+        assert_eq!(spec.allow, ["bedrock-runtime.us-west-2.amazonaws.com:443"]);
+    }
+
+    #[test]
+    fn kiro_needs_the_callers_key_and_reaches_only_kiro() {
+        let a = args(&["--agent", "kiro"]);
+        assert!(check_with(&a, None).is_err(), "no KIRO_API_KEY");
+        assert!(check_with(&a, Some(" ".into())).is_err());
+        let (_, key) = check_with(&a, Some("ksk_test".into())).unwrap();
+        let r = agent_request("e1".into(), &a, "do it", key.as_deref());
+        assert_eq!(
+            r.argv,
+            [
+                "kiro-cli",
+                "chat",
+                "--no-interactive",
+                "--trust-all-tools",
+                "do it"
+            ]
+        );
+        assert_eq!(r.env["KIRO_API_KEY"], "ksk_test");
+        let with_model = args(&["--agent", "kiro", "--model", "claude-sonnet-4.6"]);
+        let r = agent_request("e1".into(), &with_model, "x", Some("k"));
+        assert!(
+            r.argv
+                .windows(2)
+                .any(|w| w == ["--model", "claude-sonnet-4.6"])
+        );
+        let spec = session_spec(&a, "us-west-2", bedrock_only());
+        assert_eq!(
+            spec.allow,
+            ["*.kiro.dev:443", "q.us-east-1.amazonaws.com:443"]
+        );
+        // The claude and codex requests never carry the key.
+        let claude = agent_request("e1".into(), &args(&[]), "x", Some("k"));
+        assert!(!claude.env.contains_key("KIRO_API_KEY"));
+    }
+
+    #[test]
+    fn bedrock_agents_need_a_session_role_and_models_are_checked() {
+        let mut a = args(&[]);
+        a.session_role = None;
+        assert!(check_with(&a, None).is_err());
+        a.agent = AgentKind::Kiro;
+        assert!(
+            check_with(&a, Some("k".into())).is_ok(),
+            "kiro does not use one"
+        );
+        assert!(check_with(&args(&["--model", "a b"]), None).is_err());
+        assert!(check_with(&args(&["--model", "us.openai.gpt-6-astra"]), None).is_ok());
     }
 
     #[test]

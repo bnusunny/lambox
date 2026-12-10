@@ -146,7 +146,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 ## 11. Open points
 
 1. The token vendor for GitHub: which repositories and permissions a session may request. The test deployment lets any session ask for any repository the App is installed on, with any permission the App has; a production vendor needs a policy of its own (per tenant, per execution role). The App's private key lives in Secrets Manager, readable by the vendor's role only (§15).
-2. The DNS-based egress allow list (§16): addresses learned from DNS stay allowed for the session's life. Whether to expire them with the record's TTL, and how that behaves for CDN-hosted names whose addresses change under long-lived connections, is not measured.
+2. The DNS-based egress allow list (§16): learned addresses now expire with their TTL plus a grace. Whether 120 s of grace suits clients that cache answers longer (the JVM with a security manager caches forever) is not measured.
 3. How Codex CLI and Kiro CLI authenticate in a VM. Answered (§17): Codex on Bedrock with only the broker's credentials (measured); Kiro CLI only with a per-user `KIRO_API_KEY` or a person-approved login (documentation).
 4. Whether `SourceIdentity` and session tags are enough for per-session cost attribution of Bedrock usage, or a role per tenant is needed.
 5. Whether to serve the AWS endpoint over the unix socket as well, for agents whose SDK supports it.
@@ -235,7 +235,7 @@ Live (`tools/e2e/git_probe.py`, 20 of 20, stub vendor; `tools/e2e/git_push_probe
   - An allowed name with type `A` is forwarded to the guest's resolver (the first IPv4 `nameserver` in `/etc/resolv.conf`, 127.0.0.2 in the VM). Before the answer is returned, each address in it goes into the map, with the rule's port when it has one.
   - Other types for an allowed name get an empty answer. Other names get `NXDOMAIN`, logged as `session <id> egress refused: <name> is not allowed`.
   - Link-local and `0.0.0.0/8` answers are never added to the map, so an allowed name that resolves to the metadata service does not open it.
-- **Lifetime:** addresses learned from DNS stay in the map for the session's life (open point 2). `DELETE` stops the resolver; the cgroup and its programs go with the session.
+- **Lifetime:** an address learned from DNS stays in the map for its record's TTL (at least 60 s) plus 120 s of grace, renewed by every answer that has it. A sweep every 15 s removes the expired ones. New connections to an expired address are refused until a lookup allows it again; connections already open are not cut, because the fence checks only `connect` and `sendmsg`. Single addresses on the allow list itself never expire. `DELETE` stops the resolver; the cgroup and its programs go with the session.
 
 Live (`tools/e2e/egress_probe.py`, 23 of 23): see `PLATFORM-FINDINGS.md`, "Allow-list egress".
 

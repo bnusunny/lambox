@@ -7,14 +7,16 @@
 //! to the map, with the rule's port when it has one. Other query types for allowed names get
 //! an empty answer (so no AAAA: the fence is IPv4 only), and other names `NXDOMAIN`.
 //!
-//! Addresses learned from DNS stay in the map for the session's life; TTLs are not tracked.
-//! Link-local and `0.0.0.0/8` answers are never added, so an allowed name that resolves to the
-//! metadata service does not open it.
+//! An address learned from DNS stays in the map for the record's TTL (at least a minute) plus
+//! [`GRACE`], renewed by every answer that has it, then a sweep removes it: new connections to
+//! it are refused until a lookup allows it again, and connections already open are not cut.
+//! Addresses from the allow list itself never expire. Link-local and `0.0.0.0/8` answers are
+//! never added, so an allowed name that resolves to the metadata service does not open it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lambda_microvm_proto::{Egress, SessionSpec};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -24,6 +26,29 @@ use tokio::task::AbortHandle;
 /// Allow-list entries at most.
 pub const RULES_MAX: usize = 256;
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
+/// How long past its TTL a learned address stays allowed: clients cache answers for a while
+/// (the JVM for 30 s by default) and connect late.
+pub const GRACE: Duration = Duration::from_secs(120);
+/// The shortest TTL honoured, so a TTL of 0 does not expire an address before it is used.
+pub const TTL_FLOOR: u32 = 60;
+const SWEEP_EVERY: Duration = Duration::from_secs(15);
+
+/// How long an answer with `ttl` keeps its address allowed.
+pub fn hold(ttl: u32) -> Duration {
+    Duration::from_secs(u64::from(ttl.max(TTL_FLOOR))) + GRACE
+}
+
+/// An address the map allows, with the port it allows (`None`: any).
+type Learned = (Ipv4Addr, Option<u16>);
+
+/// The learned addresses whose time is up at `now`.
+pub fn expired(table: &HashMap<Learned, Instant>, now: Instant) -> Vec<Learned> {
+    table
+        .iter()
+        .filter(|(_, until)| **until <= now)
+        .map(|(k, _)| *k)
+        .collect()
+}
 const METADATA: Ipv4Addr = Ipv4Addr::new(169, 254, 169, 254);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -244,8 +269,8 @@ pub fn empty_reply(query: &[u8], end: usize, rcode: u8) -> Vec<u8> {
     out
 }
 
-/// The `A` addresses in a response's answer section.
-pub fn a_records(msg: &[u8]) -> Option<Vec<Ipv4Addr>> {
+/// The `A` addresses in a response's answer section, with their TTLs.
+pub fn a_records(msg: &[u8]) -> Option<Vec<(Ipv4Addr, u32)>> {
     let qd = u16_at(msg, 4)?;
     let an = u16_at(msg, 6)?;
     let mut at = 12;
@@ -256,10 +281,11 @@ pub fn a_records(msg: &[u8]) -> Option<Vec<Ipv4Addr>> {
     for _ in 0..an {
         at = read_name(msg, at)?.1;
         let rtype = u16_at(msg, at)?;
+        let ttl = u32::from(u16_at(msg, at + 4)?) << 16 | u32::from(u16_at(msg, at + 6)?);
         let rdlen = u16_at(msg, at + 8)? as usize;
         let rdata = msg.get(at + 10..at + 10 + rdlen)?;
         if rtype == TYPE_A && rdlen == 4 {
-            out.push(Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]));
+            out.push((Ipv4Addr::new(rdata[0], rdata[1], rdata[2], rdata[3]), ttl));
         }
         at += 10 + rdlen;
     }
@@ -285,6 +311,10 @@ struct Resolver {
     rules: Vec<Rule>,
     map: lmv_bpf::AllowMap,
     upstream: SocketAddr,
+    /// Addresses learned from DNS, and until when each stays allowed.
+    learned: Mutex<HashMap<Learned, Instant>>,
+    /// Single addresses the allow list names, which never expire.
+    fixed: HashSet<Learned>,
 }
 
 impl Resolver {
@@ -322,7 +352,7 @@ impl Resolver {
         let Some(reply) = self.forward(query).await else {
             return empty_reply(query, q.end, RCODE_SERVFAIL);
         };
-        for addr in a_records(&reply).unwrap_or_default() {
+        for (addr, ttl) in a_records(&reply).unwrap_or_default() {
             if !addable(addr) {
                 eprintln!(
                     "lmv-init: session {} egress refused: {} resolved to {addr}, which is never allowed",
@@ -331,15 +361,55 @@ impl Resolver {
                 continue;
             }
             for port in &ports {
-                if let Err(e) = self.map.allow(addr, 32, *port) {
-                    eprintln!(
-                        "lmv-init: session {} egress: cannot allow {addr}: {e}",
-                        self.session
-                    );
-                }
+                self.learn(addr, *port, ttl);
             }
         }
         reply
+    }
+}
+
+impl Resolver {
+    /// Allow `addr` (on `port`) until `hold(ttl)` from now, or longer if it already was.
+    fn learn(&self, addr: Ipv4Addr, port: Option<u16>, ttl: u32) {
+        let key = (addr, port);
+        if self.fixed.contains(&key) || self.fixed.contains(&(addr, None)) {
+            return;
+        }
+        let until = Instant::now() + hold(ttl);
+        let mut learned = self.learned.lock().expect("egress table lock");
+        let entry = learned.entry(key).or_insert(until);
+        *entry = (*entry).max(until);
+        if let Err(e) = self.map.allow(addr, 32, port) {
+            eprintln!(
+                "lmv-init: session {} egress: cannot allow {addr}: {e}",
+                self.session
+            );
+        }
+    }
+
+    /// Remove the addresses whose time is up. The lock is held across the removal, so an
+    /// answer that renews an address cannot be undone by a sweep that saw it expired.
+    fn sweep(&self) {
+        let mut learned = self.learned.lock().expect("egress table lock");
+        let gone = expired(&learned, Instant::now());
+        for key in &gone {
+            if let Err(e) = self.map.remove(key.0, 32, key.1) {
+                eprintln!(
+                    "lmv-init: session {} egress: cannot remove {}: {e}",
+                    self.session, key.0
+                );
+                continue;
+            }
+            learned.remove(key);
+        }
+        if !gone.is_empty() {
+            eprintln!(
+                "lmv-init: session {} egress: {} learned address(es) expired, {} remain",
+                self.session,
+                gone.len(),
+                learned.len()
+            );
+        }
     }
 }
 
@@ -404,11 +474,32 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
     tcp.set_nonblocking(true).map_err(|e| e.to_string())?;
     let udp = UdpSocket::from_std(udp).map_err(|e| e.to_string())?;
     let tcp = TcpListener::from_std(tcp).map_err(|e| e.to_string())?;
+    let fixed = rules
+        .iter()
+        .filter_map(|r| match r {
+            Rule::Net {
+                network,
+                prefix: 32,
+                port,
+            } => Some((*network, *port)),
+            _ => None,
+        })
+        .collect();
     let resolver = Arc::new(Resolver {
         session: session.to_string(),
         rules: rules.to_vec(),
         map,
         upstream: upstream(),
+        learned: Mutex::new(HashMap::new()),
+        fixed,
+    });
+    let r = resolver.clone();
+    let sweep_task = tokio::spawn(async move {
+        let mut tick = tokio::time::interval(SWEEP_EVERY);
+        loop {
+            tick.tick().await;
+            r.sweep();
+        }
     });
 
     let r = resolver.clone();
@@ -461,7 +552,11 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
     Ok(Guard {
         port,
         resolver,
-        tasks: vec![udp_task.abort_handle(), tcp_task.abort_handle()],
+        tasks: vec![
+            udp_task.abort_handle(),
+            tcp_task.abort_handle(),
+            sweep_task.abort_handle(),
+        ],
     })
 }
 
@@ -622,12 +717,38 @@ mod tests {
             216,
             34,
         ]);
-        assert_eq!(a_records(&r), Some(vec![Ipv4Addr::new(93, 184, 216, 34)]));
+        assert_eq!(
+            a_records(&r),
+            Some(vec![(Ipv4Addr::new(93, 184, 216, 34), 60)])
+        );
         assert_eq!(read_name(&r, cname_target).unwrap().0, "e.example.com");
         assert!(a_records(&r[..r.len() - 2]).is_none(), "truncated");
         let mut looping = query("a.b", 1);
         looping.extend([0xc0, looping.len() as u8]);
         assert!(read_name(&looping, looping.len() - 2).is_none());
+    }
+
+    #[test]
+    fn learned_addresses_expire_after_their_ttl_and_the_grace() {
+        assert_eq!(
+            hold(0),
+            Duration::from_secs(60) + GRACE,
+            "a TTL of 0 gets the floor"
+        );
+        assert_eq!(hold(300), Duration::from_secs(300) + GRACE);
+        let now = Instant::now();
+        let a = (Ipv4Addr::new(140, 82, 112, 3), None);
+        let b = (Ipv4Addr::new(52, 1, 2, 3), Some(443));
+        let table = HashMap::from([(a, now + hold(60)), (b, now + hold(3600))]);
+        assert!(expired(&table, now).is_empty());
+        assert_eq!(expired(&table, now + hold(60)), vec![a]);
+        let mut both = expired(&table, now + hold(3600));
+        both.sort();
+        assert_eq!(both, {
+            let mut v = vec![a, b];
+            v.sort();
+            v
+        });
     }
 
     #[test]

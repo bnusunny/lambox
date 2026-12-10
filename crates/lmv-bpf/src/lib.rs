@@ -288,6 +288,7 @@ pub fn dns_reply_4(orig_fd: i32, dns_port: u16) -> Vec<Insn> {
 
 const BPF_MAP_CREATE: c_long = 0;
 const BPF_MAP_UPDATE_ELEM: c_long = 2;
+const BPF_MAP_DELETE_ELEM: c_long = 3;
 const BPF_MAP_TYPE_LPM_TRIE: u32 = 11;
 const BPF_MAP_TYPE_LRU_HASH: u32 = 9;
 const BPF_F_NO_PREALLOC: u32 = 1;
@@ -441,6 +442,36 @@ impl AllowMap {
             flags: 0,
         };
         bpf(BPF_MAP_UPDATE_ELEM, &mut attr).map(|_| ())
+    }
+
+    /// Remove what [`AllowMap::allow`] added for the same arguments. Removing an entry that is
+    /// not there is not an error.
+    pub fn remove(
+        &self,
+        network: std::net::Ipv4Addr,
+        prefix: u8,
+        port: Option<u16>,
+    ) -> io::Result<()> {
+        let (prefixlen, port) = match port {
+            Some(p) => (48, u32::from(p.to_be())),
+            None => (u32::from(prefix.min(32)), 0),
+        };
+        let key = LpmKey {
+            prefixlen,
+            address: network.octets(),
+            port,
+        };
+        let mut attr = MapElem {
+            map_fd: self.lpm.as_raw_fd() as u32,
+            _pad: 0,
+            key: &key as *const LpmKey as u64,
+            value: 0,
+            flags: 0,
+        };
+        match bpf(BPF_MAP_DELETE_ELEM, &mut attr) {
+            Err(e) if e.raw_os_error() == Some(libc::ENOENT) => Ok(()),
+            other => other.map(|_| ()),
+        }
     }
 }
 

@@ -77,6 +77,7 @@ def main() -> int:
     parser.add_argument("image")
     parser.add_argument("--region")
     parser.add_argument("--profile")
+    parser.add_argument("--ttl", action="store_true", help="also wait out a learned address's TTL (3.5 min)")
     a = parser.parse_args()
     vms = Microvms(region=a.region, profile=a.profile)
     started = time.time()
@@ -124,6 +125,19 @@ def main() -> int:
         check("the credentials endpoint on loopback works", creds == "200", creds)
         outside = curl(d, "https://example.com/", session=None, user="agent")
         check("the same user outside the session is not limited", outside.startswith(("200", "301", "302")), outside)
+
+        if a.ttl:
+            # github.com's TTL is 60 s: the floor (60 s) plus the grace (120 s) plus a sweep (15 s).
+            ip = sh(d, "getent ahostsv4 github.com | head -1").split()[0]
+            by_ip = f"-H 'Host: github.com' https://{ip}/"
+            check("a learned address is reachable", curl(d, by_ip).endswith("exit=0"))
+            print("      waiting 210 s for it to expire", flush=True)
+            time.sleep(210)
+            expired = curl(d, by_ip)
+            check("after its TTL and the grace it is refused", expired.endswith("exit=7"), expired)
+            again = sh(d, f"getent ahostsv4 github.com | grep -c '^{ip} '")
+            renewed = curl(d, by_ip)
+            check("a new lookup allows it again", renewed.endswith("exit=0") or again == "0", f"{again} {renewed}")
 
         sh(d, "mkdir -p /home/agent/work")
         t0 = time.monotonic()

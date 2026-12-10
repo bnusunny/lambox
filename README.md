@@ -64,7 +64,8 @@ lmv agent run my-agent-image \
   --task "Fix the failing test in sdks/node and explain the cause"
 ```
 
-- The image needs `lmv-init`, Claude Code and git, and `additionalOsCapabilities: ["ALL"]` (see `image/probe/variants/agent`).
+- `--agent claude` (default), `codex` or `kiro`. Claude Code and Codex run on Bedrock through the session role: Codex with its built-in `amazon-bedrock-runtime` provider and `us.openai.gpt-6-astra` by default (`--model`), and no OpenAI login. Kiro CLI runs on Kiro's own service with `KIRO_API_KEY` from this machine's environment (a paid Kiro plan); `lmv` passes the key to that one exec and nowhere else, and needs no `--session-role` for it.
+- The image needs `lmv-init`, git and `additionalOsCapabilities: ["ALL"]` (see `image/probe/variants/agent`, which bakes in all three agents). An agent the image lacks is installed first.
 - The agent's AWS calls use `--session-role`, narrowed to Bedrock `InvokeModel` (or `--session-policy`). Its git token comes from the `--git-vendor` Lambda function and covers `--repo` only. The VM's execution role must be allowed to assume the one and invoke the other.
 - Network: Bedrock in the region, github.com with `--repo`, and each `--allow` (`egress: allow`, `docs/design/CREDENTIAL-BROKER.md` §16). `--egress open` lifts the list; the metadata service stays refused.
 - The agent works on a new branch (`--branch`, default `lmv/agent-<id>`). At the end its changes are saved as a patch here (apply with `git am`), or with `--push` committed and pushed to that branch, with a link to open a pull request. `--keep` leaves the VM running.

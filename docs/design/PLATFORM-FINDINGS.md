@@ -266,6 +266,13 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## Egress TTL expiry, and `lmv agent run --agent codex`: 2026-12-10. Pass.
+Image `lmv-agents-arm64`: lmv-init with TTL expiry, and Claude Code, Codex CLI and Kiro CLI 3.10.1 baked in (`image/probe/variants/agent`). Kiro's installer needs `unzip` and puts one 208 MB binary in root's `~/.local/bin`; the image moves it to `/usr/local/bin`.
+
+- **TTL expiry** (`tools/e2e/egress_probe.py --ttl`, 25 of 25): github.com's address, learned from DNS, was reachable by address; 210 s later (its 60 s TTL, the 120 s grace and a 15 s sweep) the same connect was refused, and a new lookup allowed it again. The rest of the probe passed unchanged.
+- **Codex through `lmv agent run`** (`--agent codex --repo bnusunny/lmv`, patch mode): `lmv` wrote `~/.codex/config.toml` in the session, and Codex (`us.openai.gpt-6-astra` on Bedrock) read `agent.rs` and wrote `docs/CODEX_DEMO.md`, 18,864 tokens. The patch applies on `main`; exit status 0.
+- **Kiro through `lmv agent run`:** without `KIRO_API_KEY` in the caller's environment, `lmv` refuses before starting a VM. In the VM, `kiro-cli chat --no-interactive` without a key answers "Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first." Not run with a key yet.
+
 ## Codex CLI on Bedrock: 2026-12-10. Pass.
 `tools/e2e/codex_probe.py lmv-broker-egress2-arm64`, one privileged VM. Codex was installed from npm as root (`@openai/codex`, codex-cli 0.176.0, 10 to 18 s). Then `codex exec` ran in a session `s-codex` (user `agent`) whose only network was `bedrock-runtime.us-west-2.amazonaws.com:443`, with the Bedrock-only session policy and `~/.codex/config.toml` naming the `amazon-bedrock-runtime` provider and `us.openai.gpt-6-astra`. 4 of 4 checks passed on the second run.
 
