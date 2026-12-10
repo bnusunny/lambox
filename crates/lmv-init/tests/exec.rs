@@ -482,5 +482,5 @@ async fn exec_routes_need_the_token_and_the_list_shows_argv() {
 async fn health_advertises_exec() {
     let d = daemon().await;
     let (_, body) = d.raw("GET", "/v1/health", None, "").await;
-    assert!(body.contains(r#""features":["exec"]"#), "{body}");
+    assert!(body.contains(r#""features":["exec","#), "{body}");
 }

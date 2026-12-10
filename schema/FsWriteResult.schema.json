@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FsWriteResult",
+  "description": "Body of a successful `PUT /v1/fs/file`.",
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string"
+    },
+    "size": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "path",
+    "size"
+  ]
+}

@@ -25,6 +25,9 @@ fn schemas() -> Vec<(&'static str, String)> {
         ("ExecInfo", render::<proto::ExecInfo>()),
         ("ExecList", render::<proto::ExecList>()),
         ("ExecSignalRequest", render::<proto::ExecSignalRequest>()),
+        ("FsStat", render::<proto::FsStat>()),
+        ("FsWriteResult", render::<proto::FsWriteResult>()),
+        ("FsTarResult", render::<proto::FsTarResult>()),
     ]
 }
 

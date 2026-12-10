@@ -1,0 +1,9 @@
+{
+  "type": "FsWriteResult",
+  "cases": [
+    {"name": "written", "valid": true,
+     "value": {"path": "/workspace/a.txt", "size": 5}},
+    {"name": "missing-size", "valid": false,
+     "value": {"path": "/workspace/a.txt"}}
+  ]
+}

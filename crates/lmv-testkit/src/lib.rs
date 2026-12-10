@@ -76,6 +76,9 @@ pub fn check_vector_file(schema_dir: &Path, file: &VectorFile) -> Vec<String> {
         "ExecInfo" => check::<proto::ExecInfo>(schema_dir, file),
         "ExecList" => check::<proto::ExecList>(schema_dir, file),
         "ExecSignalRequest" => check::<proto::ExecSignalRequest>(schema_dir, file),
+        "FsStat" => check::<proto::FsStat>(schema_dir, file),
+        "FsWriteResult" => check::<proto::FsWriteResult>(schema_dir, file),
+        "FsTarResult" => check::<proto::FsTarResult>(schema_dir, file),
         other => vec![format!(
             "{other}: no Rust type is registered for this vector file"
         )],

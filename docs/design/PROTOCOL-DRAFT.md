@@ -138,17 +138,21 @@ All paths are absolute guest paths. Single-file routes are privileged by design:
 
 | Route | Behaviour |
 |---|---|
-| `GET /v1/fs/stat?path=` | `{"exists":true,"type":"file|dir|symlink","size":N,"mode":"0644","mtime":"..."}` |
-| `GET /v1/fs/file?path=` | streams the file. Supports `Range` |
-| `PUT /v1/fs/file?path=&mode=0644&mkdirs=1` | streams the body to a temp file in the target directory, `fsync`, then `rename`. A failed upload never leaves a partial target |
-| `PUT /v1/fs/tar?path=` | extracts an uncompressed tar stream under `path` |
-| `GET /v1/fs/tar?path=` | streams a tar of `path` |
+| `GET /v1/fs/stat?path=` | `{"exists":true,"type":"file|dir|symlink|other","size":N,"mode":"0644","mtime":"...","uid":0,"gid":0}`, plus `target` for a symlink. The path itself is not followed. A missing path is `{"exists":false}` with 200 |
+| `GET /v1/fs/file?path=` | streams the file (following symlinks). Supports one `Range: bytes=` range: 206 with `Content-Range`, or 416 with `Content-Range: bytes */N` |
+| `PUT /v1/fs/file?path=&mode=0644&mkdirs=1&user=` | streams the body to a temp file in the target directory, `fsync`, then `rename`, then `fsync` of the directory. A failed upload never leaves a partial target or a temp file. Returns 201 `{"path":"...","size":N}`. `mode` is octal (default `0644`). `mkdirs=1` creates missing parents |
+| `PUT /v1/fs/tar?path=&mkdirs=1&user=` | extracts an uncompressed tar stream under `path`, which must be a directory. Returns 200 `{"members":N,"bytes":N}` |
+| `GET /v1/fs/tar?path=` | streams a tar of `path`. A directory's contents are named relative to it, without `./`, sorted. A single file is named by its base name. Symlinks are stored as symlinks. Sockets, devices and FIFOs are skipped |
+
+Errors: 400 `E_FS_INVALID` (not absolute, wrong type, refused member), 403 `E_FS_DENIED`, 404 `E_FS_NOT_FOUND`, 413 `E_FS_LIMIT`, 500 `E_FS_IO`. A `GET /v1/fs/tar` that fails after the response has started (an unreadable file, a limit) aborts the body, so the client sees a broken transfer rather than a short archive that looks complete.
+
+Ownership for both uploads: created files and directories belong to `?user=`, else the daemon's default user (`LMV_INIT_DEFAULT_USER`), else the daemon itself. `user=root` asks for root explicitly. A daemon that is not root refuses to give files to another user (403).
 
 Tar extraction rules (a tar's member names come from an archive, not from the caller's intent):
-- Use `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` and refuse on kernels that lack it (guest kernel 6.1 measured by a third party, UNVERIFIED by us).
-- Refuse absolute paths, `..` components, and device or FIFO members. Hard links and symlinks only if their targets stay beneath `path`.
-- Ownership: files are created as the target user (the daemon default user, or `?user=`), not root, unless the request asks for root.
-- Limits: member count and total bytes are bounded by daemon options (defaults 1 million members, 8 GiB). Exceeding one aborts and reports `E_FS_LIMIT` with what was written.
+- Absolute names, `..` components, and device or FIFO members are refused. Hard links and symlinks are created only if their targets stay beneath `path`. An absolute symlink target is refused.
+- Every path is opened one plain component at a time, relative to the directory before it, with `O_NOFOLLOW`. No symlink on the way is followed, including ones in the target before the upload. A member whose name is an existing symlink replaces the symlink. It never writes through it. This replaces the earlier plan to require `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`): seccomp filters can hide `openat2` (measured in an agent sandbox), and component-wise `O_NOFOLLOW` gives the same confinement.
+- Set-user-id and set-group-id bits are dropped. Directory modes are applied after every member is written, as GNU tar does, so a read-only directory member does not block its own children. File modification times come from the archive.
+- Limits: member count and total bytes are bounded by daemon options (`LMV_INIT_FS_MAX_MEMBERS`, default 1 million; `LMV_INIT_FS_MAX_BYTES`, default 8 GiB, also applied to single-file uploads). Exceeding one aborts and reports `E_FS_LIMIT` with what was written. Members written before an error stay.
 
 No resumable uploads in v0. Large transfers are retried whole, or split with `Range` on download.
 

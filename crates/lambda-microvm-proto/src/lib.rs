@@ -78,6 +78,20 @@ pub enum ErrorCode {
     ExecLimit,
     #[serde(rename = "E_FS_LIMIT")]
     FsLimit,
+    /// The path does not exist. HTTP 404.
+    #[serde(rename = "E_FS_NOT_FOUND")]
+    FsNotFound,
+    /// The guest refused the operation (permissions, or the daemon is not root and was asked
+    /// to give files to another user). HTTP 403.
+    #[serde(rename = "E_FS_DENIED")]
+    FsDenied,
+    /// The path or an archive member is not acceptable: not absolute, the wrong type, or a
+    /// tar member that would land outside the target. HTTP 400.
+    #[serde(rename = "E_FS_INVALID")]
+    FsInvalid,
+    /// Any other file system error. HTTP 500.
+    #[serde(rename = "E_FS_IO")]
+    FsIo,
 }
 
 /// Body of every non-2xx response under `/v1/`.
@@ -198,6 +212,57 @@ pub struct ExecSignalRequest {
     /// Signal name without the `SIG` prefix: one of HUP, INT, QUIT, KILL, USR1, USR2, TERM,
     /// CONT, STOP, WINCH.
     pub sig: String,
+}
+
+/// Kind of file system object, as `GET /v1/fs/stat` reports it. The path itself is not
+/// followed: a symlink is reported as `symlink`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FsType {
+    File,
+    Dir,
+    Symlink,
+    /// A device, FIFO or socket.
+    Other,
+}
+
+/// Body of `GET /v1/fs/stat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsStat {
+    pub exists: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", rename = "type")]
+    pub kind: Option<FsType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Permission bits in octal, for example `0644`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// RFC 3339, UTC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mtime: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gid: Option<u32>,
+    /// Where a symlink points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+/// Body of a successful `PUT /v1/fs/file`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsWriteResult {
+    pub path: String,
+    pub size: u64,
+}
+
+/// Body of a successful `PUT /v1/fs/tar`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsTarResult {
+    /// Archive members written.
+    pub members: u64,
+    /// File content bytes written.
+    pub bytes: u64,
 }
 
 #[cfg(test)]

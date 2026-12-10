@@ -1,0 +1,574 @@
+//! Tar upload and download (protocol draft, section 7). Blocking code, run on the blocking
+//! pool.
+//!
+//! Member names come from an archive, not from the caller's intent, so extraction never
+//! resolves a path by string. Absolute names, `..`, devices and FIFOs are refused up front.
+//! Then every step opens exactly one plain component relative to the directory before it,
+//! with `O_NOFOLLOW` (see `open_beneath`), so no symlink on the way is ever followed,
+//! including symlinks that were in the target directory before the upload. Links are created
+//! only when their targets stay beneath the target directory.
+
+use std::fs::File;
+use std::io::{self, Read, Write};
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::{Component, Path, PathBuf};
+
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, Timespec, Timestamps};
+use rustix::io::Errno;
+
+/// Owner to give created files: `None` keeps the daemon's own.
+pub type Owner = Option<(u32, u32)>;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub members: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    pub members: u64,
+    pub bytes: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The archive asks for something not allowed (or is malformed).
+    Invalid,
+    Limit,
+    Denied,
+    NotFound,
+    Io,
+}
+
+#[derive(Debug)]
+pub struct Error {
+    pub kind: Kind,
+    pub message: String,
+    pub written: Stats,
+}
+
+fn io_kind(e: &io::Error) -> Kind {
+    if e.kind() == io::ErrorKind::InvalidInput {
+        return Kind::Invalid;
+    }
+    match e.raw_os_error().map(Errno::from_raw_os_error) {
+        Some(Errno::ACCESS | Errno::PERM | Errno::ROFS) => Kind::Denied,
+        Some(Errno::NOENT) => Kind::NotFound,
+        // ELOOP or ENOTDIR: a symlink where a file or directory was expected.
+        Some(
+            Errno::XDEV
+            | Errno::LOOP
+            | Errno::NOTDIR
+            | Errno::ISDIR
+            | Errno::EXIST
+            | Errno::NOTEMPTY,
+        ) => Kind::Invalid,
+        _ => Kind::Io,
+    }
+}
+
+/// A member name as a relative path of plain components, or why it is refused.
+pub fn clean_member(name: &Path) -> Result<PathBuf, String> {
+    let mut out = PathBuf::new();
+    for component in name.components() {
+        match component {
+            Component::Normal(part) => out.push(part),
+            Component::CurDir => {}
+            Component::ParentDir => return Err(format!("{name:?} contains '..'")),
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("{name:?} is absolute"));
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Whether a symlink at `member` pointing to `target` stays beneath the extraction root.
+pub fn link_target_beneath(member: &Path, target: &Path) -> bool {
+    if target.is_absolute() {
+        return false;
+    }
+    let mut depth: i64 = member.components().count() as i64 - 1;
+    for component in target.components() {
+        match component {
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            Component::ParentDir => {
+                depth -= 1;
+                if depth < 0 {
+                    return false;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    true
+}
+
+/// Whether `name` is exactly one plain path component: no `/`, not `.` or `..`.
+fn single_component(name: &Path) -> bool {
+    let mut parts = name.components();
+    matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+/// Open one name in `dir` without following a symlink. Every caller passes a single plain
+/// component, so there is no `..` or `/` to escape through, and `O_NOFOLLOW` refuses a
+/// symlink at this step. Walking a path one component at a time this way gives the same
+/// guarantee as `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, without needing a
+/// syscall that seccomp filters can hide (measured: a sandbox returned `ENOSYS` for it).
+fn open_beneath(dir: impl AsFd, name: &Path, flags: OFlags, mode: Mode) -> io::Result<OwnedFd> {
+    if !single_component(name) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{name:?} is not a single path component"),
+        ));
+    }
+    Ok(rustix::fs::openat(
+        dir,
+        name,
+        flags | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode,
+    )?)
+}
+
+fn chown_fd(fd: impl AsFd, owner: Owner) -> io::Result<()> {
+    if let Some((uid, gid)) = owner {
+        rustix::fs::fchown(
+            fd,
+            Some(rustix::fs::Uid::from_raw(uid)),
+            Some(rustix::fs::Gid::from_raw(gid)),
+        )?;
+    }
+    Ok(())
+}
+
+/// Open (creating as needed) each directory of `rel` beneath `root`, returning the last one.
+fn ensure_dirs(root: &OwnedFd, rel: &Path, owner: Owner) -> io::Result<OwnedFd> {
+    let mut current = rustix::io::fcntl_dupfd_cloexec(root, 0)?;
+    for part in rel.components() {
+        let part = Path::new(part.as_os_str());
+        let next = match open_beneath(
+            &current,
+            part,
+            OFlags::RDONLY | OFlags::DIRECTORY,
+            Mode::empty(),
+        ) {
+            Ok(fd) => fd,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                rustix::fs::mkdirat(&current, part, Mode::from_raw_mode(0o755))?;
+                let fd = open_beneath(
+                    &current,
+                    part,
+                    OFlags::RDONLY | OFlags::DIRECTORY,
+                    Mode::empty(),
+                )?;
+                chown_fd(&fd, owner)?;
+                fd
+            }
+            Err(e) => return Err(e),
+        };
+        current = next;
+    }
+    Ok(current)
+}
+
+/// Run `make`; if the name exists and is not a directory, remove it and run `make` once more.
+/// `unlinkat` never follows a symlink, so a pre-existing symlink is replaced, not written
+/// through.
+fn replacing<T>(
+    dir: &OwnedFd,
+    name: &Path,
+    mut make: impl FnMut() -> io::Result<T>,
+) -> io::Result<T> {
+    match make() {
+        Err(e)
+            if matches!(
+                e.raw_os_error().map(Errno::from_raw_os_error),
+                Some(Errno::EXIST | Errno::LOOP)
+            ) =>
+        {
+            rustix::fs::unlinkat(dir, name, AtFlags::empty())?;
+            make()
+        }
+        other => other,
+    }
+}
+
+fn set_mtime(fd: impl AsFd, mtime: u64) -> io::Result<()> {
+    let t = Timespec {
+        tv_sec: mtime as i64,
+        tv_nsec: 0,
+    };
+    rustix::fs::futimens(
+        fd,
+        &Timestamps {
+            last_access: t,
+            last_modification: t,
+        },
+    )?;
+    Ok(())
+}
+
+/// Extract `archive` beneath the directory `root`.
+pub fn extract(
+    root: &Path,
+    archive: impl Read,
+    owner: Owner,
+    limits: Limits,
+) -> Result<Stats, Error> {
+    let mut stats = Stats::default();
+    let mut dir_modes: Vec<(PathBuf, u32)> = Vec::new();
+    let fail = |kind: Kind, message: String, stats: Stats| Error {
+        kind,
+        message,
+        written: stats,
+    };
+    let root_fd = rustix::fs::openat(
+        CWD,
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|e| {
+        let e = io::Error::from(e);
+        fail(
+            io_kind(&e),
+            format!("cannot open {}: {e}", root.display()),
+            stats,
+        )
+    })?;
+
+    let mut archive = tar::Archive::new(archive);
+    let entries = archive
+        .entries()
+        .map_err(|e| fail(Kind::Invalid, format!("not a tar stream: {e}"), stats))?;
+    for entry in entries {
+        let mut entry =
+            entry.map_err(|e| fail(Kind::Invalid, format!("bad tar member: {e}"), stats))?;
+        if stats.members >= limits.members {
+            return Err(fail(
+                Kind::Limit,
+                format!("more than {} members", limits.members),
+                stats,
+            ));
+        }
+        let raw_name = entry
+            .path()
+            .map_err(|e| fail(Kind::Invalid, format!("bad member name: {e}"), stats))?
+            .into_owned();
+        let rel = clean_member(&raw_name).map_err(|m| fail(Kind::Invalid, m, stats))?;
+        let kind = entry.header().entry_type();
+        let mode = entry.header().mode().unwrap_or(0o644);
+        let mtime = entry.header().mtime().unwrap_or(0);
+        let (Some(name), parent) = (
+            rel.file_name().map(PathBuf::from),
+            rel.parent().unwrap_or(Path::new("")),
+        ) else {
+            if kind.is_dir() {
+                continue; // "./" itself
+            }
+            return Err(fail(
+                Kind::Invalid,
+                format!("{raw_name:?} has no name"),
+                stats,
+            ));
+        };
+        let io_fail = |e: io::Error, stats: Stats| {
+            fail(io_kind(&e), format!("{}: {e}", rel.display()), stats)
+        };
+        let dir = ensure_dirs(&root_fd, parent, owner).map_err(|e| io_fail(e, stats))?;
+
+        if kind.is_file() || kind == tar::EntryType::Continuous {
+            let size = entry.header().size().unwrap_or(0);
+            if stats.bytes + size > limits.bytes {
+                return Err(fail(
+                    Kind::Limit,
+                    format!("more than {} bytes", limits.bytes),
+                    stats,
+                ));
+            }
+            let fd = replacing(&dir, &name, || {
+                open_beneath(
+                    &dir,
+                    &name,
+                    OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC,
+                    Mode::from_raw_mode(0o600),
+                )
+            })
+            .map_err(|e| io_fail(e, stats))?;
+            let mut file = File::from(fd);
+            let copied =
+                io::copy(&mut (&mut entry).take(size), &mut file).map_err(|e| io_fail(e, stats))?;
+            // Set-id bits are dropped: an archive does not get to make setuid programs.
+            rustix::fs::fchmod(&file, Mode::from_raw_mode(mode & 0o777))
+                .map_err(|e| io_fail(e.into(), stats))?;
+            chown_fd(&file, owner).map_err(|e| io_fail(e, stats))?;
+            set_mtime(&file, mtime).map_err(|e| io_fail(e, stats))?;
+            stats.bytes += copied;
+        } else if kind.is_dir() {
+            match rustix::fs::mkdirat(&dir, &name, Mode::from_raw_mode(0o700)) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(e) => return Err(io_fail(e.into(), stats)),
+            }
+            let fd = open_beneath(
+                &dir,
+                &name,
+                OFlags::RDONLY | OFlags::DIRECTORY,
+                Mode::empty(),
+            )
+            .map_err(|e| io_fail(e, stats))?;
+            chown_fd(&fd, owner).map_err(|e| io_fail(e, stats))?;
+            // Applied after every member is written, as GNU tar does: a mode without the
+            // owner's write or search bit would otherwise block the directory's own members.
+            dir_modes.push((rel.clone(), mode & 0o1777));
+        } else if kind.is_symlink() {
+            let target = entry
+                .link_name()
+                .map_err(|e| fail(Kind::Invalid, format!("bad link name: {e}"), stats))?
+                .ok_or_else(|| {
+                    fail(
+                        Kind::Invalid,
+                        format!("{} has no link target", rel.display()),
+                        stats,
+                    )
+                })?
+                .into_owned();
+            if !link_target_beneath(&rel, &target) {
+                return Err(fail(
+                    Kind::Invalid,
+                    format!(
+                        "symlink {} -> {} leaves the target",
+                        rel.display(),
+                        target.display()
+                    ),
+                    stats,
+                ));
+            }
+            replacing(&dir, &name, || {
+                rustix::fs::symlinkat(&target, &dir, &name).map_err(io::Error::from)
+            })
+            .map_err(|e| io_fail(e, stats))?;
+            if let Some((uid, gid)) = owner {
+                rustix::fs::chownat(
+                    &dir,
+                    &name,
+                    Some(rustix::fs::Uid::from_raw(uid)),
+                    Some(rustix::fs::Gid::from_raw(gid)),
+                    AtFlags::SYMLINK_NOFOLLOW,
+                )
+                .map_err(|e| io_fail(e.into(), stats))?;
+            }
+        } else if kind.is_hard_link() {
+            let target = entry
+                .link_name()
+                .map_err(|e| fail(Kind::Invalid, format!("bad link name: {e}"), stats))?
+                .ok_or_else(|| {
+                    fail(
+                        Kind::Invalid,
+                        format!("{} has no link target", rel.display()),
+                        stats,
+                    )
+                })?
+                .into_owned();
+            // Hard link targets are archive paths, relative to the root.
+            let source = clean_member(&target)
+                .map_err(|m| fail(Kind::Invalid, format!("hard link target {m}"), stats))?;
+            let (Some(source_name), source_parent) =
+                (source.file_name(), source.parent().unwrap_or(Path::new("")))
+            else {
+                return Err(fail(
+                    Kind::Invalid,
+                    format!("hard link {} has an empty target", rel.display()),
+                    stats,
+                ));
+            };
+            let mut source_dir = rustix::io::fcntl_dupfd_cloexec(&root_fd, 0)
+                .map_err(|e| io_fail(e.into(), stats))?;
+            for part in source_parent.components() {
+                source_dir = open_beneath(
+                    &source_dir,
+                    Path::new(part.as_os_str()),
+                    OFlags::RDONLY | OFlags::DIRECTORY,
+                    Mode::empty(),
+                )
+                .map_err(|e| io_fail(e, stats))?;
+            }
+            replacing(&dir, &name, || {
+                rustix::fs::linkat(&source_dir, source_name, &dir, &name, AtFlags::empty())
+                    .map_err(io::Error::from)
+            })
+            .map_err(|e| io_fail(e, stats))?;
+        } else if matches!(
+            kind,
+            tar::EntryType::Char | tar::EntryType::Block | tar::EntryType::Fifo
+        ) {
+            return Err(fail(
+                Kind::Invalid,
+                format!("{} is a device or FIFO", rel.display()),
+                stats,
+            ));
+        } else {
+            return Err(fail(
+                Kind::Invalid,
+                format!("{} has an unsupported member type {kind:?}", rel.display()),
+                stats,
+            ));
+        }
+        stats.members += 1;
+    }
+    // Deepest first, so a parent's restrictive mode cannot block reaching its children.
+    dir_modes.sort_by_key(|(rel, _)| std::cmp::Reverse(rel.components().count()));
+    for (rel, mode) in dir_modes {
+        let mut fd = rustix::io::fcntl_dupfd_cloexec(&root_fd, 0)
+            .map_err(|e| fail(Kind::Io, e.to_string(), stats))?;
+        for part in rel.components() {
+            fd = open_beneath(
+                &fd,
+                Path::new(part.as_os_str()),
+                OFlags::RDONLY | OFlags::DIRECTORY,
+                Mode::empty(),
+            )
+            .map_err(|e| fail(io_kind(&e), format!("{}: {e}", rel.display()), stats))?;
+        }
+        rustix::fs::fchmod(&fd, Mode::from_raw_mode(mode))
+            .map_err(|e| fail(Kind::Io, format!("{}: {e}", rel.display()), stats))?;
+    }
+    Ok(stats)
+}
+
+/// Write a tar of `path` to `out`. A directory's contents are named relative to it (as
+/// `tar -C path .` would, without the `./`); a single file is named by its base name.
+/// Symlinks are stored as symlinks. Sockets, devices and FIFOs are skipped.
+pub fn archive(path: &Path, out: impl Write, limits: Limits) -> Result<Stats, Error> {
+    let mut stats = Stats::default();
+    let mut builder = tar::Builder::new(out);
+    builder.follow_symlinks(false);
+    let meta = std::fs::symlink_metadata(path).map_err(|e| Error {
+        kind: io_kind(&e),
+        message: format!("{}: {e}", path.display()),
+        written: stats,
+    })?;
+    if meta.is_dir() {
+        walk(&mut builder, path, Path::new(""), &mut stats, limits)?;
+    } else {
+        let name = path
+            .file_name()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("file"));
+        add(&mut builder, path, &name, &meta, &mut stats, limits)?;
+    }
+    builder
+        .into_inner()
+        .and_then(|mut w| w.flush())
+        .map_err(|e| Error {
+            kind: Kind::Io,
+            message: format!("finishing the tar: {e}"),
+            written: stats,
+        })?;
+    Ok(stats)
+}
+
+fn add<W: Write>(
+    builder: &mut tar::Builder<W>,
+    path: &Path,
+    name: &Path,
+    meta: &std::fs::Metadata,
+    stats: &mut Stats,
+    limits: Limits,
+) -> Result<(), Error> {
+    let kind = meta.file_type();
+    if !(kind.is_file() || kind.is_dir() || kind.is_symlink()) {
+        return Ok(());
+    }
+    if stats.members >= limits.members {
+        return Err(Error {
+            kind: Kind::Limit,
+            message: format!("more than {} members", limits.members),
+            written: *stats,
+        });
+    }
+    if kind.is_file() && stats.bytes + meta.len() > limits.bytes {
+        return Err(Error {
+            kind: Kind::Limit,
+            message: format!("more than {} bytes", limits.bytes),
+            written: *stats,
+        });
+    }
+    builder
+        .append_path_with_name(path, name)
+        .map_err(|e| Error {
+            kind: io_kind(&e),
+            message: format!("{}: {e}", path.display()),
+            written: *stats,
+        })?;
+    stats.members += 1;
+    if kind.is_file() {
+        stats.bytes += meta.len();
+    }
+    Ok(())
+}
+
+fn walk<W: Write>(
+    builder: &mut tar::Builder<W>,
+    dir: &Path,
+    rel: &Path,
+    stats: &mut Stats,
+    limits: Limits,
+) -> Result<(), Error> {
+    let read = std::fs::read_dir(dir).map_err(|e| Error {
+        kind: io_kind(&e),
+        message: format!("{}: {e}", dir.display()),
+        written: *stats,
+    })?;
+    let mut names: Vec<_> = read.filter_map(|e| e.ok().map(|e| e.file_name())).collect();
+    names.sort();
+    for name in names {
+        let path = dir.join(&name);
+        let child = rel.join(&name);
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        add(builder, &path, &child, &meta, stats, limits)?;
+        if meta.is_dir() {
+            walk(builder, &path, &child, stats, limits)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_names_must_be_plain_relative_paths() {
+        assert_eq!(clean_member(Path::new("./a/b")).unwrap(), Path::new("a/b"));
+        assert_eq!(clean_member(Path::new("a//b/")).unwrap(), Path::new("a/b"));
+        assert!(clean_member(Path::new("../x")).is_err());
+        assert!(clean_member(Path::new("a/../../x")).is_err());
+        assert!(clean_member(Path::new("/etc/passwd")).is_err());
+    }
+
+    #[test]
+    fn symlink_targets_must_stay_beneath_the_root() {
+        assert!(link_target_beneath(Path::new("a/link"), Path::new("../b")));
+        assert!(link_target_beneath(
+            Path::new("link"),
+            Path::new("sub/file")
+        ));
+        assert!(!link_target_beneath(Path::new("link"), Path::new("../x")));
+        assert!(!link_target_beneath(
+            Path::new("a/link"),
+            Path::new("../../x")
+        ));
+        assert!(!link_target_beneath(
+            Path::new("a/link"),
+            Path::new("x/../../../y")
+        ));
+        assert!(!link_target_beneath(Path::new("link"), Path::new("/etc")));
+    }
+}

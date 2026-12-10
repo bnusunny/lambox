@@ -1,0 +1,9 @@
+{
+  "type": "FsTarResult",
+  "cases": [
+    {"name": "extracted", "valid": true,
+     "value": {"members": 3, "bytes": 1024}},
+    {"name": "members-is-a-string", "valid": false,
+     "value": {"members": "3", "bytes": 0}}
+  ]
+}

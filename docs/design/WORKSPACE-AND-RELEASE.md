@@ -55,7 +55,7 @@ Notes:
 - Edition and MSRV: pick one stable toolchain, pin it, and bump deliberately. No nightly.
 - `unsafe_code` is forbidden in every crate except the small module in `lmv-init` that needs system calls, and that module has its own review.
 - Daemon release profile: LTO, strip, `panic = "unwind"` (not abort), because a request-handling panic must be caught per task and must never exit the daemon, since the platform terminates the VM when the main process exits.
-- Daemon libraries: an async runtime, an HTTP/WebSocket server, `rustix` or equivalent for process, namespace and `openat2` work. Keep the dependency set small and audited.
+- Daemon libraries: an async runtime, an HTTP/WebSocket server, `rustix` or equivalent for process, namespace and `*at` file work. Keep the dependency set small and audited.
 - CLI libraries: `clap`, `aws-sdk-lambdamicrovms`, `aws-config`, a TLS stack with the platform verifier, a terminal crate for raw mode that works on Windows.
 - Cross-compilation for the daemon: static musl for `aarch64` and `x86_64`. Use a pinned cross toolchain image.
 

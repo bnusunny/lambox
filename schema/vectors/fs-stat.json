@@ -1,0 +1,17 @@
+{
+  "type": "FsStat",
+  "cases": [
+    {"name": "missing", "valid": true,
+     "value": {"exists": false}},
+    {"name": "file", "valid": true,
+     "value": {"exists": true, "type": "file", "size": 12, "mode": "0644", "mtime": "2026-12-10T06:00:00Z", "uid": 0, "gid": 0}},
+    {"name": "symlink", "valid": true,
+     "value": {"exists": true, "type": "symlink", "size": 3, "mode": "0777", "target": "sub"}},
+    {"name": "unknown-type", "valid": false,
+     "value": {"exists": true, "type": "pipe"}},
+    {"name": "missing-exists", "valid": false,
+     "value": {"type": "file"}},
+    {"name": "negative-size", "valid": false,
+     "value": {"exists": true, "type": "file", "size": -1}}
+  ]
+}

@@ -313,7 +313,12 @@ pub enum Lookup {
     Missing,
 }
 
-pub struct Failure(StatusCode, ErrorCode, String, bool);
+pub struct Failure(
+    pub(crate) StatusCode,
+    pub(crate) ErrorCode,
+    pub(crate) String,
+    pub(crate) bool,
+);
 
 impl IntoResponse for Failure {
     fn into_response(self) -> Response {

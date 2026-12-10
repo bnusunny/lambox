@@ -43,6 +43,10 @@ pub struct Config {
     pub default_user: Option<String>,
     /// Output kept per exec and per channel, in bytes.
     pub exec_ring_bytes: usize,
+    /// Most members one tar upload or download may hold.
+    pub fs_max_members: u64,
+    /// Most file content bytes one tar or file transfer may carry.
+    pub fs_max_bytes: u64,
 }
 
 impl Default for Config {
@@ -58,6 +62,8 @@ impl Default for Config {
             app_argv: Vec::new(),
             default_user: None,
             exec_ring_bytes: 8 * 1024 * 1024,
+            fs_max_members: 1_000_000,
+            fs_max_bytes: 8 * 1024 * 1024 * 1024,
         }
     }
 }
@@ -124,6 +130,12 @@ impl Config {
             if config.exec_ring_bytes == 0 {
                 return Err(format!("{ENV_PREFIX}EXEC_RING_BYTES must be above 0"));
             }
+        }
+        if let Some(v) = get("FS_MAX_MEMBERS") {
+            config.fs_max_members = number("FS_MAX_MEMBERS", &v)?;
+        }
+        if let Some(v) = get("FS_MAX_BYTES") {
+            config.fs_max_bytes = number("FS_MAX_BYTES", &v)?;
         }
         if let Some(v) = get("HOOK_TIMEOUT_SEC") {
             config.hook_timeout = Duration::from_secs(number("HOOK_TIMEOUT_SEC", &v)?);

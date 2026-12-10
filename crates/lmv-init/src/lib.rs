@@ -7,11 +7,13 @@
 pub mod config;
 pub mod exec;
 pub mod forward;
+pub mod fs;
 pub mod hooks;
 pub mod reaper;
 pub mod ring;
 pub mod state;
 pub mod supervisor;
+pub mod tarx;
 pub mod users;
 
 use std::sync::Arc;
@@ -29,7 +31,7 @@ use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
 use crate::state::{Shared, TokenCheck};
 
-pub const FEATURES: &[&str] = &["exec"];
+pub const FEATURES: &[&str] = &["exec", "fs"];
 
 pub fn version_line() -> String {
     format!(
@@ -118,6 +120,9 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/v1/exec/{id}/signal", post(exec::signal))
         .route("/v1/exec/{id}/kill", post(exec::kill))
         .route("/v1/exec/{id}/ack", post(exec::ack))
+        .route("/v1/fs/stat", get(fs::stat))
+        .route("/v1/fs/file", get(fs::download).put(fs::upload))
+        .route("/v1/fs/tar", get(fs::tar_download).put(fs::tar_upload))
         .route_layer(middleware::from_fn_with_state(
             shared.clone(),
             require_token,

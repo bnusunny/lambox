@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FsStat",
+  "description": "Body of `GET /v1/fs/stat`.",
+  "type": "object",
+  "properties": {
+    "exists": {
+      "type": "boolean"
+    },
+    "gid": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "mode": {
+      "description": "Permission bits in octal, for example `0644`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "mtime": {
+      "description": "RFC 3339, UTC.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "size": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "target": {
+      "description": "Where a symlink points.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "type": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FsType"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "uid": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "exists"
+  ],
+  "$defs": {
+    "FsType": {
+      "description": "Kind of file system object, as `GET /v1/fs/stat` reports it. The path itself is not\nfollowed: a symlink is reported as `symlink`.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "file",
+            "dir",
+            "symlink"
+          ]
+        },
+        {
+          "description": "A device, FIFO or socket.",
+          "type": "string",
+          "const": "other"
+        }
+      ]
+    }
+  }
+}
