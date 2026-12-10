@@ -411,7 +411,7 @@ class AsyncDaemon:
     # ------------------------------------------------------------------- sessions
 
     async def session_put(self, session_id: str, user: str, *, egress: str = "open", **aws) -> t.SessionInfo:
-        """See `Daemon.session_put` (`aws_role_arn`, `aws_policy`, `aws_duration_seconds`)."""
+        """See `Daemon.session_put` (`aws_role_arn`, `aws_policy`, `aws_duration_seconds`, `git`)."""
         return await _to_thread(functools.partial(self.sync.session_put, session_id, user, egress=egress, **aws))
 
     async def session_get(self, session_id: str) -> t.SessionInfo:

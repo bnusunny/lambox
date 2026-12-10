@@ -174,6 +174,19 @@ def test_sessions_fail_closed_on_a_daemon_that_cannot_fence(daemon):
     assert "sessions" not in daemon.health().features
 
 
+def test_session_git_settings_reach_the_daemon(daemon):
+    if os.geteuid() == 0:
+        pytest.skip("as root the daemon may be able to fence")
+    with pytest.raises(ApiError) as e:
+        daemon.session_put("s-1", "nobody", git=[{"host": "github.com", "repositories": ["app"], "vendor": "v"}])
+    assert (e.value.status, e.value.code) == (400, types.ErrorCode.E_BAD_REQUEST)
+    assert "owner/name" in str(e.value)
+    good = types.SessionGit(host="github.com", repositories=["org/app"], vendor="v")
+    with pytest.raises(ApiError) as e:
+        daemon.session_put("s-1", "nobody", git=[good])
+    assert e.value.code == types.ErrorCode.E_SESSION_UNFENCED
+
+
 def test_a_dead_daemon_is_a_retryable_transport_error():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

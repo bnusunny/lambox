@@ -259,6 +259,18 @@ IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGR
 
 SDK finding, not platform: websockets before 14.1 drops frames that are still buffered when the daemon closes an exec stream. With websockets 13.0 and 14.0, a replay read through `asyncio.wait_for` returned the stdout frame and then the close, with no stderr and no exit event; 14.1 and later return all three. The 14.1 changelog lists the fix for both the asyncio and the threading clients, so the sync SDK was exposed too; its test passed on 13.0 by timing. The SDK now requires websockets 14.2, which also stops `close()` from blocking when the network is gone. The floor check also found that `requires-python = ">=3.9"` was wrong: boto3 1.43.35 needs Python 3.10.
 
+## The credential broker's git credentials: 2026-12-10. Pass.
+`tools/e2e/git_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may now invoke the stub vendor `lmv-probe-git-vendor` (`image/probe/iam/create-git-vendor.sh`). The stub mints random tokens that live 7 minutes and refuses any `*/denied` repository. Four sessions ran for the user `agent`: `s-git` (github.com, `org/app` and `org/tools`), `s-other` (`org/lib`), `s-denied` (`org/denied`) and `s-plain` (no git).
+
+20 of 20 checks passed on the second run. The first run gave `s-git` an `org/denied` repository too, and the vendor, which is asked once per host for all the session's repositories, refused the whole host: the broker behaved as designed and the probe was changed.
+
+- **Configuration:** `git config --show-origin` in `s-git` shows two `command line` entries for `credential.https://github.com.helper`: the empty reset, then `/usr/local/bin/lmv-init git-credential`. `s-plain` has no `GIT_CONFIG_*` or `LMV_CREDS_*`, and `s-git` has no AWS endpoint.
+- **git credential fill** returned `username=x-access-token`, the stub's token and `password_expiry_utc` for `org/app.git`. A second fill and one for `org/tools` came from the cache. `org/lib` got nothing ("not one of the session's repositories"), `gitlab.com` had no helper, and `s-denied` saw the vendor's refusal in git's output.
+- **Real HTTPS:** `git ls-remote https://github.com/org/app.git` with `GIT_CURL_VERBOSE` got a 401, sent `Authorization: Basic <redacted>` with the stub's token, and failed with "Authentication failed", as a stub token should.
+- **Refusals:** `s-git`'s token from `s-other` ("pid 64 is in /lmv/s-other, not the session's cgroup") and from the same user outside any session ("pid 67 is in /").
+- **Renewal:** 126 s after the first mint, with 4 m 54 s left, the next fill got a new token. After a suspend and resume, a new one again. After `DELETE`, the helper cannot read the token file.
+- **Logs:** the runtime log has each mint and refusal and no token. The vendor's log shows the request `{'host': 'github.com', 'repositories': ['org/app', 'org/tools'], 'permissions': {'contents': 'read'}, 'session': 's-git', 'microvm_id': 'microvm-74413983-...'}`.
+
 ## The credential broker's AWS credentials: 2026-12-10. Pass.
 `tools/e2e/broker_probe.py lmv-broker-claude-arm64`, one privileged VM with `lmv-probe-exec-role`, which may now assume `lmv-probe-session-role` (`image/probe/iam/create-session-role.sh`). The session role may call two Claude profiles and `s3:ListAllMyBuckets`. Two sessions ran for the same user `agent`:
 - **`s-agent`:** the session role with a session policy allowing Bedrock only.

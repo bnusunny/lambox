@@ -55,7 +55,7 @@ The session role's trust policy allows the execution role to assume it. One exec
 
 ### 4.2 Git: a credential helper
 
-- The image carries `lmv-git-credential`, a small binary configured as git's credential helper. git runs it for every operation that needs a credential. It asks `lmv-init` over the unix socket for the session's credential for that host.
+- git runs `lmv-init git-credential` as its credential helper for every operation that needs a credential. The helper asks the daemon's loopback credentials endpoint for the session's credential for that host (§15).
 - For GitHub: `lmv-init` asks a token vendor, a Lambda function invoked with the execution role (the virtual-function path). The vendor holds the GitHub App's private key and returns an installation token. The token is limited to the session's repositories and permissions (for example `contents: write` on one repository), and GitHub expires it after one hour.
 - GitLab and others: project or group access tokens, minted the same way with the shortest lifetime the host allows.
 - The App's private key never enters the VM. `lmv-init` caches the token per session until shortly before expiry.
@@ -155,7 +155,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 
 1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
 2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail. **Built** (§14).
-3. The git helper and a GitHub token vendor. Probe: clone, commit and push to a test repository; a push to another repository is refused.
+3. The git helper and a GitHub token vendor. **Built** with a stub vendor (§15). Still to do: a real GitHub App vendor, then the probe clones, commits and pushes to a test repository and a push to another repository is refused.
 4. Address-based egress for sessions, then the DNS-based allow list.
 5. `lmv agent run`: a CLI command that starts a session and an agent in one step.
 
@@ -190,9 +190,9 @@ What exists now, narrower than §5's full declaration: a session has a user and 
 - **Spec:** `SessionSpec.aws { role_arn, policy?, duration_seconds? }`, where `policy` is the JSON text of an IAM policy document. `SessionInfo.aws_role_arn` reports the role.
   - Checked before anything is created: a role ARN, a duration of 900 to 3600, and a policy that parses as a JSON object. Each failure is 400.
   - The session role's trust policy must let the execution role call `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity`.
-- **Endpoint:** `GET http://127.0.0.1:9180/v1/creds/aws` (`LMV_INIT_CREDS_PORT`), a separate loopback listener opened with the first session that has `aws`. It answers in the container-credentials format: `AccessKeyId`, `SecretAccessKey`, `Token`, `Expiration`.
+- **Endpoint:** `GET http://127.0.0.1:9180/v1/creds/aws` (`LMV_INIT_CREDS_PORT`), a separate loopback listener opened with the first session that has `aws` (or, since step 3, `git`). It answers in the container-credentials format: `AccessKeyId`, `SecretAccessKey`, `Token`, `Expiration`.
   - A session exec gets `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, and `AWS_REGION`/`AWS_DEFAULT_REGION` from the daemon's own region.
-  - The token is 32 random bytes as hex, in `/run/lmv/sessions/<id>.aws-token` (mode 0400, owned by the session's user).
+  - The token is 32 random bytes as hex, in `/run/lmv/sessions/<id>.token` (mode 0400, owned by the session's user).
 - **Who is served,** in order:
   - the `Authorization` header is a session's token (compared without early exit);
   - the connection's socket belongs to the session's uid (`/proc/net/tcp`);
@@ -207,3 +207,16 @@ What exists now, narrower than §5's full declaration: a session has a user and 
 - **Build:** `lmv-init` now links the AWS SDK and rustls with aws-lc-rs, which compiles C. `image/probe/build-init.sh` therefore builds with `cargo zigbuild` (zig as the musl C cross compiler). The static aarch64 binary grew from 2.1 MB to 9.6 MB.
 
 Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The credential broker's AWS credentials".
+
+## 15. Per-session git credentials as built (step 3)
+
+- **Spec:** `SessionSpec.git`, a list of `{ host, repositories, permissions?, vendor }`. `repositories` are `owner/name`; `permissions` is passed to the vendor as is (for GitHub, for example `{"contents": "write"}`); `vendor` is a Lambda function name or ARN. `SessionInfo.git_hosts` reports the hosts.
+  - Checked before anything is created: a host name with a dot, each host once, at least one repository, each `owner/name` of `A-Z a-z 0-9 - _ .` and neither part `.` or `..`, and a vendor. Each failure is 400.
+- **git configuration:** a session exec with `git` gets, after any `GIT_CONFIG_*` entries of the request's own, three per host: `credential.https://<host>.helper` empty (which drops helpers configured elsewhere for that host), then `/usr/local/bin/lmv-init git-credential` (the daemon's own path), then `credential.https://<host>.useHttpPath true`, so git sends the repository's path. It also gets `LMV_CREDS_URL` and `LMV_CREDS_TOKEN_FILE`; the token and its file are shared with `aws` (one per session).
+- **Helper:** `lmv-init git-credential get` runs before the runtime starts, reads git's `protocol`, `host` and `path`, and makes one blocking request to `GET /v1/creds/git?host=&path=` with the token. It prints `username`, `password` and `password_expiry_utc` (git 2.41 and later use the last). It answers nothing for a protocol other than `https`, and it refuses a broker URL that is not `http://127.0.0.1:<port>`. `store` and `erase` do nothing.
+- **Who is served:** the same three checks as AWS (§14), then the host must be one of the session's and, when git sends a path, the repository one of the host's. Otherwise 403, logged.
+- **Minting:** the daemon invokes the vendor with the execution role (`aws-sdk-lambda`), with `{host, repositories, permissions, session, microvm_id}`. The vendor answers `{username, password, expires_at}` (RFC 3339) or `{error}`. One token per (session, host) covers all the host's listed repositories, so a vendor that refuses one refuses the session's access to the host. The token is cached behind an async lock and renewed when under 5 minutes are left; `/resume` and `DELETE` drop it like AWS credentials. A vendor error, a function error or a malformed answer is 502, logged.
+- **Audit:** `session s-git git credentials for github.com (org/app, org/tools) from <vendor>, until <time>`, and `... refused: <why>`. No values. CloudTrail records the `Invoke` only as a data event.
+- **The vendor** needs `lambda:InvokeFunction` for the execution role on that function. `image/probe/git-vendor/handler.py` is a test stub that mints random strings; a GitHub vendor would hold the App's private key and call `POST /app/installations/<id>/access_tokens` with `repositories` and `permissions`.
+
+Live (`tools/e2e/git_probe.py`, 20 of 20): see `PLATFORM-FINDINGS.md`, "The credential broker's git credentials".

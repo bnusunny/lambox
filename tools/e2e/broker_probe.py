@@ -95,7 +95,7 @@ def main() -> int:
         names = sh(d, "env | sed 's/=.*//' | grep '^AWS_' | sort | tr '\\n' ' '", session="s-agent")
         check("the session's environment names the endpoint and region, and holds no key",
               names.split() == ["AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_DEFAULT_REGION", "AWS_REGION"], names)
-        perms = sh(d, "stat -c '%a %U' /run/lmv/sessions/s-agent.aws-token")
+        perms = sh(d, "stat -c '%a %U' /run/lmv/sessions/s-agent.token")
         check("the token file is the session user's alone", perms == "400 agent", perms)
 
         narrow = sh(d, "/opt/broker/calls", session="s-agent")
@@ -111,7 +111,7 @@ def main() -> int:
                    "http://169.254.169.254/latest/api/token; echo \" exit=$?\"", session="s-agent")
         check("the session still cannot reach the execution role", md == "000 exit=7", md)
 
-        tok = "TOKEN_FILE=/run/lmv/sessions/s-agent.aws-token CREDS_URI=http://127.0.0.1:9180/v1/creds/aws /opt/broker/calls"
+        tok = "TOKEN_FILE=/run/lmv/sessions/s-agent.token CREDS_URI=http://127.0.0.1:9180/v1/creds/aws /opt/broker/calls"
         other = sh(d, tok, session="s-wide")
         check("s-agent's token from another session of the same user is refused",
               "status=403" in other and "not the session's cgroup" in other, other)
@@ -120,7 +120,7 @@ def main() -> int:
         root = sh(d, tok)
         check("and from root", "status=403" in root and "not the session's" in root, root)
         nobody = sh(d, "TOKEN_FILE=/nonexistent CREDS_URI=http://127.0.0.1:9180/v1/creds/aws /opt/broker/calls; "
-                       "cat /run/lmv/sessions/s-agent.aws-token >/dev/null 2>&1; echo read=$?", session="s-plain")
+                       "cat /run/lmv/sessions/s-agent.token >/dev/null 2>&1; echo read=$?", session="s-plain")
         check("another user cannot read the token, and no token is refused", "status=403" in nobody and "read=1" in nobody, nobody)
 
         sh(d, "mkdir -p /home/agent/work", session="s-agent")

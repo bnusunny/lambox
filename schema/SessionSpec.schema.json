@@ -19,6 +19,13 @@
       "$ref": "#/$defs/Egress",
       "default": "open"
     },
+    "git": {
+      "description": "Git hosts the session may authenticate to. Execs get a git credential helper that asks\nthe daemon, which asks each host's token vendor for a short-lived token scoped to the\nlisted repositories.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SessionGit"
+      }
+    },
     "user": {
       "description": "The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not\nroot, which could leave the session's cgroup.",
       "type": "string"
@@ -70,6 +77,40 @@
       },
       "required": [
         "role_arn"
+      ]
+    },
+    "SessionGit": {
+      "description": "Git access for a session (`docs/design/CREDENTIAL-BROKER.md` §4.2).",
+      "type": "object",
+      "properties": {
+        "host": {
+          "description": "The git host, for example `github.com`.",
+          "type": "string"
+        },
+        "permissions": {
+          "description": "Permissions to ask the vendor for, for example `{\"contents\": \"write\"}`. The vendor\ndecides what it grants.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "repositories": {
+          "description": "`owner/name` of each repository the token may reach.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "vendor": {
+          "description": "The Lambda function (name or ARN) that mints tokens for this host. The daemon invokes it\nwith the VM's execution role; it holds the host's long-lived secret.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "repositories",
+        "vendor"
       ]
     }
   }

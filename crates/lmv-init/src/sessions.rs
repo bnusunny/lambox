@@ -47,10 +47,10 @@ pub struct Session {
     pub account: Account,
     pub cgroup: PathBuf,
     created_at: String,
-    /// The token for the AWS credentials endpoint, when the session has `aws`.
-    aws_token: Option<String>,
-    /// Where the token is, for the session's `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`.
-    pub aws_token_file: Option<PathBuf>,
+    /// The token for the credentials endpoint, when the session has `aws` or `git`.
+    token: Option<String>,
+    /// Where the token is, readable by the session's user only.
+    pub token_file: Option<PathBuf>,
 }
 
 impl Session {
@@ -63,6 +63,7 @@ impl Session {
             cgroup: self.cgroup.display().to_string(),
             created_at: self.created_at.clone(),
             aws_role_arn: self.spec.aws.as_ref().map(|a| a.role_arn.clone()),
+            git_hosts: self.spec.git.iter().map(|g| g.host.clone()).collect(),
         }
     }
 }
@@ -111,12 +112,12 @@ impl Sessions {
         }
     }
 
-    /// The session whose AWS token this is.
+    /// The session whose credentials token this is.
     pub fn by_token(&self, token: &str) -> Option<Arc<Session>> {
         self.table()
             .values()
             .find(|s| {
-                s.aws_token
+                s.token
                     .as_deref()
                     .is_some_and(|t| crate::broker::same_token(t, token))
             })
@@ -170,8 +171,8 @@ impl Sessions {
     }
 
     /// Create a session, or return the existing one for a repeated identical spec.
-    /// `open_endpoint` opens the AWS credentials endpoint; it runs only for a session with
-    /// `aws`, after every check and before anything is created.
+    /// `open_endpoint` opens the credentials endpoint; it runs only for a session with `aws`
+    /// or `git`, after every check and before anything is created.
     pub fn put(
         &self,
         id: &str,
@@ -198,7 +199,10 @@ impl Sessions {
             crate::broker::validate(aws)
                 .map_err(|e| fail(StatusCode::BAD_REQUEST, ErrorCode::BadRequest, e))?;
         }
+        crate::broker::validate_git(&spec.git)
+            .map_err(|e| fail(StatusCode::BAD_REQUEST, ErrorCode::BadRequest, e))?;
         self.support().map_err(unfenced)?;
+        let brokered = spec.aws.is_some() || !spec.git.is_empty();
 
         let mut table = self.table();
         if let Some(existing) = table.get(id) {
@@ -219,12 +223,12 @@ impl Sessions {
                 format!("{SESSIONS_MAX} sessions exist; delete one first"),
             ));
         }
-        if spec.aws.is_some() {
+        if brokered {
             open_endpoint().map_err(|e| {
                 Failure(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     ErrorCode::Internal,
-                    format!("cannot open the AWS credentials endpoint: {e}"),
+                    format!("cannot open the credentials endpoint: {e}"),
                     false,
                 )
             })?;
@@ -248,7 +252,7 @@ impl Sessions {
             let _ = std::fs::remove_dir(&cgroup);
             return Err(unfenced(format!("cannot attach the fence: {e}")));
         }
-        let (aws_token, aws_token_file) = if spec.aws.is_some() {
+        let (token, token_file) = if brokered {
             let made = crate::broker::new_token().and_then(|token| {
                 crate::broker::write_token(id, &token, account.uid, account.gid)
                     .map(|path| (token, path))
@@ -260,7 +264,7 @@ impl Sessions {
                     return Err(Failure(
                         StatusCode::INTERNAL_SERVER_ERROR,
                         ErrorCode::Internal,
-                        format!("cannot write the session's AWS token: {e}"),
+                        format!("cannot write the session's credentials token: {e}"),
                         false,
                     ));
                 }
@@ -274,8 +278,8 @@ impl Sessions {
             account,
             cgroup,
             created_at: rfc3339(SystemTime::now()),
-            aws_token,
-            aws_token_file,
+            token,
+            token_file,
         });
         let info = session.info();
         table.insert(id.to_string(), session);
@@ -292,7 +296,7 @@ impl Sessions {
         let session = self.table().remove(id).ok_or_else(not_found)?;
         // The token stops working at once (it is no longer in the table); the file goes too.
         self.broker.forget(id);
-        if let Some(path) = &session.aws_token_file {
+        if let Some(path) = &session.token_file {
             let _ = std::fs::remove_file(path);
         }
         if let Err(e) = std::fs::write(session.cgroup.join("cgroup.kill"), "1") {

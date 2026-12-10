@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 aws-config.workspace = true
+aws-sdk-lambda.workspace = true
 aws-sdk-sts.workspace = true
 axum.workspace = true
 bytes = "1"

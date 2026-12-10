@@ -27,6 +27,7 @@ __all__ = [
     "FsWriteResult",
     "Health",
     "SessionAws",
+    "SessionGit",
     "SessionInfo",
     "SessionList",
     "SessionSpec",
@@ -296,6 +297,26 @@ class SessionAws(Model):
 
 
 @dataclass
+class SessionGit(Model):
+    """Git access for a session (`docs/design/CREDENTIAL-BROKER.md` §4.2)."""
+    host: str
+    """The git host, for example `github.com`."""
+    repositories: List[str]
+    """`owner/name` of each repository the token may reach."""
+    vendor: str
+    """The Lambda function (name or ARN) that mints tokens for this host. The daemon invokes it with the VM's execution role; it holds the host's long-lived secret."""
+    permissions: Dict[str, str] = field(default_factory=dict)
+    """Permissions to ask the vendor for, for example `{"contents": "write"}`. The vendor decides what it grants."""
+
+    _FIELDS = (
+        ("host", _STR, True, False),
+        ("repositories", ("list", _STR), True, False),
+        ("vendor", _STR, True, False),
+        ("permissions", ("map", _STR), False, False),
+    )
+
+
+@dataclass
 class SessionInfo(Model):
     """Body of `GET /v1/sessions/{id}`, and of a successful `PUT`."""
     cgroup: str
@@ -308,6 +329,8 @@ class SessionInfo(Model):
     user: str
     aws_role_arn: Optional[str] = None
     """The role the session's AWS credentials come from, when it has any."""
+    git_hosts: List[str] = field(default_factory=list)
+    """The git hosts the session has credentials for."""
 
     _FIELDS = (
         ("cgroup", _STR, True, False),
@@ -317,6 +340,7 @@ class SessionInfo(Model):
         ("uid", ("int", 0), True, False),
         ("user", _STR, True, False),
         ("aws_role_arn", ("nullable", _STR), False, True),
+        ("git_hosts", ("list", _STR), False, False),
     )
 
 
@@ -338,11 +362,14 @@ class SessionSpec(Model):
     aws: Optional["SessionAws"] = None
     """AWS credentials for the session's processes. The daemon assumes this role with the VM's execution role and serves the result to the session only, through a container-credentials endpoint that AWS SDKs read on their own."""
     egress: "Egress" = field(default_factory=lambda: Egress.OPEN)
+    git: List["SessionGit"] = field(default_factory=list)
+    """Git hosts the session may authenticate to. Execs get a git credential helper that asks the daemon, which asks each host's token vendor for a short-lived token scoped to the listed repositories."""
 
     _FIELDS = (
         ("user", _STR, True, False),
         ("aws", ("nullable", ("named", "SessionAws")), False, True),
         ("egress", ("named", "Egress"), False, False),
+        ("git", ("list", ("named", "SessionGit")), False, False),
     )
 
 

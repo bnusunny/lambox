@@ -18,6 +18,10 @@ fn main() -> ExitCode {
         Some(lmv_init::sessions::HELPER_ARG) => {
             return exit_code(lmv_init::sessions::session_exec(&args[1..]));
         }
+        // git's credential helper: a short blocking request, no runtime needed.
+        Some(lmv_init::gitcred::HELPER_ARG) => {
+            return exit_code(lmv_init::gitcred::main(&args[1..]));
+        }
         _ => {}
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread()

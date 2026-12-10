@@ -520,9 +520,30 @@ impl Registry {
             .or_insert_with(|| DEFAULT_PATH.into());
         if let Some(session) = &session {
             env.insert("LMV_SESSION".into(), session.id.clone());
-            if let Some(token_file) = &session.aws_token_file {
-                // Where AWS SDKs find the session's credentials. No key is ever in the
-                // environment, and these two are set by the daemon, not the request.
+            if let Some(token_file) = &session.token_file {
+                // Where the session's helpers find the broker. No credential is ever in the
+                // environment, and these are set by the daemon, not the request.
+                env.insert(
+                    crate::gitcred::URL_ENV.into(),
+                    format!("http://127.0.0.1:{}", shared.config.creds_port),
+                );
+                env.insert(
+                    crate::gitcred::TOKEN_FILE_ENV.into(),
+                    token_file.display().to_string(),
+                );
+            }
+            if !session.spec.git.is_empty() {
+                let helper = std::env::current_exe()
+                    .map_err(|e| start_error(format!("cannot find lmv-init itself: {e}")))?;
+                let hosts: Vec<String> = session.spec.git.iter().map(|g| g.host.clone()).collect();
+                crate::gitcred::configure(&mut env, &helper, &hosts);
+            }
+            if let Some(token_file) = session
+                .token_file
+                .as_ref()
+                .filter(|_| session.spec.aws.is_some())
+            {
+                // Where AWS SDKs find the session's credentials.
                 env.insert(
                     "AWS_CONTAINER_CREDENTIALS_FULL_URI".into(),
                     format!(

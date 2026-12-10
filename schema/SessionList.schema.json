@@ -52,6 +52,13 @@
         "egress": {
           "$ref": "#/$defs/Egress"
         },
+        "git_hosts": {
+          "description": "The git hosts the session has credentials for.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "id": {
           "type": "string"
         },

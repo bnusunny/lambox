@@ -9,6 +9,7 @@ pub mod config;
 pub mod exec;
 pub mod forward;
 pub mod fs;
+pub mod gitcred;
 pub mod hooks;
 pub mod peer;
 pub mod reaper;

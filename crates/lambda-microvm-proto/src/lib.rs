@@ -300,6 +300,27 @@ pub struct SessionSpec {
     /// endpoint that AWS SDKs read on their own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aws: Option<SessionAws>,
+    /// Git hosts the session may authenticate to. Execs get a git credential helper that asks
+    /// the daemon, which asks each host's token vendor for a short-lived token scoped to the
+    /// listed repositories.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git: Vec<SessionGit>,
+}
+
+/// Git access for a session (`docs/design/CREDENTIAL-BROKER.md` §4.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SessionGit {
+    /// The git host, for example `github.com`.
+    pub host: String,
+    /// `owner/name` of each repository the token may reach.
+    pub repositories: Vec<String>,
+    /// Permissions to ask the vendor for, for example `{"contents": "write"}`. The vendor
+    /// decides what it grants.
+    #[serde(default)]
+    pub permissions: BTreeMap<String, String>,
+    /// The Lambda function (name or ARN) that mints tokens for this host. The daemon invokes it
+    /// with the VM's execution role; it holds the host's long-lived secret.
+    pub vendor: String,
 }
 
 /// How a session gets AWS credentials (`docs/design/CREDENTIAL-BROKER.md` §4.1).
@@ -331,6 +352,9 @@ pub struct SessionInfo {
     /// The role the session's AWS credentials come from, when it has any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aws_role_arn: Option<String>,
+    /// The git hosts the session has credentials for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub git_hosts: Vec<String>,
 }
 
 /// Body of `GET /v1/sessions`.

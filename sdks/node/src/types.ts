@@ -274,6 +274,30 @@ export const SessionAws = defineModel<SessionAws>("SessionAws", [
   ["role_arn", "str", true, false, undefined],
 ]);
 
+/** Git access for a session (`docs/design/CREDENTIAL-BROKER.md` §4.2). */
+export interface SessionGit {
+  /** The git host, for example `github.com`. */
+  host: string;
+  /**
+   * Permissions to ask the vendor for, for example `{"contents": "write"}`. The vendor
+   * decides what it grants.
+   */
+  permissions?: Record<string, string>;
+  /** `owner/name` of each repository the token may reach. */
+  repositories: string[];
+  /**
+   * The Lambda function (name or ARN) that mints tokens for this host. The daemon invokes it
+   * with the VM's execution role; it holds the host's long-lived secret.
+   */
+  vendor: string;
+}
+export const SessionGit = defineModel<SessionGit>("SessionGit", [
+  ["host", "str", true, false, undefined],
+  ["permissions", ["map", "str"], false, false, {}],
+  ["repositories", ["list", "str"], true, false, undefined],
+  ["vendor", "str", true, false, undefined],
+]);
+
 /** Body of `GET /v1/sessions/{id}`, and of a successful `PUT`. */
 export interface SessionInfo {
   /** The role the session's AWS credentials come from, when it has any. */
@@ -283,6 +307,8 @@ export interface SessionInfo {
   /** RFC 3339, UTC. */
   created_at: string;
   egress: Egress;
+  /** The git hosts the session has credentials for. */
+  git_hosts?: string[];
   id: string;
   uid: number;
   user: string;
@@ -292,6 +318,7 @@ export const SessionInfo = defineModel<SessionInfo>("SessionInfo", [
   ["cgroup", "str", true, false, undefined],
   ["created_at", "str", true, false, undefined],
   ["egress", ["named", "Egress"], true, false, undefined],
+  ["git_hosts", ["list", "str"], false, false, []],
   ["id", "str", true, false, undefined],
   ["uid", ["int", 0], true, false, undefined],
   ["user", "str", true, false, undefined],
@@ -315,6 +342,12 @@ export interface SessionSpec {
   aws?: SessionAws | null;
   egress?: Egress;
   /**
+   * Git hosts the session may authenticate to. Execs get a git credential helper that asks
+   * the daemon, which asks each host's token vendor for a short-lived token scoped to the
+   * listed repositories.
+   */
+  git?: SessionGit[];
+  /**
    * The user the session's execs run as: a name or uid in the guest's `/etc/passwd`. Not
    * root, which could leave the session's cgroup.
    */
@@ -323,5 +356,6 @@ export interface SessionSpec {
 export const SessionSpec = defineModel<SessionSpec>("SessionSpec", [
   ["aws", ["nullable", ["named", "SessionAws"]], false, true, null],
   ["egress", ["named", "Egress"], false, false, "open"],
+  ["git", ["list", ["named", "SessionGit"]], false, false, []],
   ["user", "str", true, false, undefined],
 ]);
