@@ -77,6 +77,16 @@
           "description": "Any other file system error. HTTP 500.",
           "type": "string",
           "const": "E_FS_IO"
+        },
+        {
+          "description": "Nothing accepted the connection to the guest port. HTTP 502, retryable: the service\nmay still be starting.",
+          "type": "string",
+          "const": "E_TCP_CONNECT"
+        },
+        {
+          "description": "Too many tunnels are open. HTTP 429, retryable.",
+          "type": "string",
+          "const": "E_TCP_LIMIT"
         }
       ]
     }

@@ -1,8 +1,8 @@
 //! `lmv-init`: the in-guest daemon (`docs/design/SUPERVISOR-AND-HOOKS.md`).
 //!
-//! Phase 1: it is the container's main process, starts the image's `CMD` as the app, owns the
-//! platform's hook port, and serves `GET /v1/health` and the authenticated `GET /v1/ping`.
-//! Exec, files and TCP forwarding come later.
+//! It is the container's main process: it starts the image's `CMD` as the app, owns the
+//! platform's hook port, and serves the control API (`docs/design/PROTOCOL-DRAFT.md`): health
+//! and ping, exec (`exec`), files (`fs`, `tarx`) and TCP tunnels (`tcp`).
 
 pub mod config;
 pub mod exec;
@@ -14,6 +14,7 @@ pub mod ring;
 pub mod state;
 pub mod supervisor;
 pub mod tarx;
+pub mod tcp;
 pub mod users;
 
 use std::sync::Arc;
@@ -31,7 +32,7 @@ use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
 use crate::state::{Shared, TokenCheck};
 
-pub const FEATURES: &[&str] = &["exec", "fs"];
+pub const FEATURES: &[&str] = &["exec", "fs", "tcp"];
 
 pub fn version_line() -> String {
     format!(
@@ -123,6 +124,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/v1/fs/stat", get(fs::stat))
         .route("/v1/fs/file", get(fs::download).put(fs::upload))
         .route("/v1/fs/tar", get(fs::tar_download).put(fs::tar_upload))
+        .route("/v1/tcp", get(tcp::open))
         .route_layer(middleware::from_fn_with_state(
             shared.clone(),
             require_token,

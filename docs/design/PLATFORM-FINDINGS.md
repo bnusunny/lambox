@@ -189,6 +189,24 @@ Image `lmv-init-fs-arm64`. Driver: `python -m lmv_probe_driver.init_fs`. One VM,
 
 `openat2` is not used. In this agent's sandbox a seccomp filter returns `ENOSYS` for it (`Seccomp: 2` in `/proc/self/status`; `strace` shows the call returning `ENOSYS` on a 6.12 kernel), and other container runtimes may do the same. Extraction instead opens one plain path component at a time with `openat(O_NOFOLLOW)`, which gives the same confinement for single components and needs no recent syscall. Mutating each guard (no `O_NOFOLLOW`, accept `..`, accept any symlink target, skip the single-component check, never replace a planted symlink, accept devices) makes the hostile-archive test fail.
 
+## lmv-init TCP tunnel in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-tcp-arm64`. Driver: `python -m lmv_probe_driver.init_tcp`. The probe runs as the app on `127.0.0.1:9101`. Every request went to the daemon on 9100 with a platform token scoped to 9100 only, so a tunnel needs no token for its target port.
+
+| Check | Result |
+|---|---|
+| Open a tunnel to 9101, send `GET /healthz` | opened in 0.04 s; `HTTP/1.1 200 OK`, body `ok` |
+| 4 MiB down (`/echo/download`) on the same connection | 4,194,304 bytes, 0.08 s |
+| 4 MiB up (`PUT /echo/upload`) on the same connection | the probe received 4,194,304 bytes with the SHA-256 of what was sent, 0.03 s |
+| Both sides send eof | close 1000 |
+| Tunnel to 9999, where nothing listens | 502 `E_TCP_CONNECT`, `Connection refused`, retryable |
+| Three tunnels at once, one request each | all 200, all closed 1000 |
+| A tunnel opened before suspend, used after resume | dropped: the client saw the connection end with no close frame. A new tunnel right after the resume worked |
+
+The two 4 MiB transfers were the VM's first bulk data, so they ran inside the burst described under "Transfer speed" and are not a sustained rate.
+
+### T11: what survives suspend and resume. Partly answered.
+Survives: a running exec, its process and its output buffer (exec section above). Does not survive: a TCP tunnel's WebSocket (this section), and so, presumably, any WebSocket held across the suspend, exec streams included. Not separated: whether the platform cuts the connection at suspend or at resume. Meaning for the design: the CLI and SDKs reopen streams after a resume, from their last offsets for exec, and `lmv port-forward` reopens the tunnel for the next local connection.
+
 ### T17: the daemon's privileged work in the default capability set. Mostly answered.
 As PID 1 and root in the VM, `lmv-init` switched an exec to `nobody` (supplementary groups dropped), gave an uploaded file to 65534:65534 with `fchown`, created process groups and signalled them, and extracted tars with `openat(O_NOFOLLOW)`, `mkdirat`, `symlinkat`, `linkat` and `futimens`. Nothing was denied. Not checked: `PR_SET_CHILD_SUBREAPER` (not needed while the daemon is PID 1) and a `capsh --print` listing.
 
@@ -215,3 +233,4 @@ A second VM that started with a 32 MiB upload ran at 2.7 MiB/s up and 1.9 to 3.7
 5. T23 with a VPC connector and a peer host.
 6. Timing of suspend, resume and run, measured in the driver.
 7. Transfer speed: rerun `xfer_order` with a 2048 MiB VM, with upload and download interleaved, and after an idle pause, to learn whether the sustained rate scales with memory, whether the directions share a budget, and how the burst refills. Ask the MicroVMs team whether a per-VM network limit is documented.
+8. T11: send on a held WebSocket while the VM is `SUSPENDED` (before resuming) to learn whether the cut happens at suspend or at resume, and check an exec stream the same way.

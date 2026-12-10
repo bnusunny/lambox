@@ -92,6 +92,13 @@ pub enum ErrorCode {
     /// Any other file system error. HTTP 500.
     #[serde(rename = "E_FS_IO")]
     FsIo,
+    /// Nothing accepted the connection to the guest port. HTTP 502, retryable: the service
+    /// may still be starting.
+    #[serde(rename = "E_TCP_CONNECT")]
+    TcpConnect,
+    /// Too many tunnels are open. HTTP 429, retryable.
+    #[serde(rename = "E_TCP_LIMIT")]
+    TcpLimit,
 }
 
 /// Body of every non-2xx response under `/v1/`.

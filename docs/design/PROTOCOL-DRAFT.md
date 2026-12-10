@@ -158,10 +158,12 @@ No resumable uploads in v0. Large transfers are retried whole, or split with `Ra
 
 ## 8. TCP tunnel
 
-`GET /v1/tcp?port=N` upgrades to WebSocket. The daemon connects to `127.0.0.1:N` inside the guest. Binary frames carry raw bytes in both directions. A text frame `{"op":"eof"}` signals half-close from the sender. Close 1000 means both sides finished. Close 1011 with a reason means the guest connect or the stream failed, so the client resets its local connection instead of reporting a clean end.
+`GET /v1/tcp?port=N` upgrades to WebSocket. The daemon connects to `127.0.0.1:N` inside the guest **before** it upgrades, so a port with nothing listening is an ordinary HTTP error, 502 `E_TCP_CONNECT` (retryable: the service may still be starting; the connect times out after 5 s). Binary frames carry raw bytes in both directions. A text frame `{"op":"eof"}` signals half-close from the sender; after the guest's eof the client may keep sending, and after the client's eof the daemon shuts down the guest connection's write side. Close 1000 means both sides sent eof. Close 1011 with a reason means the guest connection failed (for example a reset), so the client resets its local connection instead of reporting a clean end. A client that closes or vanishes makes the daemon drop the guest connection.
 
-- Only loopback targets by default, because that is the use case (`psql`, `ssh`, a debugger). A daemon option can allow other destinations. v0 does not.
-- Limits: maximum concurrent tunnels (default 64).
+- Only loopback targets, because that is the use case (`psql`, `ssh`, a debugger). v0 has no option for other destinations.
+- `port` must be 1 to 65535 and not the daemon's own port (400 `E_BAD_REQUEST`).
+- Limits: maximum concurrent tunnels (`LMV_INIT_TCP_MAX_TUNNELS`, default 64). Beyond that, 429 `E_TCP_LIMIT`, retryable. While the VM is suspending, 503 `E_NOT_READY`.
+- A tunnel does not survive a suspend and resume: the connection is dropped with no close frame (measured, `PLATFORM-FINDINGS.md`). Clients reopen it after a resume.
 - The platform proxy token must be scoped to the daemon port, not to `N`. The daemon makes the onward connection.
 - No application-level encryption in v0. TLS to the proxy covers the client leg, and the daemon leg is guest loopback. Revisit if a client needs end-to-end proof of which VM answered.
 

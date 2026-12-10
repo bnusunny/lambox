@@ -47,6 +47,8 @@ pub struct Config {
     pub fs_max_members: u64,
     /// Most file content bytes one tar or file transfer may carry.
     pub fs_max_bytes: u64,
+    /// Most TCP tunnels open at once.
+    pub tcp_max_tunnels: usize,
 }
 
 impl Default for Config {
@@ -64,6 +66,7 @@ impl Default for Config {
             exec_ring_bytes: 8 * 1024 * 1024,
             fs_max_members: 1_000_000,
             fs_max_bytes: 8 * 1024 * 1024 * 1024,
+            tcp_max_tunnels: 64,
         }
     }
 }
@@ -136,6 +139,9 @@ impl Config {
         }
         if let Some(v) = get("FS_MAX_BYTES") {
             config.fs_max_bytes = number("FS_MAX_BYTES", &v)?;
+        }
+        if let Some(v) = get("TCP_MAX_TUNNELS") {
+            config.tcp_max_tunnels = number("TCP_MAX_TUNNELS", &v)?;
         }
         if let Some(v) = get("HOOK_TIMEOUT_SEC") {
             config.hook_timeout = Duration::from_secs(number("HOOK_TIMEOUT_SEC", &v)?);

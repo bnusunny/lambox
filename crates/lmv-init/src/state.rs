@@ -74,6 +74,8 @@ pub struct Shared {
     pub lifecycle: Mutex<Lifecycle>,
     pub app: Mutex<AppStatus>,
     pub execs: crate::exec::Registry,
+    /// TCP tunnels open now.
+    pub tunnels: std::sync::atomic::AtomicUsize,
 }
 
 impl Shared {
@@ -85,6 +87,7 @@ impl Shared {
             lifecycle: Mutex::new(Lifecycle::default()),
             app: Mutex::new(AppStatus::default()),
             execs: crate::exec::Registry::new(),
+            tunnels: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 
