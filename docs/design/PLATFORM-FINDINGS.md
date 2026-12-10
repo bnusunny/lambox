@@ -266,6 +266,14 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## Claude Code on Bedrock on a real repository: 2026-12-10. Pass.
+`tools/e2e/claude_repo_probe.py lmv-broker-git-arm64`, one privileged 512 MiB VM, one session `s-claude` for the user `agent` with both kinds of brokered credentials: `lmv-probe-session-role` narrowed to Bedrock, and `bnusunny/lmv` with `contents: read` through `lmv-probe-github-vendor`. 7 of 7 checks passed.
+
+- **Task:** clone the private `bnusunny/lmv`, run the Node.js SDK's test suite with nothing skipped, without changing the repository, and report the counts.
+- **Result:** Claude Code 2.1.341 (Sonnet 4.6 on Bedrock) cloned the repository at `6d74c9e`, found that the daemon tests skip without an lmv-init binary, set `LMV_INIT_BIN=/usr/local/bin/lmv-init` (the VM's own daemon), and reported `tests=92 pass=92 fail=0 skipped=0`. That is the same count as on the development machine. 31 turns, 104 s, $0.45 at list price. No tracked file changed.
+- **Credentials:** the agent's environment had no AWS key; the Bedrock SDK and git each found the broker on their own. The agent did no credential setup.
+- **Fit:** `npm install`, `tsc`, 92 tests (which start their own lmv-init daemons on loopback) and Claude Code ran together in 512 MiB.
+
 ## Pushing to GitHub from a session: 2026-12-10. Pass.
 `tools/e2e/git_push_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may invoke `lmv-probe-github-vendor`. The vendor signs as the test GitHub App `lmv-test-vendor-bnusunny` (contents write, metadata read), installed on the private repository `bnusunny/lmv` only. Three sessions ran for the user `agent`: `s-push` (`bnusunny/lmv`, contents write), `s-read` (the same, contents read) and `s-elsewhere` (`bnusunny/aws-sam-cli`, which the App is not installed on).
 
