@@ -27,9 +27,17 @@ struct Args {
     /// Hook behavior as name=status[:delay_ms], for example resume=200:10000. Repeatable.
     #[arg(long = "hook", value_parser = parse_hook_arg)]
     hooks: Vec<(String, HookSpec)>,
-    /// Answer the first N calls to /ready with 503.
-    #[arg(long, default_value_t = 0)]
+    /// Answer the first N calls to /ready with 503. Set by `LMV_PROBE_READY_FAIL_FIRST` in an image.
+    #[arg(long, env = "LMV_PROBE_READY_FAIL_FIRST", default_value_t = 0)]
     ready_fail_first: u32,
+    /// Exit this many milliseconds after start, without being asked. For T9: what the platform
+    /// does when the main process exits during an image build. An image sets it with
+    /// `LMV_PROBE_EXIT_AFTER_MS`.
+    #[arg(long, env = "LMV_PROBE_EXIT_AFTER_MS")]
+    exit_after_ms: Option<u64>,
+    /// Exit status for `--exit-after-ms`.
+    #[arg(long, env = "LMV_PROBE_EXIT_CODE", default_value_t = 0)]
+    exit_code: i32,
     /// Anything after `--`. Ignored and logged, so an image can use this binary as
     /// `ENTRYPOINT [probe, "--"]` with a `CMD`, and the test can see how the platform
     /// assembled the arguments.
@@ -79,6 +87,15 @@ async fn main() -> ExitCode {
         specs,
     );
     let app = router(probe);
+
+    if let Some(after_ms) = args.exit_after_ms {
+        let code = args.exit_code;
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(after_ms)).await;
+            eprintln!("lmv-probe: exiting with status {code} as configured");
+            std::process::exit(code);
+        });
+    }
 
     let mut servers = JoinSet::new();
     for listener in listeners {

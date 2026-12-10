@@ -135,3 +135,34 @@ def test_the_probe_reports_how_it_is_bound(start_probe):
     wide = start_probe("--bind", "0.0.0.0")
     state = json.loads(call(wide.url + "/_probe/state")[1])
     assert state["bind"] == "0.0.0.0" and isinstance(state["addrs"], list)
+
+
+def test_selfcall_makes_requests_from_inside_the_probe(probe):
+    import time
+
+    assert call(probe.url + "/_probe/selfcall?every_ms=50&count=3", "POST")[0] == 202
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        counters = json.loads(call(probe.url + "/_probe/seen")[1])["counters"]
+        if counters.get("selfcall", 0) >= 3:
+            break
+        time.sleep(0.1)
+    assert counters.get("selfcall") == 3
+    # The requests the probe makes to itself are not recorded as outside requests.
+    assert counters.get("hook", 0) == 0
+
+
+def test_busy_is_accepted_and_the_probe_keeps_answering(probe):
+    assert call(probe.url + "/_probe/busy?secs=1&threads=1", "POST")[0] == 202
+    assert call(probe.url + "/healthz")[0] == 200
+
+
+def test_the_probe_can_exit_on_its_own_from_the_environment(tmp_path):
+    import os
+    import subprocess
+
+    from conftest import probe_binary
+
+    env = {**os.environ, "LMV_PROBE_EXIT_AFTER_MS": "300", "LMV_PROBE_EXIT_CODE": "3"}
+    proc = subprocess.Popen([probe_binary(), "--port", "0"], env=env, stdout=subprocess.PIPE, text=True)
+    assert proc.wait(timeout=10) == 3

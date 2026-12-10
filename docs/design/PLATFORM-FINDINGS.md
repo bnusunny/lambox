@@ -6,7 +6,7 @@ Measured results from the live rounds of `TEST-PLAN.md`. Each entry says what wa
 
 Setup: account 048972532408 (profile `harold`), `us-west-2`, MicroVM API 2025-09-09, managed base image `al2023-1` version 4.2, ARM_64, 512 MiB, probe built from commit `cd336d2`. Three images were built (`lmv-probe-arm64`, `lmv-probe-arm64-loopback`, `lmv-probe-arm64-open`) and five MicroVMs were run. All five are terminated. The images remain.
 
-Not yet run: T9, T10, T12, T14 to T22. Several tests below are partial and say so.
+Not run in round 1: T9, T10, T12, T14 to T22. Round 2 (below) ran T9 and T12. Several tests are partial and say so.
 
 ### Account facts
 - Applied quotas in `us-west-2`: `RunMicrovm` 5 requests per second, total allocated ARM_64 MicroVM memory 2048 MiB, 10 concurrent image builds, 8 hours maximum execution.
@@ -87,10 +87,52 @@ VMs 2 and 3 are separate VMs with the same process state, including a value that
 
 The process's monotonic clock did not count the time the snapshot was frozen: 65 s of wall-clock time after the recorded start, the monotonic uptime was 13.9 s. Timers in the daemon must not assume the two clocks agree.
 
+## Round 2: 2026-12-10
+
+Same account and region, probe from `cd336d2` plus the busy, selfcall and exit-after options. Images `lmv-probe-arm64-life`, `lmv-probe-arm64-exit3`, `lmv-probe-arm64-exit0` were built. The `exit` images exit 5 s after start and answer `/ready` with 503 forever. Test VMs ended with the test or by their 15 to 25 minute maximum duration. A check at the end found none running.
+
+### T9: main process exit. Pass.
+After the VM is running (one run each, 1 s polling):
+
+| Probe exit status | TERMINATING seen | TERMINATED seen | `stateReason` |
+|---|---|---|---|
+| 0 | 4.2 s after the request (the probe exits 1 s after it) | 5.3 s | `Container Stopped with Exit Code: 0` |
+| 1 | 13.5 s | 14.6 s | `Container Stopped with Exit Code: 1` |
+
+So any exit status ends the VM, and the status is in the reason. The delay between the process exit and the state change was 3 s in one run and 12 s in the other.
+
+During an image build, with the process exiting 5 s after start and `/ready` still answering 503, both statuses 0 and 3 failed the build: image state `CREATE_FAILED`, version state `FAILED`, reason `MicroVM terminated during the ready lifecycle hook. Please check your CloudWatch logs for failure reason.` for both Graviton builds. The image state changed about 10 s after the exit for status 0 and about 20 s after for status 3 (process exit and `updatedAt` compared). The probe's own log lines (start, listening, exiting with status N) are in the build's log stream, so a failed build can be diagnosed from them.
+
+### T12: slow resume hook. Pass, with a result that differs from the AWS guide.
+One VM, auto-resume on, `resumeTimeoutInSeconds` 60. The probe's resume hook was delayed by D ms, the VM suspended and resumed through the API:
+
+| D | State during the hook | RUNNING seen after the resume call |
+|---|---|---|
+| 0 | none seen | 0.6 s |
+| 1 s | `PENDING` | 1.7 s |
+| 10 s | `PENDING` | 10.9 s |
+| 50 s | `PENDING` | 50.9 s |
+| 70 s (over the limit) | `PENDING` | never: `TERMINATED` at 61.2 s with `Resume lifecycle hook timed out. Please check your hook endpoint and application logs for more details.` |
+
+- The resume hook call reached the probe about 0.22 s after the API call, so RUNNING came about D plus 0.9 s after it.
+- The AWS guide says the VM stays `SUSPENDED` while `/resume` runs. Here the API showed `PENDING`.
+- After RUNNING, the first request took 20 to 40 ms.
+- **Auto-resume with a 10 s hook delay:** a request to a suspended VM returned 200 in 0.57 s while the state was still `PENDING`. So after an auto-resume the platform forwarded the request before the resume hook finished. One run, and only `/healthz`. Meaning for the design: `lmv-init` may receive requests while its `/resume` handler is still running, so per-VM work that requests depend on (reseeding) must happen first and quickly in that handler.
+- Suspend: `SUSPENDED` seen 1.1 s after `suspend-microvm` (1 s polling). That is the first number for T11's latency.
+
+### T18: logs. Partial.
+The probe's stdout and stderr lines reach CloudWatch in `/aws/lambda-microvms/<image>`, one stream per build named `<version>/<buildId>`, with timestamps. Not checked: logs of a running VM (as opposed to a build).
+
+### T14: BuildKit. Hint only.
+The image build's own log stream is BuildKit output (`#5 [1/2] FROM ...@sha256:...`, `#6 [2/2] COPY lmv-probe ...`, `exporting to image`), and it resolved the base image to a digest and pulled 40 MB in 0.3 s. That suggests multi-stage `COPY --from` and `COPY --chmod` work, but I did not test either.
+
+### T10: idle timer. Not run.
+The first attempt used a loop that never ended for the scenario that polls from outside, so the driver ran into the 15 minute tool limit and produced no result. No VM was left running. The loop is fixed (`deadline` instead of a window measured from the last outside request). Rerun pending. The idle policy's minimum `maxIdleDurationSeconds` is 60 (rejected below that, and the minimum is enforced by the CLI's validation).
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
-3. T9, T10, T12 (exit behavior, idle timer, a slow `/resume`).
+3. T10 (idle timer), after the driver fix.
 4. T13 from inside the guest, which needs the shell or an exec route.
 5. T23 with a VPC connector and a peer host.
 6. Timing of suspend, resume and run, measured in the driver.

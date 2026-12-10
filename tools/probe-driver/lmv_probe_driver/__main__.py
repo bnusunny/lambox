@@ -103,6 +103,24 @@ def _cmd_seen(args) -> int:
     return 0
 
 
+def _cmd_lifecycle(args) -> int:
+    import boto3
+
+    from . import lifecycle
+
+    session = boto3.Session(profile_name=args.profile, region_name=args.region)
+    client = session.client("lambda-microvms")
+    image = lifecycle.image_arn(client, args.region, args.image)
+    if args.test == "t9":
+        result = lifecycle.t9_exit(client, args.region, image)
+    elif args.test == "t10":
+        result = lifecycle.t10_idle(args.region, args.profile, image, window=args.window)
+    else:
+        result = lifecycle.t12_resume(client, args.region, image)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
 def _add_target_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--url", help="base URL of a probe, for example http://127.0.0.1:9100")
     p.add_argument("--header", action="append", help="extra header NAME=VALUE (repeatable)")
@@ -136,6 +154,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--since", type=int, default=0)
     p.add_argument("--hooks-only", action="store_true")
     p.set_defaults(fn=_cmd_seen)
+
+    p = sub.add_parser("lifecycle", help="start MicroVMs and run T9, T10 or T12 (costs money)")
+    p.add_argument("test", choices=["t9", "t10", "t12"])
+    p.add_argument("--image", required=True, help="probe image name or ARN")
+    p.add_argument("--region", required=True)
+    p.add_argument("--profile")
+    p.add_argument("--window", type=float, default=240.0, help="T10: seconds to watch each VM")
+    p.set_defaults(fn=_cmd_lifecycle)
 
     args = parser.parse_args(argv)
     if args.command in ("check", "state", "seen") and not (args.url or args.microvm_id):

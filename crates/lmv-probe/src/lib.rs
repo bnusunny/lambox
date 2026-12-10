@@ -194,7 +194,7 @@ impl Probe {
         self.bump(kind);
     }
 
-    fn bump(&self, counter: &str) {
+    pub fn bump(&self, counter: &str) {
         *self
             .counters
             .lock()
@@ -225,6 +225,8 @@ pub fn router(probe: Shared) -> Router {
         .route("/_probe/state", get(state))
         .route("/_probe/hooks/{hook}", put(set_hook))
         .route("/_probe/exit", post(exit))
+        .route("/_probe/busy", post(busy))
+        .route("/_probe/selfcall", post(selfcall))
         .route("/echo/headers", get(echo_headers))
         .route("/echo/upload", put(upload).post(upload))
         .route("/echo/download", get(download))
@@ -366,6 +368,95 @@ async fn set_hook(
 struct ExitQuery {
     code: Option<i32>,
     after_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct BusyQuery {
+    secs: Option<u64>,
+    threads: Option<usize>,
+}
+
+/// Keep `threads` CPU cores busy for `secs` seconds from inside the guest, with no traffic.
+/// For the idle-timer test (T10): does guest work keep a VM awake?
+async fn busy(
+    State(probe): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<BusyQuery>,
+) -> StatusCode {
+    let secs = q.secs.unwrap_or(60).min(3600);
+    let threads = q.threads.unwrap_or(1).clamp(1, 16);
+    probe.record(
+        "busy",
+        "/_probe/busy",
+        "POST",
+        peer,
+        &headers,
+        b"",
+        format!("{threads} thread(s) for {secs} s"),
+    );
+    for _ in 0..threads {
+        tokio::task::spawn_blocking(move || {
+            let end = Instant::now() + Duration::from_secs(secs);
+            let mut x: u64 = 1;
+            while Instant::now() < end {
+                for _ in 0..100_000 {
+                    x = std::hint::black_box(x.wrapping_mul(6364136223846793005).wrapping_add(1));
+                }
+            }
+        });
+    }
+    StatusCode::ACCEPTED
+}
+
+#[derive(Deserialize)]
+struct SelfcallQuery {
+    every_ms: Option<u64>,
+    count: Option<u64>,
+}
+
+/// Make `count` requests to this probe's own first port, from inside the guest, one every
+/// `every_ms`. For the idle-timer test (T10): does traffic that never leaves the guest keep
+/// a VM awake? Completed calls are counted under `selfcall` in `/_probe/seen`.
+async fn selfcall(
+    State(probe): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(q): Query<SelfcallQuery>,
+) -> StatusCode {
+    let every = Duration::from_millis(q.every_ms.unwrap_or(5000).max(10));
+    let count = q.count.unwrap_or(60).min(100_000);
+    let Some(port) = probe.ports.first().copied() else {
+        return StatusCode::SERVICE_UNAVAILABLE;
+    };
+    probe.record(
+        "selfcall_start",
+        "/_probe/selfcall",
+        "POST",
+        peer,
+        &headers,
+        b"",
+        format!(
+            "{count} calls to 127.0.0.1:{port} every {} ms",
+            every.as_millis()
+        ),
+    );
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        for _ in 0..count {
+            tokio::time::sleep(every).await;
+            if let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", port)).await {
+                let request =
+                    b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+                if stream.write_all(request).await.is_ok() {
+                    let mut sink = Vec::new();
+                    let _ = stream.read_to_end(&mut sink).await;
+                    probe.bump("selfcall");
+                }
+            }
+        }
+    });
+    StatusCode::ACCEPTED
 }
 
 async fn exit(
