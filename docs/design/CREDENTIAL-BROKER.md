@@ -206,7 +206,7 @@ What exists now, narrower than §5's full declaration: a session has a user and 
 - **Audit:** lines on stderr in the runtime log, for example `session s-agent aws credentials for <role> as lmv-s-agent, until <time>` and `session s-agent aws credentials refused: pid 105 is in /lmv/s-wide, not the session's cgroup`. No values.
 - **Build:** `lmv-init` now links the AWS SDK and rustls with aws-lc-rs, which compiles C. `image/probe/build-init.sh` therefore builds with `cargo zigbuild` (zig as the musl C cross compiler). The static aarch64 binary grew from 2.1 MB to 9.6 MB.
 
-Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The credential broker's AWS credentials".
+Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The credential broker's AWS credentials". Renewal (`tools/e2e/renewal_probe.py`): a 900-second session was renewed every 10 minutes for 52 minutes, across a rotation of the execution role's own key, with no failed request; see "Credential renewal over 52 minutes".
 
 ## 15. Per-session git credentials as built (step 3)
 

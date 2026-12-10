@@ -259,6 +259,13 @@ IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGR
 
 SDK finding, not platform: websockets before 14.1 drops frames that are still buffered when the daemon closes an exec stream. With websockets 13.0 and 14.0, a replay read through `asyncio.wait_for` returned the stdout frame and then the close, with no stderr and no exit event; 14.1 and later return all three. The 14.1 changelog lists the fix for both the asyncio and the threading clients, so the sync SDK was exposed too; its test passed on 13.0 by timing. The SDK now requires websockets 14.2, which also stops `close()` from blocking when the network is gone. The floor check also found that `requires-python = ">=3.9"` was wrong: boto3 1.43.35 needs Python 3.10.
 
+## Credential renewal over 52 minutes: 2026-12-10. Pass.
+`tools/e2e/renewal_probe.py lmv-broker-claude-arm64 --minutes 52`, one privileged VM with one session whose `aws` has `duration_seconds: 900`. Every 60 s for 52 polls it read the session's credentials from the endpoint, as an SDK does, and the execution role's from the metadata service. No poll failed.
+
+- **Session credentials:** six, each with a new key and an expiry 15 minutes after its mint: 17:14:41, 17:24:43, 17:34:45, 17:44:47, 17:54:49, 18:04:52. Each was replaced on the first request with under 5 minutes left (4 m 58 s), so a client never saw one within 5 minutes of expiry. With the default 3600 s this is one mint every 55 minutes.
+- **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
+- **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
+
 ## The credential broker's git credentials: 2026-12-10. Pass.
 `tools/e2e/git_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may now invoke the stub vendor `lmv-probe-git-vendor` (`image/probe/iam/create-git-vendor.sh`). The stub mints random tokens that live 7 minutes and refuses any `*/denied` repository. Four sessions ran for the user `agent`: `s-git` (github.com, `org/app` and `org/tools`), `s-other` (`org/lib`), `s-denied` (`org/denied`) and `s-plain` (no git).
 
@@ -287,7 +294,7 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
   - root: "the connection belongs to uid 0, not the session's 1000";
   - another user, who could not read the file: "no session has this token".
 - **Claude Code** 2.1.341 ran in `s-agent` with only its Bedrock settings in the request's environment. Its AWS SDK found the endpoint on its own, and it returned `832040` in 3 turns (19.8 s, $0.02 at list price).
-- **Resume:** after a suspend and resume, the endpoint served new credentials (a different key id, a later expiry): the `/resume` reset works. Renewal near expiry was not observed (it needs a VM kept for 55 minutes).
+- **Resume:** after a suspend and resume, the endpoint served new credentials (a different key id, a later expiry): the `/resume` reset works. Renewal near expiry was observed later, in "Credential renewal over 52 minutes".
 - **Delete:** after `DELETE`, the token is refused and its file is gone.
 - **Runtime log:** it has each mint and each refusal, and no credential value.
 - **CloudTrail:**
