@@ -51,10 +51,29 @@ lmv terminate "$id"
 
 Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it: the CLI mints a token for the daemon's port (9100) through the platform endpoint, and the daemon has no token of its own. So the commands work on any VM whose image runs `lmv-init`, from any machine, whoever started it. Inside the VM the daemon serves root and refuses unprivileged processes (403 `E_FORBIDDEN_PEER`), so it is never a way to gain root there. `lmv exec` reconnects its output stream when a suspend and resume drops it, from the last byte it received. Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB (`docs/design/PLATFORM-FINDINGS.md`).
 
+## A coding agent on a task: `lmv agent run`
+
+One command starts a VM, runs Claude Code on Bedrock on a task in a fenced session, streams what it does, and terminates the VM:
+
+```sh
+lmv agent run my-agent-image \
+  --repo OWNER/NAME --git-vendor my-github-vendor \
+  --execution-role arn:aws:iam::123456789012:role/my-exec-role \
+  --session-role arn:aws:iam::123456789012:role/my-agent-role \
+  --allow registry.npmjs.org \
+  --task "Fix the failing test in sdks/node and explain the cause"
+```
+
+- The image needs `lmv-init`, Claude Code and git, and `additionalOsCapabilities: ["ALL"]` (see `image/probe/variants/agent`).
+- The agent's AWS calls use `--session-role`, narrowed to Bedrock `InvokeModel` (or `--session-policy`). Its git token comes from the `--git-vendor` Lambda function and covers `--repo` only. The VM's execution role must be allowed to assume the one and invoke the other.
+- Network: Bedrock in the region, github.com with `--repo`, and each `--allow` (`egress: allow`, `docs/design/CREDENTIAL-BROKER.md` §16). `--egress open` lifts the list; the metadata service stays refused.
+- The agent works on a new branch (`--branch`, default `lmv/agent-<id>`). At the end its changes are saved as a patch here (apply with `git am`), or with `--push` committed and pushed to that branch, with a link to open a pull request. `--keep` leaves the VM running.
+- `LMV_EXECUTION_ROLE`, `LMV_SESSION_ROLE` and `LMV_GIT_VENDOR` can stand in for the flags. `--json` prints Claude Code's own `stream-json` lines and a final `{"event":"agent", ...}`.
+
 ## Status notes
 
 - License: Apache-2.0, see [`LICENSE`](LICENSE).
-- `unsafe_code` is forbidden workspace-wide, `lmv-init` included: its system calls go through `rustix`.
+- `unsafe_code` is forbidden workspace-wide except in `lmv-bpf`, which holds the `bpf(2)` calls for session fences; `lmv-init`'s other system calls go through `rustix`.
 - The CI workflow uses a tag-pinned `actions/checkout`. Pin it by commit before the repository becomes public.
 
 ## Schemas and conformance vectors

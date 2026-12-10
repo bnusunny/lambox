@@ -13,7 +13,8 @@ use bytes::Bytes;
 use futures_util::{SinkExt, Stream, StreamExt, TryStreamExt};
 use lambda_microvm_proto::{
     ApiError, DaemonState, ExecInfo, ExecList, ExecResult, ExecSignalRequest, ExecStartRequest,
-    FsStat, FsTarResult, FsWriteResult, Health, PROTO_HEADER, PROTO_VERSION,
+    FsStat, FsTarResult, FsWriteResult, Health, PROTO_HEADER, PROTO_VERSION, SessionInfo,
+    SessionList, SessionSpec,
 };
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -268,6 +269,44 @@ impl Daemon {
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
+    }
+
+    // ----------------------------------------------------------------------- sessions
+
+    /// Create a session (or get the same one again): a cgroup with a network fence and a
+    /// non-root user, for an agent's execs (`PUT /v1/sessions/{id}`). Fails with
+    /// `E_SESSION_UNFENCED` on a VM that cannot fence one.
+    pub async fn session_put(&self, id: &str, spec: &SessionSpec) -> Result<SessionInfo> {
+        let body = serde_json::to_vec(spec).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.json(
+            Method::PUT,
+            &format!("/v1/sessions/{}", encode(id)),
+            Some(body),
+        )
+        .await
+    }
+
+    pub async fn session_get(&self, id: &str) -> Result<SessionInfo> {
+        self.json(Method::GET, &format!("/v1/sessions/{}", encode(id)), None)
+            .await
+    }
+
+    pub async fn session_list(&self) -> Result<Vec<SessionInfo>> {
+        Ok(self
+            .json::<SessionList>(Method::GET, "/v1/sessions", None)
+            .await?
+            .sessions)
+    }
+
+    /// End a session: its processes are killed and its credentials stop working.
+    pub async fn session_delete(&self, id: &str) -> Result<()> {
+        self.retrying(
+            Method::DELETE,
+            &format!("/v1/sessions/{}", encode(id)),
+            None,
+        )
+        .await
+        .map(|_| ())
     }
 
     // --------------------------------------------------------------------------- exec

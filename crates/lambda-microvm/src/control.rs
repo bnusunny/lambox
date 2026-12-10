@@ -20,6 +20,9 @@ pub struct RunOptions {
     pub max_duration_seconds: i32,
     /// Network connector ARNs for the VM's outbound traffic. Empty: the platform's default.
     pub egress_connectors: Vec<String>,
+    /// The IAM role the VM runs as. Its credentials reach the guest through the metadata
+    /// service; without one the VM has no AWS access.
+    pub execution_role: Option<String>,
 }
 
 impl RunOptions {
@@ -32,6 +35,7 @@ impl RunOptions {
             auto_resume: true,
             max_duration_seconds: 3600,
             egress_connectors: Vec::new(),
+            execution_role: None,
         }
     }
 }
@@ -154,6 +158,7 @@ impl Microvms {
             .idle_policy(idle)
             .maximum_duration_in_seconds(options.max_duration_seconds)
             .set_run_hook_payload(options.app_payload.clone())
+            .set_execution_role_arn(options.execution_role.clone())
             .send()
             .await
             .map_err(aws)?;

@@ -157,7 +157,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail. **Built** (§14).
 3. The git helper and a GitHub token vendor. **Built** (§15): a session cloned, committed and pushed to a private repository with a GitHub App token, and a push to another repository was refused.
 4. Address-based egress for sessions, then the DNS-based allow list. **Built** together as `egress: allow` (§16).
-5. `lmv agent run`: a CLI command that starts a session and an agent in one step.
+5. `lmv agent run`: a CLI command that starts a session and an agent in one step. **Built** (`crates/lmv/src/agent.rs`, README): Claude Code on Bedrock, egress `allow` by default, the repository cloned on a new branch, the result as a patch or (`--push`) a pushed branch. The push path has not been run live yet.
 
 ## 13. Sessions as built (step 1)
 

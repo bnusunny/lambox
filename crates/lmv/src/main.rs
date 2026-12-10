@@ -9,6 +9,7 @@
 //! region, profile, output mode and `run` defaults from the context, and `run` can pick the
 //! image from the template's `microvm_images`. A flag typed on the command line always wins.
 
+mod agent;
 mod cp;
 mod exec;
 mod forward;
@@ -140,8 +141,19 @@ enum Command {
         /// `[LOCAL:]REMOTE`, for example `5432` or `15432:5432`. LOCAL 0 picks a free port.
         ports: String,
     },
+    /// Run a coding agent on a task in a fresh MicroVM.
+    #[command(subcommand)]
+    Agent(AgentCommand),
     /// Print the plugin manifest SAM CLI reads before it launches this binary.
     PluginManifest,
+}
+
+#[derive(Debug, Subcommand)]
+enum AgentCommand {
+    /// Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the
+    /// repository cloned when --repo is given), stream what it does, then push its branch or
+    /// save its changes as a patch, and terminate the VM.
+    Run(Box<agent::AgentRunArgs>),
 }
 
 /// The manifest, with the `microvm` mount's help taken from this command line, so the two
@@ -531,6 +543,21 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 ));
             }
         },
+        Command::Agent(AgentCommand::Run(args)) => {
+            let outcome = agent::run(&control(s).await?, *args, s.json).await?;
+            if s.json {
+                let line = serde_json::json!({
+                    "event": "agent",
+                    "microvmId": outcome.microvm_id,
+                    "ok": outcome.ok,
+                    "branch": outcome.branch,
+                    "pushed": outcome.pushed,
+                    "patch": outcome.patch,
+                });
+                println!("{line}");
+            }
+            return Ok(if outcome.ok { 0 } else { 1 });
+        }
         Command::PortForward { id, ports } => {
             let (local, remote) = forward::parse(&ports)?;
             forward::run(daemon_for(s, &id).await?, local, remote).await?;

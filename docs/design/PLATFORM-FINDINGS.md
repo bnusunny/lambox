@@ -266,6 +266,14 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## `lmv agent run`: 2026-12-10. Pass (patch mode).
+`lmv agent run lmv-broker-egress2-arm64 --repo bnusunny/lmv --git-vendor lmv-probe-github-vendor` with `lmv-probe-exec-role` and `lmv-probe-session-role`, and a task to write a three-bullet summary of `egress.rs` to a new file.
+
+- The VM started, and the session (`egress: allow` with `bedrock-runtime.us-west-2.amazonaws.com:443` and `github.com:443`, Bedrock-only session policy, `contents: read` git token) was ready 3 s after `RunMicrovm` returned.
+- The repository was cloned onto `lmv/agent-5bb53452`. Claude Code read `egress.rs`, listed `docs/`, and wrote `docs/AGENT_DEMO.md`: 4 turns, 16 s, $0.15 at list price.
+- The changes came back as a 1.8 KB patch, which `git apply --check` accepts on `main`. The VM was terminated. Exit status 0.
+- `--push` was not run here: Kiro Crew's policy does not let the agent run a program that pushes. It uses the same `contents: write` path as `git_push_probe.py`.
+
 ## Allow-list egress: 2026-12-10. Pass.
 `tools/e2e/egress_probe.py lmv-broker-egress2-arm64`, one privileged VM, one session `s-allow` (user `agent`) with `egress: allow` and `["github.com", "*.amazonaws.com:443", "1.1.1.1:443"]`, plus the Bedrock-only session role. 23 of 23 checks passed on the second run.
 
