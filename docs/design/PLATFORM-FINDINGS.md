@@ -266,6 +266,14 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## Codex CLI on Bedrock: 2026-12-10. Pass.
+`tools/e2e/codex_probe.py lmv-broker-egress2-arm64`, one privileged VM. Codex was installed from npm as root (`@openai/codex`, codex-cli 0.176.0, 10 to 18 s). Then `codex exec` ran in a session `s-codex` (user `agent`) whose only network was `bedrock-runtime.us-west-2.amazonaws.com:443`, with the Bedrock-only session policy and `~/.codex/config.toml` naming the `amazon-bedrock-runtime` provider and `us.openai.gpt-6-astra`. 4 of 4 checks passed on the second run.
+
+- **Credentials:** the session had no `auth.json`, no OpenAI or Codex key and no AWS key. Codex signed with the broker's container credentials: Bedrock named the caller `assumed-role/lmv-probe-session-role/lmv-s-codex`.
+- **First run:** 401 from `/openai/v1/responses`: the role was not allowed `bedrock:InvokeModel` on `arn:aws:bedrock:us-west-2:048972532408:project/default`. Adding that resource to the session role's `lmv-probe-bedrock-openai` policy (`image/probe/iam/session-role-openai-policy.json`) fixed it.
+- **Second run:** Codex wrote `fib.js`, ran it and answered `832040` in 5 s, 10,303 tokens.
+- **Other traffic:** Codex also tried `chatgpt.com`, `ab.chatgpt.com`, `api.github.com` and `github.com`; the allow list refused them, and the task did not need them.
+
 ## `lmv agent run`: 2026-12-10. Pass (patch mode).
 `lmv agent run lmv-broker-egress2-arm64 --repo bnusunny/lmv --git-vendor lmv-probe-github-vendor` with `lmv-probe-exec-role` and `lmv-probe-session-role`, and a task to write a three-bullet summary of `egress.rs` to a new file.
 

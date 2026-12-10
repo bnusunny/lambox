@@ -1,0 +1,16 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokeOpenAiModelsForCodex",
+      "Effect": "Allow",
+      "Action": ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+      "Resource": [
+        "arn:aws:bedrock:us-west-2:048972532408:inference-profile/us.openai.*",
+        "arn:aws:bedrock:us-west-2:048972532408:inference-profile/global.openai.*",
+        "arn:aws:bedrock:*::foundation-model/openai.*",
+        "arn:aws:bedrock:us-west-2:048972532408:project/default"
+      ]
+    }
+  ]
+}

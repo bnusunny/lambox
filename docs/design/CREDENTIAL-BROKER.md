@@ -147,7 +147,7 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 
 1. The token vendor for GitHub: which repositories and permissions a session may request. The test deployment lets any session ask for any repository the App is installed on, with any permission the App has; a production vendor needs a policy of its own (per tenant, per execution role). The App's private key lives in Secrets Manager, readable by the vendor's role only (§15).
 2. The DNS-based egress allow list (§16): addresses learned from DNS stay allowed for the session's life. Whether to expire them with the record's TTL, and how that behaves for CDN-hosted names whose addresses change under long-lived connections, is not measured.
-3. How Codex CLI and Kiro CLI authenticate in a VM: Bedrock or another AWS-signed provider, a headless token, or neither.
+3. How Codex CLI and Kiro CLI authenticate in a VM. Answered (§17): Codex on Bedrock with only the broker's credentials (measured); Kiro CLI only with a per-user `KIRO_API_KEY` or a person-approved login (documentation).
 4. Whether `SourceIdentity` and session tags are enough for per-session cost attribution of Bedrock usage, or a role per tenant is needed.
 5. Whether to serve the AWS endpoint over the unix socket as well, for agents whose SDK supports it.
 
@@ -238,3 +238,11 @@ Live (`tools/e2e/git_probe.py`, 20 of 20, stub vendor; `tools/e2e/git_push_probe
 - **Lifetime:** addresses learned from DNS stay in the map for the session's life (open point 2). `DELETE` stops the resolver; the cgroup and its programs go with the session.
 
 Live (`tools/e2e/egress_probe.py`, 23 of 23): see `PLATFORM-FINDINGS.md`, "Allow-list egress".
+
+## 17. Other agents: Codex CLI and Kiro CLI (open point 3)
+
+- **Codex CLI works with only the broker's credentials.** Its built-in `amazon-bedrock-runtime` provider calls Bedrock's OpenAI-compatible Responses API (`https://bedrock-runtime.<region>.amazonaws.com/openai/v1`), and signs with the AWS SDK credential chain, which finds the session's container-credentials endpoint. Configuration is one file, `~/.codex/config.toml`: `model_provider = "amazon-bedrock-runtime"`, `model = "us.openai.gpt-6-astra"` (any `us.`/`global.openai.*` profile), `web_search = "disabled"`. No OpenAI login, no API key. `AWS_BEARER_TOKEN_BEDROCK` must stay unset, because it takes precedence over the chain. Run headless with `codex exec --skip-git-repo-check --sandbox danger-full-access "<task>"` (the session is the sandbox).
+  - IAM: `bedrock:InvokeModel*` on the OpenAI inference profiles and foundation models, and on `arn:aws:bedrock:<region>:<account>:project/default`, which the Responses endpoint also checks (measured: a 401 without it).
+  - Measured live: see `PLATFORM-FINDINGS.md`, "Codex CLI on Bedrock".
+- **Kiro CLI cannot use the broker's AWS credentials.** Its models run in Kiro's own account and are billed in Kiro credits; there is no Bedrock or custom-provider setting (kiro.dev/docs/models). Headless use needs either a device-code login that a person approves, or `KIRO_API_KEY` from a paid plan (kiro.dev/docs/getting-started/authentication, kiro.dev/docs/cli/headless). Brokering it means vending that key per session as a secret, with no per-session identity: one user's key and credits. Not tested live.
+- Sources and details: the research notes behind this section were taken 2026-12-10 from the Codex and Kiro documentation; the Codex half is confirmed by the probe, the Kiro half is documentation only.
