@@ -14,6 +14,9 @@ account=$(aws sts get-caller-identity --query Account --output text)
 bucket=${LMV_PROBE_BUCKET:-lmv-probe-$account-$region}
 role=arn:aws:iam::$account:role/lmv-probe-build-role
 name=${2:-lmv-probe-$arch}
+# The zip in the bucket. Variants are made by build-variants.sh, for example
+# LMV_PROBE_ZIP=copyfrom-arm64.zip
+zip=${LMV_PROBE_ZIP:-probe-$arch.zip}
 # Environment variables baked into the image, as a JSON object. For example the open-bind
 # variant of T23: LMV_PROBE_IMAGE_ENV='{"LMV_PROBE_BIND":"0.0.0.0"}'
 image_env=${LMV_PROBE_IMAGE_ENV:-"{}"}
@@ -26,7 +29,7 @@ cat >"$input" <<JSON
   "name": "$name",
   "baseImageArn": "arn:aws:lambda:$region:aws:microvm-image:al2023-1",
   "buildRoleArn": "$role",
-  "codeArtifact": { "uri": "s3://$bucket/probe/probe-$arch.zip" },
+  "codeArtifact": { "uri": "s3://$bucket/probe/$zip" },
   "cpuConfigurations": [{ "architecture": "$cpu" }],
   "resources": [{ "minimumMemoryInMiB": 512 }],
   "hooks": {

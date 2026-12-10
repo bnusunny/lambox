@@ -1,0 +1,10 @@
+# T14 and T15: does `COPY --from=<image>` work in a MicroVM image build, and which manifest of
+# a multi-architecture image does it take? The probe reports the architecture of the copied
+# file at /_probe/stat?path=/usr/local/bin/busybox-copied, and the mode of its own file.
+FROM public.ecr.aws/lambda/microvms:al2023-minimal
+
+COPY --from=public.ecr.aws/docker/library/busybox:latest /bin/busybox /usr/local/bin/busybox-copied
+COPY --chmod=0750 lmv-probe /usr/local/bin/lmv-probe
+
+ENTRYPOINT ["/usr/local/bin/lmv-probe", "--"]
+CMD ["cmd-arg-1", "cmd-arg-2"]

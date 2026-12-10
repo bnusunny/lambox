@@ -225,6 +225,7 @@ pub fn router(probe: Shared) -> Router {
         .route("/_probe/state", get(state))
         .route("/_probe/hooks/{hook}", put(set_hook))
         .route("/_probe/exit", post(exit))
+        .route("/_probe/stat", get(stat))
         .route("/_probe/busy", post(busy))
         .route("/_probe/selfcall", post(selfcall))
         .route("/echo/headers", get(echo_headers))
@@ -338,6 +339,7 @@ fn parent_pid() -> Option<u32> {
 async fn state(State(probe): State<Shared>) -> Json<Value> {
     Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
+        "arch": std::env::consts::ARCH,
         "pid": std::process::id(),
         "ppid": parent_pid(),
         "nspid": nspid(),
@@ -368,6 +370,55 @@ async fn set_hook(
 struct ExitQuery {
     code: Option<i32>,
     after_ms: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct StatQuery {
+    path: String,
+}
+
+/// The machine type in an ELF header (`e_machine`): 0xB7 is aarch64, 0x3E is x86_64.
+pub fn elf_machine(header: &[u8]) -> Option<u16> {
+    if header.len() < 20 || &header[..4] != b"\x7fELF" {
+        return None;
+    }
+    // Byte 5 is the data encoding: 1 little endian, 2 big endian.
+    let bytes = [header[18], header[19]];
+    Some(if header[5] == 2 {
+        u16::from_be_bytes(bytes)
+    } else {
+        u16::from_le_bytes(bytes)
+    })
+}
+
+/// Say whether a path exists in the guest and, for an ELF file, which architecture it is for.
+/// For the image-build tests (T14, T15): did a `COPY --from` land, and which manifest of a
+/// multi-architecture base image did the build pick.
+async fn stat(Query(q): Query<StatQuery>) -> Json<Value> {
+    use std::io::Read;
+    let Ok(meta) = std::fs::metadata(&q.path) else {
+        return Json(json!({ "path": q.path, "exists": false }));
+    };
+    let mut header = [0u8; 32];
+    let read = std::fs::File::open(&q.path)
+        .and_then(|mut f| f.read(&mut header))
+        .unwrap_or(0);
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::PermissionsExt;
+        Some(format!("{:o}", meta.permissions().mode() & 0o7777))
+    };
+    #[cfg(not(unix))]
+    let mode: Option<String> = None;
+    Json(json!({
+        "path": q.path,
+        "exists": true,
+        "is_file": meta.is_file(),
+        "is_dir": meta.is_dir(),
+        "size": meta.len(),
+        "mode": mode,
+        "elf_machine": elf_machine(&header[..read]),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -853,6 +904,23 @@ mod tests {
         let sample = "Main:\n  +-- 10.1.2.0/24 2 0 2\n     |-- 10.1.2.0\n        /32 link BROADCAST\n     |-- 10.1.2.7\n        /32 host LOCAL\n     |-- 10.1.2.255\n        /32 link BROADCAST\n  +-- 127.0.0.0/8 2 0 2\n     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 127.0.0.1\n        /32 host LOCAL\n";
         assert_eq!(parse_fib_trie(sample), ["10.1.2.7", "127.0.0.1"]);
         assert!(parse_fib_trie("").is_empty());
+    }
+
+    #[test]
+    fn elf_machine_reads_the_architecture_from_the_header() {
+        let mut header = [0u8; 20];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[5] = 1;
+        header[18] = 0xB7;
+        assert_eq!(elf_machine(&header), Some(0xB7));
+        header[18] = 0x3E;
+        assert_eq!(elf_machine(&header), Some(0x3E));
+        header[5] = 2;
+        header[18] = 0x00;
+        header[19] = 0xB7;
+        assert_eq!(elf_machine(&header), Some(0xB7));
+        assert_eq!(elf_machine(b"#!/bin/sh\n and some more text"), None);
+        assert_eq!(elf_machine(b"\x7fELF"), None);
     }
 
     #[test]

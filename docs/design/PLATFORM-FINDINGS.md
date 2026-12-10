@@ -123,16 +123,33 @@ One VM, auto-resume on, `resumeTimeoutInSeconds` 60. The probe's resume hook was
 ### T18: logs. Partial.
 The probe's stdout and stderr lines reach CloudWatch in `/aws/lambda-microvms/<image>`, one stream per build named `<version>/<buildId>`, with timestamps. Not checked: logs of a running VM (as opposed to a build).
 
-### T14: BuildKit. Hint only.
-The image build's own log stream is BuildKit output (`#5 [1/2] FROM ...@sha256:...`, `#6 [2/2] COPY lmv-probe ...`, `exporting to image`), and it resolved the base image to a digest and pulled 40 MB in 0.3 s. That suggests multi-stage `COPY --from` and `COPY --chmod` work, but I did not test either.
+### T10: idle timer. Pass.
+Four VMs, idle policy `maxIdleDurationSeconds` 60, 240 s window, one VM per scenario.
 
-### T10: idle timer. Not run.
-The first attempt used a loop that never ended for the scenario that polls from outside, so the driver ran into the 15 minute tool limit and produced no result. No VM was left running. The loop is fixed (`deadline` instead of a window measured from the last outside request). Rerun pending. The idle policy's minimum `maxIdleDurationSeconds` is 60 (rejected below that, and the minimum is enforced by the CLI's validation).
+| Scenario | Outside requests | Result |
+|---|---|---|
+| quiet | 1 | `SUSPENDED` at 74 s |
+| guest busy, nothing outside | 1 | `SUSPENDED` at 65 s |
+| requests from the guest to its own port | 1 | `SUSPENDED` at 63 s |
+| a request from outside every few seconds | 15 | `RUNNING` for the whole window |
+
+Guest CPU work and loopback calls do not reset the idle timer. Outside requests do. Suspension came 3 to 14 s after the 60 s limit. Consequence: `keepalive` must send requests through the platform endpoint, and a long job in the guest needs an outside request or a longer idle policy.
+
+### T14: `COPY --from` and `COPY --chmod`. Pass.
+An image built `FROM public.ecr.aws/lambda/microvms:al2023-minimal` with `COPY --from=public.ecr.aws/docker/library/busybox:latest /bin/busybox ...` and `COPY --chmod=0750 lmv-probe ...` built on both architectures. In the running VM the copied file was an ELF of the right architecture (mode 755) and the probe file had mode 750. So customers can copy `lmv-init` into their own image from our published image.
+
+### T15: architecture. Pass, with one gap.
+- A multi-arch tag (`busybox:latest`) resolved to the manifest of the build's CPU configuration: `elf_machine` 183 (aarch64) on `ARM_64` and 62 (x86_64) on `X86_64`, and the probe's `arch` agreed.
+- `X86_64` images build and run with the Lambda base image used here.
+- A base that is not the Lambda one (`FROM busybox`) builds and runs on both architectures. Not tested: a glibc distribution base (for example `python:3.12-slim`).
+
+### T16: registry pulls. Partly done.
+Four builds started together from the public Lambda base image all reached `CREATED`, as did the eight variant builds started in one batch. Not tested: zstd layers and a private ECR repository. Both need ECR permissions on the build role, which is an IAM change for the account owner.
 
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.
-3. T10 (idle timer), after the driver fix.
+3. T16 zstd and private ECR, after the build role gains ECR permissions.
 4. T13 from inside the guest, which needs the shell or an exec route.
 5. T23 with a VPC connector and a peer host.
 6. Timing of suspend, resume and run, measured in the driver.

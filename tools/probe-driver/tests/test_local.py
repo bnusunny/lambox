@@ -166,3 +166,19 @@ def test_the_probe_can_exit_on_its_own_from_the_environment(tmp_path):
     env = {**os.environ, "LMV_PROBE_EXIT_AFTER_MS": "300", "LMV_PROBE_EXIT_CODE": "3"}
     proc = subprocess.Popen([probe_binary(), "--port", "0"], env=env, stdout=subprocess.PIPE, text=True)
     assert proc.wait(timeout=10) == 3
+
+
+def test_stat_reports_a_file_and_its_elf_architecture(probe):
+    import os
+
+    state = json.loads(call(probe.url + "/_probe/state")[1])
+    binary = state["argv"][0] if os.path.isabs(state["argv"][0]) else os.path.abspath(state["argv"][0])
+    info = json.loads(call(probe.url + "/_probe/stat?path=" + binary)[1])
+    assert info["exists"] and info["is_file"] and info["size"] > 0
+    assert info["elf_machine"] in (0x3E, 0xB7)  # x86_64 or aarch64, matching this host
+    assert state["arch"] in ("x86_64", "aarch64")
+
+
+def test_stat_reports_a_missing_path(probe):
+    info = json.loads(call(probe.url + "/_probe/stat?path=/definitely/not/here")[1])
+    assert info == {"path": "/definitely/not/here", "exists": False}
