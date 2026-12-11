@@ -128,6 +128,12 @@ pub struct AgentRunArgs {
     /// `contents: write`; otherwise read only, and the changes are saved as a patch.
     #[arg(long)]
     pub push: bool,
+    /// Push the branch and open a pull request against the repository's default branch, with
+    /// the task and the agent's summary as its description. The session's token gets
+    /// `pull_requests: write` too, so the GitHub App behind --git-vendor needs that permission;
+    /// the pull request is opened by the App.
+    #[arg(long, conflicts_with = "patch")]
+    pub pr: bool,
     /// Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`,
     /// for example `./lmv-agent-5bb53452.patch`.
     #[arg(long, value_name = "FILE", conflicts_with = "push")]
@@ -272,15 +278,22 @@ pub fn session_spec(a: &AgentRunArgs, region: &str, policy: String) -> SessionSp
     if a.repo.is_some() {
         allow.push("github.com:443".into());
     }
+    if a.pr {
+        allow.push("api.github.com:443".into());
+    }
     allow.extend(a.allow.iter().cloned());
+    let mut permissions = BTreeMap::from([(
+        "contents".to_string(),
+        if a.push || a.pr { "write" } else { "read" }.to_string(),
+    )]);
+    if a.pr {
+        permissions.insert("pull_requests".into(), "write".into());
+    }
     let git = match (&a.repo, &a.git_vendor) {
         (Some(repo), Some(vendor)) => vec![SessionGit {
             host: "github.com".into(),
             repositories: vec![repo.clone()],
-            permissions: BTreeMap::from([(
-                "contents".into(),
-                if a.push { "write" } else { "read" }.into(),
-            )]),
+            permissions,
             vendor: vendor.clone(),
         }],
         _ => Vec::new(),
@@ -557,11 +570,12 @@ async fn run_agent(
     kind: AgentKind,
     json: bool,
     out: &Out,
-) -> Result<bool> {
+) -> Result<(bool, Option<String>)> {
     let id = request.id.clone();
     daemon.exec_start(&request).await?;
     let mut follower = daemon.exec_follow(&id);
     let (mut pending, mut ok) = (Vec::<u8>::new(), false);
+    let mut summary = None;
     let mut errors = Vec::<u8>::new();
     let mut interrupted = false;
     loop {
@@ -577,11 +591,11 @@ async fn run_agent(
                     while let Some(at) = pending.iter().position(|&c| c == b'\n') {
                         let line: Vec<u8> = pending.drain(..=at).collect();
                         let line = String::from_utf8_lossy(&line);
-                        if line.contains("\"type\":\"result\"") {
-                            ok = serde_json::from_str::<serde_json::Value>(&line)
-                                .ok()
-                                .and_then(|v| v.get("is_error").and_then(|e| e.as_bool()))
-                                == Some(false);
+                        if line.contains("\"type\":\"result\"")
+                            && let Ok(v) = serde_json::from_str::<serde_json::Value>(&line)
+                        {
+                            ok = v.get("is_error").and_then(|e| e.as_bool()) == Some(false);
+                            summary = v.get("result").and_then(|r| r.as_str()).map(String::from);
                         }
                         if json || kind != AgentKind::Claude {
                             out.line(&line);
@@ -613,12 +627,120 @@ async fn run_agent(
                     }
                     let exited_ok = result.kind == ExecResultKind::Exited && result.code == Some(0);
                     let ok = if kind == AgentKind::Claude { ok } else { exited_ok };
-                    return Ok(ok && !interrupted);
+                    return Ok((ok && !interrupted, summary));
                 }
                 None => return Err(Error::Invalid("the agent's output stream ended without a result".into())),
             },
         }
     }
+}
+
+// ----------------------------------------------------------------------- pull requests
+
+fn first_line(text: &str, max: usize) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("changes");
+    let mut cut: String = line.chars().take(max).collect();
+    if line.chars().count() > max {
+        cut.push_str("...");
+    }
+    cut
+}
+
+/// A pull request's description: the task, the agent's own summary when it gave one, and where
+/// it ran.
+pub fn pr_body(task: &str, summary: Option<&str>, agent: AgentKind, microvm_id: &str) -> String {
+    let mut body = format!("## Task\n\n{}\n", task.trim());
+    if let Some(s) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+        body.push_str(&format!("\n## What the agent says it did\n\n{s}\n"));
+    }
+    body.push_str(&format!(
+        "\n---\nOpened by `lmv agent run` ({}) in Lambda MicroVM `{microvm_id}`.\n",
+        agent.program()
+    ));
+    body
+}
+
+/// The pull request's URL, from the API's answer and status.
+pub fn pr_result(output: &str) -> Result<String> {
+    let (body, status) = output
+        .trim_end()
+        .rsplit_once('\n')
+        .unwrap_or(("", output.trim()));
+    let doc: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    match status.trim() {
+        "201" => doc
+            .get("html_url")
+            .and_then(|u| u.as_str())
+            .map(String::from)
+            .ok_or_else(|| {
+                Error::Invalid("GitHub created the pull request but sent no URL".into())
+            }),
+        code => {
+            let message = doc
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or(body.trim());
+            let errors = doc
+                .get("errors")
+                .and_then(|e| e.as_array())
+                .map(|e| {
+                    e.iter()
+                        .filter_map(|x| x.get("message").and_then(|m| m.as_str()))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .unwrap_or_default();
+            let hint = if code == "403" {
+                " (the GitHub App behind --git-vendor needs the Pull requests: read and write permission)"
+            } else {
+                ""
+            };
+            Err(Error::Invalid(format!(
+                "opening the pull request failed ({code}): {message}{}{hint}",
+                if errors.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {errors}")
+                }
+            )))
+        }
+    }
+}
+
+/// Open the pull request from inside the session, with the session's own git token: the one the
+/// vendor minted for this repository, which git's credential helper hands out.
+async fn open_pr(
+    daemon: &Daemon,
+    repo: &str,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+) -> Result<String> {
+    let request = serde_json::json!({ "title": title, "head": branch, "base": base, "body": body })
+        .to_string();
+    const SCRIPT: &str = r#"tok=$(printf 'protocol=https\nhost=github.com\npath=%s.git\n\n' "$1" | git credential fill | sed -n 's/^password=//p')
+[ -n "$tok" ] || { echo "no git credential for $1" >&2; exit 3; }
+curl -sS -m 30 -X POST -H "Authorization: Bearer $tok" -H "Accept: application/vnd.github+json" \
+  -H "X-GitHub-Api-Version: 2022-11-28" --data-binary "$2" -w '\n%{http_code}' "https://api.github.com/repos/$1/pulls""#;
+    let (code, out, err) = capture(
+        daemon,
+        &["/bin/sh", "-c", SCRIPT, "sh", repo, &request],
+        120,
+        Some(SESSION),
+    )
+    .await?;
+    if code != 0 {
+        return Err(Error::Invalid(format!(
+            "opening the pull request failed ({code}): {}",
+            err.trim()
+        )));
+    }
+    pr_result(&String::from_utf8_lossy(&out))
 }
 
 // ------------------------------------------------------------------------------- run
@@ -630,6 +752,8 @@ pub struct Outcome {
     /// Whether the agent changed the repository.
     pub changed: bool,
     pub pushed: bool,
+    /// The pull request `--pr` opened.
+    pub pr_url: Option<String>,
     pub patch: Option<PathBuf>,
     /// From `RunMicrovm` to the end.
     pub seconds: f64,
@@ -659,9 +783,9 @@ fn check_with(a: &AgentRunArgs, kiro_env: Option<String>) -> Result<(String, Opt
                 "--repo needs --git-vendor (or LMV_GIT_VENDOR)".into(),
             ));
         }
-    } else if a.push || a.branch.is_some() || a.patch.is_some() {
+    } else if a.push || a.pr || a.branch.is_some() || a.patch.is_some() {
         return Err(Error::Invalid(
-            "--push, --branch and --patch need --repo".into(),
+            "--push, --pr, --branch and --patch need --repo".into(),
         ));
     }
     if let Some(b) = &a.branch
@@ -775,6 +899,26 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
             }
             None => String::new(),
         };
+        // The branch a pull request goes into: the repository's default.
+        let base_branch = if a.pr {
+            let head = step(
+                &daemon,
+                "git symbolic-ref",
+                &[
+                    "git",
+                    "-C",
+                    WORK,
+                    "symbolic-ref",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                ],
+            )
+            .await?;
+            let head = String::from_utf8_lossy(&head).trim().to_string();
+            head.strip_prefix("origin/").unwrap_or(&head).to_string()
+        } else {
+            String::new()
+        };
         if a.agent == AgentKind::Codex {
             let model = a
                 .model
@@ -795,9 +939,9 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
             .await?;
         }
         let request = agent_request(crate::exec::new_id()?, &a, &task, kiro_key.as_deref());
-        let ok = run_agent(&daemon, request, a.agent, json, out).await?;
+        let (ok, summary) = run_agent(&daemon, request, a.agent, json, out).await?;
 
-        let (mut pushed, mut patch, mut changed) = (false, None, false);
+        let (mut pushed, mut patch, mut changed, mut pr_url) = (false, None, false, None);
         if let (Some(repo), Some(branch)) = (&a.repo, &branch) {
             step(&daemon, "git add", &["git", "-C", WORK, "add", "-A"]).await?;
             let staged = step(
@@ -814,15 +958,7 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
             )
             .await?;
             if !staged.is_empty() {
-                let message = format!(
-                    "lmv agent: {}",
-                    task.lines()
-                        .next()
-                        .unwrap_or("changes")
-                        .chars()
-                        .take(72)
-                        .collect::<String>()
-                );
+                let message = format!("lmv agent: {}", first_line(&task, 72));
                 let mut argv = vec!["git", "-C", WORK];
                 argv.extend(GIT_IDENTITY);
                 argv.extend(["commit", "--quiet", "-m", &message]);
@@ -830,7 +966,7 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
             }
             if staged.is_empty() && ahead.is_empty() {
                 out.note("the agent changed nothing".into());
-            } else if a.push {
+            } else if a.push || a.pr {
                 changed = true;
                 step(
                     &daemon,
@@ -848,9 +984,17 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
                 .await?;
                 pushed = true;
                 out.note(format!("pushed https://github.com/{repo}/tree/{branch}"));
-                out.note(format!(
-                    "open a pull request: https://github.com/{repo}/compare/{branch}?expand=1"
-                ));
+                if a.pr {
+                    let title = format!("lmv agent: {}", first_line(&task, 72));
+                    let body = pr_body(&task, summary.as_deref(), a.agent, &id);
+                    let url = open_pr(&daemon, repo, branch, &base_branch, &title, &body).await?;
+                    out.note(format!("opened {url}"));
+                    pr_url = Some(url);
+                } else {
+                    out.note(format!(
+                        "open a pull request: https://github.com/{repo}/compare/{branch}?expand=1"
+                    ));
+                }
             } else {
                 changed = true;
                 let diff = step(
@@ -885,6 +1029,7 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
             branch,
             changed,
             pushed,
+            pr_url,
             patch,
             seconds: started_at.elapsed().as_secs_f64(),
         })
@@ -1086,7 +1231,9 @@ pub fn summary(results: &[TaskResult]) -> String {
                 Ok(o) => (
                     if o.ok { "done" } else { "failed" }.to_string(),
                     format!("{:.0} s", o.seconds),
-                    if o.pushed {
+                    if let Some(url) = &o.pr_url {
+                        format!("pull request {url}")
+                    } else if o.pushed {
                         format!("pushed {}", o.branch.as_deref().unwrap_or(""))
                     } else if let Some(p) = &o.patch {
                         format!("patch {}", p.display())
@@ -1334,6 +1481,81 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_request_needs_write_access_and_the_api() {
+        let a = args(&["--repo", "o/r", "--git-vendor", "v", "--pr"]);
+        assert!(check_with(&a, None).is_ok());
+        let spec = session_spec(&a, "us-west-2", bedrock_only());
+        assert_eq!(spec.git[0].permissions["contents"], "write");
+        assert_eq!(spec.git[0].permissions["pull_requests"], "write");
+        assert!(spec.allow.contains(&"api.github.com:443".to_string()));
+        let plain = session_spec(
+            &args(&["--repo", "o/r", "--git-vendor", "v"]),
+            "us-west-2",
+            bedrock_only(),
+        );
+        assert!(!plain.git[0].permissions.contains_key("pull_requests"));
+        assert!(!plain.allow.iter().any(|h| h.starts_with("api.github.com")));
+        assert!(check_with(&args(&["--pr"]), None).is_err(), "needs --repo");
+        assert!(
+            Wrap::try_parse_from([
+                "x",
+                "img",
+                "--task",
+                "t",
+                "--pr",
+                "--patch",
+                "p",
+                "--execution-role",
+                "a"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn pull_requests_describe_the_task_and_what_the_agent_did() {
+        let body = pr_body(
+            "Fix the flaky test\nin sdks/node",
+            Some("Fixed a race in the helper."),
+            AgentKind::Claude,
+            "microvm-1",
+        );
+        assert!(body.starts_with("## Task\n\nFix the flaky test\nin sdks/node\n"));
+        assert!(body.contains("## What the agent says it did\n\nFixed a race in the helper."));
+        assert!(body.contains("`lmv agent run` (claude) in Lambda MicroVM `microvm-1`"));
+        assert!(!pr_body("t", None, AgentKind::Codex, "m").contains("What the agent"));
+        assert_eq!(first_line("\n  Fix it  \nmore", 72), "Fix it");
+        assert_eq!(
+            first_line(&"x".repeat(80), 72),
+            format!("{}...", "x".repeat(72))
+        );
+    }
+
+    #[test]
+    fn the_api_answer_gives_the_url_or_the_reason() {
+        let created = "{\"html_url\": \"https://github.com/o/r/pull/7\", \"number\": 7}\n201";
+        assert_eq!(pr_result(created).unwrap(), "https://github.com/o/r/pull/7");
+        let denied = pr_result("{\"message\": \"Resource not accessible by integration\"}\n403")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            denied.contains("403")
+                && denied.contains("not accessible")
+                && denied.contains("Pull requests"),
+            "{denied}"
+        );
+        let exists = pr_result(r#"{"message": "Validation Failed", "errors": [{"message": "A pull request already exists for o:b."}]}
+422"#)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            exists.contains("Validation Failed: A pull request already exists"),
+            "{exists}"
+        );
+        assert!(pr_result("").is_err());
+    }
+
+    #[test]
     fn task_files_are_json_or_one_task_per_line() {
         let json = r#"["fix the test", {"name": "docs", "task": "write docs", "agent": "codex",
                        "branch": "lmv/docs", "model": "us.openai.gpt-6-astra"}]"#;
@@ -1444,6 +1666,7 @@ mod tests {
             branch: Some("lmv/agent-docs-1".into()),
             changed: true,
             pushed: true,
+            pr_url: None,
             patch: None,
             seconds: 61.4,
         };

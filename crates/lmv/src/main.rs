@@ -551,7 +551,8 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                         Ok(o) => serde_json::json!({
                             "event": "agent", "task": r.name, "microvmId": o.microvm_id,
                             "ok": o.ok, "branch": o.branch, "changed": o.changed,
-                            "pushed": o.pushed, "patch": o.patch, "seconds": o.seconds,
+                            "pushed": o.pushed, "pullRequest": o.pr_url, "patch": o.patch,
+                            "seconds": o.seconds,
                         }),
                         Err(e) => serde_json::json!({
                             "event": "agent", "task": r.name, "ok": false, "error": e.to_string(),
@@ -577,6 +578,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                     "ok": outcome.ok,
                     "branch": outcome.branch,
                     "pushed": outcome.pushed,
+                    "pullRequest": outcome.pr_url,
                     "patch": outcome.patch,
                 });
                 println!("{line}");
