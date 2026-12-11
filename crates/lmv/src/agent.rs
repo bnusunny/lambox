@@ -637,6 +637,26 @@ async fn run_agent(
 
 // ----------------------------------------------------------------------- pull requests
 
+/// A clone that failed because the GitHub App's installation lacks a permission the session
+/// asked for gets a hint naming it.
+fn clone_hint(e: Error, a: &AgentRunArgs) -> Error {
+    let text = e.to_string();
+    if !text.contains("permissions requested are not granted") {
+        return e;
+    }
+    let wanted = if a.pr {
+        "Contents: read and write, and Pull requests: read and write (for --pr)"
+    } else if a.push {
+        "Contents: read and write (for --push)"
+    } else {
+        "Contents: read"
+    };
+    Error::Invalid(format!(
+        "{text}\nlmv: the GitHub App's installation must grant {wanted}; after changing the App's \
+         permissions, accept them on the installation's page"
+    ))
+}
+
 fn first_line(text: &str, max: usize) -> String {
     let line = text
         .lines()
@@ -873,7 +893,8 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) ->
                     "git clone",
                     &["git", "clone", "--quiet", &url, WORK],
                 )
-                .await?;
+                .await
+                .map_err(|e| clone_hint(e, &a))?;
                 step(
                     &daemon,
                     "git switch",
@@ -1510,6 +1531,37 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_missing_app_permission_gets_a_hint() {
+        let refused = || {
+            Error::Invalid("git clone failed (128): the vendor refused: GitHub 422 on POST /app/installations/1/access_tokens: The permissions requested are not granted to this installation.".into())
+        };
+        let pr = clone_hint(
+            refused(),
+            &args(&["--repo", "o/r", "--git-vendor", "v", "--pr"]),
+        )
+        .to_string();
+        assert!(
+            pr.contains("Pull requests: read and write (for --pr)") && pr.contains("accept them"),
+            "{pr}"
+        );
+        let push = clone_hint(
+            refused(),
+            &args(&["--repo", "o/r", "--git-vendor", "v", "--push"]),
+        )
+        .to_string();
+        assert!(
+            push.contains("Contents: read and write (for --push)")
+                && !push.contains("Pull requests")
+        );
+        let other = clone_hint(
+            Error::Invalid("git clone failed (128): no route".into()),
+            &args(&[]),
+        )
+        .to_string();
+        assert!(!other.contains("lmv: the GitHub App"));
     }
 
     #[test]

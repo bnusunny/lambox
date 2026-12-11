@@ -266,6 +266,13 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## `lmv agent run --pr`: 2026-12-10. Pass.
+`lmv agent run lmv-agents-arm64 --repo bnusunny/lmv --branch lmv/agent-pr-demo --pr`, after the test App gained Pull requests: read and write.
+
+- The session's allow list added `api.github.com:443`, and its git token asked for `contents: write` and `pull_requests: write`.
+- Claude Code wrote `docs/PR_DEMO.md` in 4 turns (12 s, $0.11). `lmv` pushed the branch, then opened [bnusunny/lmv#1](https://github.com/bnusunny/lmv/pull/1) from inside the session with that token: author `app/lmv-test-vendor-bnusunny`, base `main`, one file, with the task and the agent's summary as its description.
+- The first run, minutes after the App's permission changed, failed at the clone: the vendor's token request got GitHub's 422 "The permissions requested are not granted to this installation." A few minutes later the installation showed `pull_requests: write` and the same command passed. `lmv` now adds a hint naming the permission to grant when a clone fails that way.
+
 ## Many agents at once (`lmv agent run --tasks`): 2026-12-10. Pass.
 `lmv agent run lmv-agents-arm64 --tasks tasks.json --parallel 3 --repo bnusunny/lmv`, patch mode, three tasks: two on Claude Code, one on Codex, each asked to summarize one source file in a new doc.
 
