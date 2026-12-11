@@ -290,7 +290,7 @@ Image `lmv-agents-arm64`: lmv-init with TTL expiry, and Claude Code, Codex CLI a
 - The VM started, and the session (`egress: allow` with `bedrock-runtime.us-west-2.amazonaws.com:443` and `github.com:443`, Bedrock-only session policy, `contents: read` git token) was ready 3 s after `RunMicrovm` returned.
 - The repository was cloned onto `lmv/agent-5bb53452`. Claude Code read `egress.rs`, listed `docs/`, and wrote `docs/AGENT_DEMO.md`: 4 turns, 16 s, $0.15 at list price.
 - The changes came back as a 1.8 KB patch, which `git apply --check` accepts on `main`. The VM was terminated. Exit status 0.
-- `--push` was not run here: Kiro Crew's policy does not let the agent run a program that pushes. It uses the same `contents: write` path as `git_push_probe.py`.
+- `--push`, run later with `--branch lmv/agent-push-demo`: the session got a `contents: write` token, Claude Code wrote `docs/PUSH_DEMO.md` in 5 turns (15 s, $0.12), and `lmv` committed it as "lmv agent" and pushed the branch. GitHub showed the branch at `07d09f2`, one commit ahead of `main`, with that one file; `lmv` printed the branch and compare links and terminated the VM.
 
 ## Allow-list egress: 2026-12-10. Pass.
 `tools/e2e/egress_probe.py lmv-broker-egress2-arm64`, one privileged VM, one session `s-allow` (user `agent`) with `egress: allow` and `["github.com", "*.amazonaws.com:443", "1.1.1.1:443"]`, plus the Bedrock-only session role. 23 of 23 checks passed on the second run.
