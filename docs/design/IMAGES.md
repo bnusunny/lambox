@@ -1,6 +1,6 @@
 # MicroVM images from the CLI: `lmv image`
 
-Status: design, 2026-12-11. Nothing here is built.
+Status: built 2026-12-11 (`crates/lambda-microvm/src/{image,package}.rs`, `crates/lmv/src/image.rs`), and measured live: `tools/e2e/image_probe.py`, 21 of 21 (`PLATFORM-FINDINGS.md`, "`lmv image`"). §11 lists where the build differs from the design below.
 
 Related: `WORKSPACE-AND-RELEASE.md` §4 (the published base image), `CONTEXT-SCHEMA-ADDITION.md` (images declared in a SAM template), `PLATFORM-FINDINGS.md` (image build measurements).
 
@@ -49,11 +49,11 @@ All take the global `--region`, `--profile` and `--json`.
 | `lmv image list` | The account's images: name, state, latest active version, latest failed version, updated. `--managed` lists the platform's base images instead. |
 | `lmv image get NAME` | One image, with its latest version's builds and their reasons. |
 | `lmv image versions NAME` | Every version: number, state, status (`ACTIVE`/`INACTIVE`), created, reason. |
-| `lmv image logs NAME [--version V] [--follow]` | The build's log lines from CloudWatch, for the latest version by default. |
+| `lmv image logs NAME [--since MINUTES] [--follow]` | The image's log lines from CloudWatch, from the last hour by default. (`--version` waits on open point 1.) |
 | `lmv image retire NAME VERSION` / `lmv image restore NAME VERSION` | Set a version `INACTIVE` / `ACTIVE`. |
 | `lmv image delete NAME [--version V]` | Delete a version, or the whole image. Asks first unless `--yes`, and names any running VMs started from it. |
 
-`lmv run` gains `--image-version V`, passed to `RunMicrovm`, so a known-good version can be pinned while a new one is tried.
+`lmv run` gains `--image-version V`, passed to `RunMicrovm`, so a known-good version can be pinned while a new one is tried. Versions are named `1.0`, `2.0`, ... (measured); every command that takes one also accepts `1` for `1.0`.
 
 ## 5. `lmv image build`
 
@@ -75,7 +75,7 @@ Steps, each printed as a line (`--json`: one event each):
 1. **Check the directory.** It must hold a `Dockerfile`. If the Dockerfile does not mention `lmv-init`, warn: the image will build, but the platform's hooks on port 9100 will have nothing to answer them, and `/ready` fails the build (`PLATFORM-FINDINGS.md`).
 2. **Add `lmv-init`** to the build context as `./lmv-init`, for the Dockerfile's `COPY lmv-init /usr/local/bin/lmv-init`. It comes from `--lmv-init PATH`, else `LMV_INIT_BIN`, else (once releases exist) the release asset matching this `lmv`'s version, downloaded and checked against its published digest. `lmv` reads the file's ELF header and refuses it unless it is aarch64 and statically linked (no `PT_INTERP`, no `DT_NEEDED`): a dynamically linked binary cannot run in the guest. `--no-lmv-init` skips this step, for a Dockerfile that gets `lmv-init` itself (`FROM` the published base image, §8).
 3. **Package** the directory as a deterministic zip: entries sorted, fixed timestamps and modes, so the same tree gives the same bytes. Skipped paths: those `.dockerignore` lists (its common forms: names, globs, `!` exceptions), and always `.git`. The zip's SHA-256 names the S3 object, `s3://BUCKET/PREFIX/NAME/<sha256>.zip`, and the upload is skipped when that object exists. The size is printed; a context over 512 MiB is refused before uploading (the platform's own limit is not documented, §9).
-4. **Create or update.** `GetMicrovmImage` for `NAME`: if none exists, `CreateMicrovmImage`; otherwise `UpdateMicrovmImage` with the full field set (PUT semantics). The hooks are lmv-init's, fixed and not flags: port 9100, `run`, `resume`, `suspend` and `terminate` enabled with 60 s timeouts, `ready` and `validate` enabled with 300 s. A client token derived from the zip's digest and the flags makes a retried request idempotent.
+4. **Create or update.** `GetMicrovmImage` for `NAME`: if none exists, `CreateMicrovmImage`; otherwise `UpdateMicrovmImage` with the full field set (PUT semantics). The hooks are lmv-init's, fixed and not flags: port 9100, `run`, `resume`, `suspend` and `terminate` enabled with 60 s timeouts, `ready` and `validate` enabled with 300 s. The SDK gives each request its own client token, kept across its retries. (A token derived from the zip's digest and the flags was tried and is wrong, §11.)
 5. **Wait**, unless `--no-wait`. Poll the image every 5 s, and its version's builds, printing state changes: `version 3: build graviton3 IN_PROGRESS`, then `SUCCESSFUL` or `FAILED: <reason>`. On failure, print the last 40 lines of the build's log (`lmv image logs`) and exit 1.
 6. **Report**: image ARN, version, the two builds' states and durations, and the command to start it: `lmv run NAME` (or `--image-version V`).
 
@@ -114,7 +114,7 @@ Once the base image is published (`WORKSPACE-AND-RELEASE.md` §4, waiting on the
 ## 9. Open points
 
 1. **Build log streams:** the log group is known, but not how a build's streams are named or whether they identify the version and chipset. `logs` filters by time window until that is measured.
-2. **What `INACTIVE` does:** presumably `RunMicrovm` refuses an inactive version, and running VMs are unaffected. To be measured before `retire` is documented as safe.
+2. **What `INACTIVE` does:** answered (§11): `RunMicrovm` refuses an inactive version. Whether running VMs from it are affected is not measured.
 3. **Artifact size:** the platform's limit on the zip is not documented. The 512 MiB refusal is a guess, to be replaced by the measured limit.
 4. **Updates under running VMs:** whether a running VM is affected by a new version or a deleted one. Expected not, since VMs restore from a version's snapshot; to be measured.
 5. **Egress at build time:** `CreateMicrovmImage` added `INTERNET_EGRESS` when none was named (measured). Whether `--egress-connector` limits what the build can download, and whether the build's egress and the VMs' default egress are the same setting.
@@ -131,3 +131,16 @@ Once the base image is published (`WORKSPACE-AND-RELEASE.md` §4, waiting on the
   - `retire` version 1, then `run --image-version 1` (open point 2);
   - `delete --version 1`, then `delete`.
 - Then the agent image rebuilt with `lmv image build`, and `lmv agent run` on it, before the probe scripts are retired.
+
+## 11. As built and measured (2026-12-11)
+
+`tools/e2e/image_probe.py`, 21 of 21 on the sixth run. Where the build or the platform differs from the design above:
+
+- **Version names** are `1.0`, `2.0`, ..., and `ListMicrovmImageVersions` returns them newest first. `lmv` sorts them by their numbers and resolves what the user typed (`1` finds `1.0`) before any version call: `UpdateMicrovmImageVersion` answered success for a version that does not exist (`1`) and changed nothing.
+- **Client tokens:** the design's token derived from the request was wrong. Rebuilding a context whose image had been deleted sent the same token, and `CreateMicrovmImage` answered `ResourceNotFoundException` for the deleted image instead of creating a new one, every time, minutes later too. The SDK's own per-call token is used instead.
+- **Deleted images stay listed** as `DELETED` for a while. Name lookups skip them, so a deleted image's name can be built again at once.
+- **Open point 2, answered:** `RunMicrovm` refuses an `INACTIVE` version ("No active version found ... version 1.0"); `restore` makes it usable again.
+- **The last version** cannot be deleted on its own ("This is the last version. Please delete the entire image"); `delete` without `--version` does that.
+- **A failed build** reported, for both Graviton builds, "MicroVM terminated during the ready lifecycle hook. Please check your CloudWatch logs for failure reason.", and the image's own output was in its log group: `build` prints both, and `logs` finds the same lines.
+- **Timing:** each build took 103 s from the request to `CREATED` or `UPDATED` (both builds `PENDING`, then `IN_PROGRESS` after about 6 s); a failing build took about 92 s to `CREATE_FAILED`.
+- **Not built:** `lmv image logs --version`, the release-asset download of `lmv-init` (there are no releases yet), and `lmv image init`'s published-base variant (§8). Open points 1 and 3 to 6 stand.

@@ -13,6 +13,7 @@ mod agent;
 mod cp;
 mod exec;
 mod forward;
+mod image;
 mod progress;
 mod signals;
 
@@ -78,6 +79,9 @@ struct RunArgs {
     /// Return once the platform accepts the VM, without waiting for the daemon.
     #[arg(long)]
     no_wait: bool,
+    /// The image version to start. Default: the image's latest active version.
+    #[arg(long, value_name = "VERSION")]
+    image_version: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -144,6 +148,9 @@ enum Command {
     /// Run a coding agent on a task in a fresh MicroVM.
     #[command(subcommand)]
     Agent(AgentCommand),
+    /// Build and manage MicroVM images.
+    #[command(subcommand)]
+    Image(image::ImageCommand),
     /// Print the plugin manifest SAM CLI reads before it launches this binary.
     PluginManifest,
 }
@@ -418,6 +425,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 auto_resume: !run.no_auto_resume,
                 max_duration_seconds: run.max_duration,
                 egress_connectors: run.egress_connector,
+                image_version: run.image_version,
                 ..RunOptions::new(choice.identifier.clone())
             };
             let started = microvms.run(&options).await?;
@@ -585,6 +593,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             }
             return Ok(if outcome.ok { 0 } else { 1 });
         }
+        Command::Image(cmd) => return image::dispatch(&control(s).await?, cmd, s.json).await,
         Command::PortForward { id, ports } => {
             let (local, remote) = forward::parse(&ports)?;
             forward::run(daemon_for(s, &id).await?, local, remote).await?;

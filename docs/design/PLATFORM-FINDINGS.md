@@ -273,6 +273,17 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - Claude Code wrote `docs/PR_DEMO.md` in 4 turns (12 s, $0.11). `lmv` pushed the branch, then opened [bnusunny/lmv#1](https://github.com/bnusunny/lmv/pull/1) from inside the session with that token: author `app/lmv-test-vendor-bnusunny`, base `main`, one file, with the task and the agent's summary as its description.
 - The first run, minutes after the App's permission changed, failed at the clone: the vendor's token request got GitHub's 422 "The permissions requested are not granted to this installation." A few minutes later the installation showed `pull_requests: write` and the same command passed. `lmv` now adds a hint naming the permission to grant when a clone fails that way.
 
+## `lmv image`: 2026-12-11. Pass.
+`tools/e2e/image_probe.py`, driving the `lmv` CLI with the probe build role and a static aarch64 `lmv-init`: 21 of 21 checks on the sixth run. The earlier runs found bugs in `lmv` and facts about the platform, all recorded in `IMAGES.md` §11:
+
+- **Versions** are named `1.0`, `2.0`, ... and listed newest first. `UpdateMicrovmImageVersion` with a version that does not exist (`1`) answered success and changed nothing.
+- **Idempotency tokens are remembered past a deletion.** A `CreateMicrovmImage` whose client token matched one used before, for an image since deleted, got `ResourceNotFoundException` naming the deleted image, repeatedly and minutes later. `lmv` now leaves the token to the SDK, which makes one per call.
+- **Deleted images** stay in `ListMicrovmImages` as `DELETED` for a while; the name can be created again meanwhile.
+- **INACTIVE versions** cannot be started: `RunMicrovm` answered "No active version found for MicroVM image ... and version 1.0". Marking the version `ACTIVE` again made it usable.
+- **The last version** of an image cannot be deleted alone: "This is the last version. Please delete the entire image".
+- **Builds:** 103 s each from request to `CREATED`/`UPDATED`, both Graviton builds `PENDING` then `IN_PROGRESS` after about 6 s. A build whose app exits without `lmv-init` failed in about 92 s with "MicroVM terminated during the ready lifecycle hook" on both builds, and the app's output was in `/aws/lambda-microvms/<name>`.
+- **What passed:** `init`; `build` creating version 1 and then version 2 of the same image; `.dockerignore`; a VM from each version reading the image's own file (`run` and `run --image-version 1`); `versions` and `get`; `retire` and `restore`; the failed build's reasons and log lines; `logs`; `delete` asking first, deleting a version, and refusing the last one; deleting both images.
+
 ## Many agents at once (`lmv agent run --tasks`): 2026-12-10. Pass.
 `lmv agent run lmv-agents-arm64 --tasks tasks.json --parallel 3 --repo bnusunny/lmv`, patch mode, three tasks: two on Claude Code, one on Codex, each asked to summarize one source file in a new doc.
 

@@ -4,6 +4,8 @@
 //!   `aws-sdk-lambdamicrovms`.
 //! - [`Daemon`]: the client for the `lmv-init` daemon in a VM: exec with output that follows
 //!   reconnects, files and tar, and TCP tunnels.
+//! - [`image`] and [`package`]: MicroVM images, from a build-context directory to a built
+//!   version.
 //!
 //! Access to a VM's daemon is access to its platform endpoint: an auth token from
 //! `CreateMicrovmAuthToken`, which IAM controls. Any VM whose image runs `lmv-init` can be
@@ -12,6 +14,8 @@
 pub mod control;
 pub mod daemon;
 pub mod error;
+pub mod image;
+pub mod package;
 
 use std::fmt;
 use std::ops::RangeInclusive;

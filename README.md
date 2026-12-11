@@ -51,6 +51,23 @@ lmv terminate "$id"
 
 Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it: the CLI mints a token for the daemon's port (9100) through the platform endpoint, and the daemon has no token of its own. So the commands work on any VM whose image runs `lmv-init`, from any machine, whoever started it. Inside the VM the daemon serves root and refuses unprivileged processes (403 `E_FORBIDDEN_PEER`), so it is never a way to gain root there. `lmv exec` reconnects its output stream when a suspend and resume drops it, from the last byte it received. Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB (`docs/design/PLATFORM-FINDINGS.md`).
 
+## Images: `lmv image`
+
+```sh
+lmv image init ./my-image                 # a starter Dockerfile with lmv-init as the entrypoint
+lmv image build ./my-image --name my-image \
+  --build-role arn:aws:iam::123456789012:role/my-build-role \
+  --bucket my-artifact-bucket --lmv-init ./lmv-init
+lmv run my-image                           # the latest active version
+lmv run my-image --image-version 1         # or a pinned one
+lmv image versions my-image
+lmv image delete my-image
+```
+
+- `build` adds the `lmv-init` binary (`--lmv-init PATH` or `LMV_INIT_BIN`, checked to be a static aarch64 build) to the directory, zips it the same way every time (honouring `.dockerignore`), uploads it to `s3://BUCKET/PREFIX/NAME/<sha256>.zip` (skipped when it is already there), and creates the image or builds a new version with `lmv-init`'s hooks. It waits for both Graviton builds, and on a failure prints each build's reason and the end of the build log. `--privileged` is needed for `lmv agent run` images; `--no-lmv-init` is for a Dockerfile that gets `lmv-init` itself.
+- The build role must be trusted by `lambda.amazonaws.com`, read the bucket prefix, and write `/aws/lambda-microvms/*` logs (`image/probe/iam/`). `lmv` creates no roles or buckets. `LMV_BUILD_ROLE` and `LMV_IMAGE_BUCKET` can stand in for the flags.
+- Also: `lmv image list [--managed]`, `get`, `logs [--follow]`, `retire`/`restore NAME VERSION` (an inactive version cannot be started), and `delete [--version V]`. Versions are named `1.0`, `2.0`, ...; `1` works for `1.0`. Design and measurements: `docs/design/IMAGES.md`.
+
 ## A coding agent on a task: `lmv agent run`
 
 One command starts a VM, runs Claude Code on Bedrock on a task in a fenced session, streams what it does, and terminates the VM:

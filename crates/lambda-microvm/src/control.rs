@@ -23,6 +23,8 @@ pub struct RunOptions {
     /// The IAM role the VM runs as. Its credentials reach the guest through the metadata
     /// service; without one the VM has no AWS access.
     pub execution_role: Option<String>,
+    /// The image version to start. Default: the image's latest active version.
+    pub image_version: Option<String>,
 }
 
 impl RunOptions {
@@ -36,6 +38,7 @@ impl RunOptions {
             max_duration_seconds: 3600,
             egress_connectors: Vec::new(),
             execution_role: None,
+            image_version: None,
         }
     }
 }
@@ -62,6 +65,7 @@ pub struct Info {
 #[derive(Clone)]
 pub struct Microvms {
     client: aws_sdk_lambdamicrovms::Client,
+    config: aws_config::SdkConfig,
     region: String,
 }
 
@@ -97,12 +101,19 @@ impl Microvms {
         })?;
         Ok(Self {
             client: aws_sdk_lambdamicrovms::Client::new(&config),
+            config,
             region,
         })
     }
 
     pub fn region(&self) -> &str {
         &self.region
+    }
+
+    /// The AWS configuration this client was made with, for the S3 and CloudWatch Logs calls
+    /// of image builds.
+    pub fn config(&self) -> &aws_config::SdkConfig {
+        &self.config
     }
 
     pub fn client(&self) -> &aws_sdk_lambdamicrovms::Client {
@@ -123,7 +134,12 @@ impl Microvms {
                 .send()
                 .await
                 .map_err(aws)?;
-            if let Some(found) = page.items.iter().find(|i| i.name == image) {
+            // A deleted image stays listed for a while, and its name may already be reused.
+            if let Some(found) = page
+                .items
+                .iter()
+                .find(|i| i.name == image && i.state.as_str() != "DELETED")
+            {
                 return Ok(found.image_arn.clone());
             }
             next = page.next_token;
@@ -149,6 +165,10 @@ impl Microvms {
             )));
         }
         let image_arn = self.image_arn(&options.image).await?;
+        let image_version = match &options.image_version {
+            Some(v) => Some(self.resolve_image_version(&image_arn, v).await?),
+            None => None,
+        };
         let idle = IdlePolicy::builder()
             .max_idle_duration_seconds(options.max_idle_seconds)
             .suspended_duration_seconds(options.suspended_seconds)
@@ -167,6 +187,7 @@ impl Microvms {
             .maximum_duration_in_seconds(options.max_duration_seconds)
             .set_run_hook_payload(options.app_payload.clone())
             .set_execution_role_arn(options.execution_role.clone())
+            .set_image_version(image_version)
             .send()
             .await
             .map_err(aws)?;
