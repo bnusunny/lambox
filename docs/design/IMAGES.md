@@ -1,0 +1,133 @@
+# MicroVM images from the CLI: `lmv image`
+
+Status: design, 2026-12-11. Nothing here is built.
+
+Related: `WORKSPACE-AND-RELEASE.md` §4 (the published base image), `CONTEXT-SCHEMA-ADDITION.md` (images declared in a SAM template), `PLATFORM-FINDINGS.md` (image build measurements).
+
+## 1. Problem
+
+`lmv` starts and drives VMs but cannot make the images they start from. Every image so far, `lmv-agents-arm64` included, came from two probe scripts:
+- `image/probe/build-init.sh` cross-compiles `lmv-init` and zips it with a Dockerfile.
+- `image/probe/create-image.sh` takes a zip already uploaded to S3, calls `CreateMicrovmImage` with lmv's hook settings, and polls until the build ends.
+
+Listing, versions and deletion are `aws lambda-microvms` by hand. The inputs are environment variables and an S3 path typed by hand, and a failed build is diagnosed by finding the right CloudWatch log group. That is enough for probes, but not for anyone else.
+
+## 2. Goals and non-goals
+
+Goals:
+- One command from a directory with a Dockerfile to a built image that `lmv run` and `lmv agent run` can start, and the same command again for a new version.
+- See an image's versions and builds, and why a build failed, without leaving `lmv`.
+- Retire, and delete, versions and images.
+
+Non-goals:
+- Creating IAM roles or S3 buckets. `lmv` takes them as inputs and says which permissions they need (§7). Role creation is the account owner's step, as for the execution and session roles.
+- Replacing the template path. A SAM project declares its images in the template, and SAM CLI builds and deploys them (`CONTEXT-SCHEMA-ADDITION.md`). `lmv image` is for working without a template: probes, agent images, and trying a Dockerfile before it goes in one.
+- Building the container image locally. The platform builds from the Dockerfile; `lmv` packages the build context and asks for the build.
+
+## 3. Platform facts this relies on
+
+From the SDK model (`aws-sdk-lambdamicrovms` 1.26) and `PLATFORM-FINDINGS.md`:
+- `CreateMicrovmImage` takes a name, a base image ARN (and optionally its version), a build role, a code artifact (an S3 URI of a zip that holds the build context), CPU configurations, minimum memory, `additionalOsCapabilities`, hooks, environment variables, egress connectors, logging, a KMS key and tags.
+- `UpdateMicrovmImage` takes the same fields with PUT semantics (every required field each time) and builds a new version.
+- Versions: `ListMicrovmImageVersions`, `GetMicrovmImageVersion`, `DeleteMicrovmImageVersion`, and `UpdateMicrovmImageVersion`, which sets a version's status to `ACTIVE` or `INACTIVE`.
+- Builds: each version has one build per Graviton generation (3 and 4), with a state (`PENDING`, `IN_PROGRESS`, `SUCCESSFUL`, `FAILED`) and a reason (`ListMicrovmImageBuilds`, `GetMicrovmImageBuild`).
+- `RunMicrovm` takes an optional `imageVersion`.
+- Image states: `CREATING`, `CREATED`, `CREATE_FAILED`, `UPDATING`, `UPDATED`, `UPDATE_FAILED`, `DELETING`, `DELETED`, `DELETE_FAILED`. `GetMicrovmImage` takes the ARN, not the name (measured 2026-12-09).
+- A build took about 107 s, two in parallel about the same. The applied quota is 10 concurrent builds in `us-west-2`.
+- A build whose `/ready` hook fails ends `CREATE_FAILED` with "MicroVM terminated during the ready lifecycle hook", and the image's own log lines are in its CloudWatch log group, `/aws/lambda-microvms/<name>`.
+- The build role's credentials are what the metadata service serves during the build. Anything cached before the snapshot keeps that identity (another team's notes, `PLATFORM-FINDINGS.md`).
+- The SDK documents `ARM_64` as the only supported build architecture.
+
+## 4. Commands
+
+All take the global `--region`, `--profile` and `--json`.
+
+| Command | What it does |
+|---|---|
+| `lmv image init DIR` | Writes a starter `Dockerfile` into `DIR`: the platform's base, `lmv-init` copied in, `ENTRYPOINT ["/usr/local/bin/lmv-init", "--"]`, and a placeholder `CMD`. Refuses to overwrite one. |
+| `lmv image build DIR --name NAME` | Packages `DIR`, uploads it, creates the image or (when it exists) builds a new version, waits, and reports (§5). |
+| `lmv image list` | The account's images: name, state, latest active version, latest failed version, updated. `--managed` lists the platform's base images instead. |
+| `lmv image get NAME` | One image, with its latest version's builds and their reasons. |
+| `lmv image versions NAME` | Every version: number, state, status (`ACTIVE`/`INACTIVE`), created, reason. |
+| `lmv image logs NAME [--version V] [--follow]` | The build's log lines from CloudWatch, for the latest version by default. |
+| `lmv image retire NAME VERSION` / `lmv image restore NAME VERSION` | Set a version `INACTIVE` / `ACTIVE`. |
+| `lmv image delete NAME [--version V]` | Delete a version, or the whole image. Asks first unless `--yes`, and names any running VMs started from it. |
+
+`lmv run` gains `--image-version V`, passed to `RunMicrovm`, so a known-good version can be pinned while a new one is tried.
+
+## 5. `lmv image build`
+
+```
+lmv image build DIR --name NAME
+    [--memory MIB]              default 512
+    [--privileged]              additionalOsCapabilities ["ALL"]: needed for sessions (`lmv agent run`)
+    [--env KEY=VALUE]...        baked into the image
+    [--egress-connector ARN]... the image's build-time and default egress
+    [--base-image ARN] [--base-image-version V]   default the platform's al2023 base
+    [--description TEXT] [--tag KEY=VALUE]... [--kms-key ARN]
+    [--lmv-init PATH | --no-lmv-init]
+    --build-role ARN            or LMV_BUILD_ROLE
+    --bucket NAME [--prefix P]  or LMV_IMAGE_BUCKET; prefix default "lmv-images"
+    [--no-wait]
+```
+
+Steps, each printed as a line (`--json`: one event each):
+1. **Check the directory.** It must hold a `Dockerfile`. If the Dockerfile does not mention `lmv-init`, warn: the image will build, but the platform's hooks on port 9100 will have nothing to answer them, and `/ready` fails the build (`PLATFORM-FINDINGS.md`).
+2. **Add `lmv-init`** to the build context as `./lmv-init`, for the Dockerfile's `COPY lmv-init /usr/local/bin/lmv-init`. It comes from `--lmv-init PATH`, else `LMV_INIT_BIN`, else (once releases exist) the release asset matching this `lmv`'s version, downloaded and checked against its published digest. `lmv` reads the file's ELF header and refuses it unless it is aarch64 and statically linked (no `PT_INTERP`, no `DT_NEEDED`): a dynamically linked binary cannot run in the guest. `--no-lmv-init` skips this step, for a Dockerfile that gets `lmv-init` itself (`FROM` the published base image, §8).
+3. **Package** the directory as a deterministic zip: entries sorted, fixed timestamps and modes, so the same tree gives the same bytes. Skipped paths: those `.dockerignore` lists (its common forms: names, globs, `!` exceptions), and always `.git`. The zip's SHA-256 names the S3 object, `s3://BUCKET/PREFIX/NAME/<sha256>.zip`, and the upload is skipped when that object exists. The size is printed; a context over 512 MiB is refused before uploading (the platform's own limit is not documented, §9).
+4. **Create or update.** `GetMicrovmImage` for `NAME`: if none exists, `CreateMicrovmImage`; otherwise `UpdateMicrovmImage` with the full field set (PUT semantics). The hooks are lmv-init's, fixed and not flags: port 9100, `run`, `resume`, `suspend` and `terminate` enabled with 60 s timeouts, `ready` and `validate` enabled with 300 s. A client token derived from the zip's digest and the flags makes a retried request idempotent.
+5. **Wait**, unless `--no-wait`. Poll the image every 5 s, and its version's builds, printing state changes: `version 3: build graviton3 IN_PROGRESS`, then `SUCCESSFUL` or `FAILED: <reason>`. On failure, print the last 40 lines of the build's log (`lmv image logs`) and exit 1.
+6. **Report**: image ARN, version, the two builds' states and durations, and the command to start it: `lmv run NAME` (or `--image-version V`).
+
+What the flags do not offer, and why:
+- Hooks other than lmv-init's: an `lmv` image is one whose entrypoint is `lmv-init`, and the daemon owns the hook port.
+- `--arch`: the platform builds `ARM_64` only today. The flag comes when `X86_64` does.
+
+## 6. Code layout
+
+- `crates/lambda-microvm` (the Rust SDK) gains image calls on `Microvms`: `create_image`, `update_image`, `get_image`, `list_images`, `list_managed_images`, `list_image_versions`, `list_image_builds`, `set_image_version_status`, `delete_image`, `delete_image_version`, and `wait_image`. An `ImageSpec` struct holds the request fields, with `ImageSpec::lmv(...)` filling in lmv-init's hooks, so the CLI and SDK users build the same request.
+- A `package` module in the same crate does steps 1 to 3: the ELF check, `.dockerignore`, the deterministic zip and its digest. It has no AWS calls, so it is unit-tested on its own.
+- `crates/lmv/src/image.rs` holds the commands.
+- The Python and Node SDKs get the image calls later. Agent and probe images are the first users, and those are made from the CLI.
+- `image/probe/create-image.sh` and `build-init.sh` stay for the probe variants until `lmv image build` has replaced them in the probes. The agent image moves to `image/agent/`, built with `lmv image build image/agent --name lmv-agents --privileged`.
+
+## 7. Permissions
+
+The caller (the person or CI running `lmv image`):
+- `lambda:CreateMicrovmImage`, `UpdateMicrovmImage`, `GetMicrovmImage`, `ListMicrovmImages`, `ListManagedMicrovmImages`, `ListMicrovmImageVersions`, `GetMicrovmImageVersion`, `UpdateMicrovmImageVersion`, `ListMicrovmImageBuilds`, `GetMicrovmImageBuild`, `DeleteMicrovmImage`, `DeleteMicrovmImageVersion`;
+- `iam:PassRole` on the build role;
+- `s3:PutObject` and `s3:GetObject` (for the exists check) on `BUCKET/PREFIX/*`;
+- `logs:FilterLogEvents` on `/aws/lambda-microvms/*`, for `logs` and failure output;
+- `lambda:ListMicrovms`, for `delete`'s running-VM check.
+
+The build role: trusted by `lambda.amazonaws.com`, with `s3:GetObject` on the artifact prefix and `logs:CreateLogGroup`, `CreateLogStream` and `PutLogEvents` on `/aws/lambda-microvms/*`. `image/probe/iam/build-role-trust.json` and `build-role-policy.json` are the role every probe image was built with. For a private ECR base image it also needs ECR read (untested, `PLATFORM-FINDINGS.md`).
+
+`lmv` documents both and checks neither in advance; an `AccessDenied` is printed with the action it names.
+
+## 8. With a published base image
+
+Once the base image is published (`WORKSPACE-AND-RELEASE.md` §4, waiting on the registry decision), a Dockerfile starts `FROM <registry>/lmv-base:<version>` and gets `lmv-init` without a `COPY`. Then:
+- `lmv image init` writes that `FROM` line, pinned by digest, instead of the `COPY`.
+- `lmv image build` detects the base in the `FROM` line and skips step 2.
+- Step 2 stays for Dockerfiles with their own base (`COPY --from` the published image also works, test plan T14).
+
+## 9. Open points
+
+1. **Build log streams:** the log group is known, but not how a build's streams are named or whether they identify the version and chipset. `logs` filters by time window until that is measured.
+2. **What `INACTIVE` does:** presumably `RunMicrovm` refuses an inactive version, and running VMs are unaffected. To be measured before `retire` is documented as safe.
+3. **Artifact size:** the platform's limit on the zip is not documented. The 512 MiB refusal is a guess, to be replaced by the measured limit.
+4. **Updates under running VMs:** whether a running VM is affected by a new version or a deleted one. Expected not, since VMs restore from a version's snapshot; to be measured.
+5. **Egress at build time:** `CreateMicrovmImage` added `INTERNET_EGRESS` when none was named (measured). Whether `--egress-connector` limits what the build can download, and whether the build's egress and the VMs' default egress are the same setting.
+6. **x86_64:** the SDK says `ARM_64` only. The release doc and the probe scripts still name both architectures; they follow the platform.
+
+## 10. Testing
+
+- Unit: the ELF check (static aarch64 accepted; dynamic, x86_64 and non-ELF refused), `.dockerignore` handling, zip determinism (the same tree twice gives the same digest; a changed file changes it), the request `ImageSpec::lmv` builds (hooks and fields compared with a recorded `create-image.sh` request), state-change printing, and the `delete` prompt.
+- Live, in the test account (`tools/e2e/image_probe.py`):
+  - `init`, edit the `CMD`, `build` → `CREATED`, `lmv run` and `exec`;
+  - change a file, `build` again → version 2, the same command `UPDATED`;
+  - `run --image-version 1`;
+  - a Dockerfile whose app exits → `FAILED` with the reason and log lines printed, exit 1;
+  - `retire` version 1, then `run --image-version 1` (open point 2);
+  - `delete --version 1`, then `delete`.
+- Then the agent image rebuilt with `lmv image build`, and `lmv agent run` on it, before the probe scripts are retired.
