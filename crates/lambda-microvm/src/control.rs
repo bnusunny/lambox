@@ -78,7 +78,15 @@ impl Microvms {
     pub async fn from_env(profile: Option<&str>, region: Option<&str>) -> Result<Self> {
         let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
         if let Some(profile) = profile {
-            loader = loader.profile_name(profile);
+            // A named profile's credentials only, as the AWS CLI does. The default chain would
+            // move on to the instance's role when the profile cannot be loaded, and run as
+            // someone else, in another account.
+            let credentials = aws_config::profile::ProfileFileCredentialsProvider::builder()
+                .profile_name(profile)
+                .build();
+            loader = loader
+                .profile_name(profile)
+                .credentials_provider(credentials);
         }
         if let Some(region) = region {
             loader = loader.region(aws_config::Region::new(region.to_string()));
