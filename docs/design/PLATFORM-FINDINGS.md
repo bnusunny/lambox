@@ -266,6 +266,13 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
+## Many agents at once (`lmv agent run --tasks`): 2026-12-10. Pass.
+`lmv agent run lmv-agents-arm64 --tasks tasks.json --parallel 3 --repo bnusunny/lmv`, patch mode, three tasks: two on Claude Code, one on Codex, each asked to summarize one source file in a new doc.
+
+- Three VMs started together; each session was ready 2 to 3 s after its `RunMicrovm` returned, and each task cloned onto its own branch (`lmv/agent-<name>-<id>`).
+- The Claude Code tasks took 3 turns each (9 s, $0.13 and $0.14); the whole task, VM start to terminate, took 57 s. The Codex task took 88 s.
+- All three patches apply on `main`, all three VMs were terminated, and the exit status was 0. The summary table listed each task's agent, result, time and patch.
+
 ## Egress TTL expiry, and `lmv agent run --agent codex`: 2026-12-10. Pass.
 Image `lmv-agents-arm64`: lmv-init with TTL expiry, and Claude Code, Codex CLI and Kiro CLI 3.10.1 baked in (`image/probe/variants/agent`). Kiro's installer needs `unzip` and puts one 208 MB binary in root's `~/.local/bin`; the image moves it to `/usr/local/bin`.
 

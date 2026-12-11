@@ -69,6 +69,7 @@ lmv agent run my-agent-image \
 - The agent's AWS calls use `--session-role`, narrowed to Bedrock `InvokeModel` (or `--session-policy`). Its git token comes from the `--git-vendor` Lambda function and covers `--repo` only. The VM's execution role must be allowed to assume the one and invoke the other.
 - Network: Bedrock in the region, github.com with `--repo`, and each `--allow` (`egress: allow`, `docs/design/CREDENTIAL-BROKER.md` §16). `--egress open` lifts the list; the metadata service stays refused.
 - The agent works on a new branch (`--branch`, default `lmv/agent-<id>`). At the end its changes are saved as a patch here (apply with `git am`), or with `--push` committed and pushed to that branch, with a link to open a pull request. `--keep` leaves the VM running.
+- Many tasks at once: `--tasks tasks.json --parallel 3` runs each task in its own VM and session, with every output line labelled `[name]`, and ends with a table (task, agent, result, time, patch or branch). The file is a JSON array of tasks, each a string or `{"name", "task", "branch", "agent", "model"}`, or a text file with one task per line. The other options apply to every task; each gets its own branch, `lmv/agent-<name>-<id>` by default. Every task is checked before any VM starts, and the exit status is 0 only when all of them succeed.
 - `LMV_EXECUTION_ROLE`, `LMV_SESSION_ROLE` and `LMV_GIT_VENDOR` can stand in for the flags. `--json` prints Claude Code's own `stream-json` lines and a final `{"event":"agent", ...}`.
 
 ## Status notes

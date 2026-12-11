@@ -96,13 +96,24 @@ pub struct AgentRunArgs {
     /// The task: the prompt the agent gets.
     #[arg(
         long,
-        required_unless_present = "task_file",
+        required_unless_present_any = ["task_file", "tasks"],
         conflicts_with = "task_file"
     )]
     pub task: Option<String>,
     /// Read the task from a file.
     #[arg(long, value_name = "FILE")]
     pub task_file: Option<PathBuf>,
+    /// Run many tasks, each in its own VM: a JSON array of tasks (a string, or an object with
+    /// `task` and optional `name`, `branch`, `agent`, `model`), or a text file with one task per
+    /// line (`#` lines skipped). The other options apply to every task.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["task", "task_file", "branch", "patch"])]
+    pub tasks: Option<PathBuf>,
+    /// With --tasks, how many run at once (1 to 16).
+    #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=16))]
+    pub parallel: u8,
+    /// The task's name in a batch, for labels and the default branch.
+    #[arg(skip)]
+    pub label: Option<String>,
     /// A GitHub repository to clone into the agent's workspace: OWNER/NAME.
     #[arg(long, value_name = "OWNER/NAME")]
     pub repo: Option<String>,
@@ -155,6 +166,40 @@ pub struct AgentRunArgs {
     /// Leave the VM running at the end, and print its id, instead of terminating it.
     #[arg(long)]
     pub keep: bool,
+}
+
+/// Where a run prints: what the agent did on stdout, what `lmv` did on stderr, each line with
+/// the task's label when several tasks run at once.
+#[derive(Debug, Clone, Default)]
+pub struct Out {
+    prefix: String,
+}
+
+impl Out {
+    pub fn labelled(name: &str) -> Self {
+        Self {
+            prefix: format!("[{name}] "),
+        }
+    }
+
+    pub fn note(&self, message: String) {
+        eprintln!("{}lmv: {message}", self.prefix);
+    }
+
+    fn line(&self, text: &str) {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(
+            stdout,
+            "{}{}",
+            self.prefix,
+            text.trim_end_matches(['\n', '\r'])
+        );
+        let _ = stdout.flush();
+    }
+
+    fn err_line(&self, text: &str) {
+        eprintln!("{}{}", self.prefix, text.trim_end_matches(['\n', '\r']));
+    }
 }
 
 fn bedrock_only() -> String {
@@ -486,13 +531,13 @@ async fn step(daemon: &Daemon, what: &str, argv: &[&str]) -> Result<Vec<u8>> {
 }
 
 /// Install the agent as root, outside any session, when the image lacks it.
-async fn ensure_installed(daemon: &Daemon, kind: AgentKind) -> Result<()> {
+async fn ensure_installed(daemon: &Daemon, kind: AgentKind, out: &Out) -> Result<()> {
     let check = format!("command -v {}", kind.program());
     let (found, _, _) = capture(daemon, &["/bin/sh", "-c", &check], 30, None).await?;
     if found == 0 {
         return Ok(());
     }
-    eprintln!("lmv: installing {} in the VM", kind.program());
+    out.note(format!("installing {} in the VM", kind.program()));
     let (code, _, err) = capture(daemon, &["/bin/sh", "-c", kind.install()], 900, None).await?;
     if code != 0 {
         return Err(Error::Invalid(format!(
@@ -511,18 +556,19 @@ async fn run_agent(
     request: ExecStartRequest,
     kind: AgentKind,
     json: bool,
+    out: &Out,
 ) -> Result<bool> {
     let id = request.id.clone();
     daemon.exec_start(&request).await?;
     let mut follower = daemon.exec_follow(&id);
     let (mut pending, mut ok) = (Vec::<u8>::new(), false);
-    let mut stdout = std::io::stdout();
+    let mut errors = Vec::<u8>::new();
     let mut interrupted = false;
     loop {
         tokio::select! {
             _ = tokio::signal::ctrl_c(), if !interrupted => {
                 interrupted = true;
-                eprintln!("lmv: stopping the agent");
+                out.note("stopping the agent".into());
                 let _ = daemon.exec_kill(&id).await;
             }
             event = follower.next() => match event? {
@@ -538,27 +584,32 @@ async fn run_agent(
                                 == Some(false);
                         }
                         if json || kind != AgentKind::Claude {
-                            write!(stdout, "{line}")?;
+                            out.line(&line);
                         } else {
                             for l in render(&line) {
-                                writeln!(stdout, "{l}")?;
+                                out.line(&l);
                             }
                         }
-                        stdout.flush()?;
                     }
                 }
                 Some(ExecEvent::Stderr(b)) => {
-                    std::io::stderr().write_all(&b)?;
+                    errors.extend_from_slice(&b);
+                    while let Some(at) = errors.iter().position(|&c| c == b'\n') {
+                        let line: Vec<u8> = errors.drain(..=at).collect();
+                        out.err_line(&String::from_utf8_lossy(&line));
+                    }
                 }
                 Some(ExecEvent::Gap { .. }) => {}
                 Some(ExecEvent::Exit(result)) => {
                     let _ = daemon.exec_ack(&id).await;
                     if !pending.is_empty() {
-                        stdout.write_all(&pending)?;
-                        writeln!(stdout)?;
+                        out.line(&String::from_utf8_lossy(&pending));
+                    }
+                    if !errors.is_empty() {
+                        out.err_line(&String::from_utf8_lossy(&errors));
                     }
                     if result.kind == ExecResultKind::Timeout {
-                        eprintln!("lmv: the agent ran out of time");
+                        out.note("the agent ran out of time".into());
                     }
                     let exited_ok = result.kind == ExecResultKind::Exited && result.code == Some(0);
                     let ok = if kind == AgentKind::Claude { ok } else { exited_ok };
@@ -576,8 +627,12 @@ pub struct Outcome {
     pub microvm_id: String,
     pub ok: bool,
     pub branch: Option<String>,
+    /// Whether the agent changed the repository.
+    pub changed: bool,
     pub pushed: bool,
     pub patch: Option<PathBuf>,
+    /// From `RunMicrovm` to the end.
+    pub seconds: f64,
 }
 
 /// Check the arguments before anything is started. Returns the task, and for kiro the
@@ -639,7 +694,7 @@ fn check_with(a: &AgentRunArgs, kiro_env: Option<String>) -> Result<(String, Opt
     Ok((task, kiro_key))
 }
 
-pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Outcome> {
+pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool, out: &Out) -> Result<Outcome> {
     let (task, kiro_key) = check(&a)?;
     let policy = match &a.session_policy {
         Some(f) => std::fs::read_to_string(f)?,
@@ -654,18 +709,18 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
     };
     let started = microvms.run(&options).await?;
     let id = started.microvm_id.clone();
-    eprintln!("lmv: started {id}");
+    out.note(format!("started {id}"));
     let result = async {
         microvms
             .wait(&id, &["RUNNING"], Duration::from_secs(300))
             .await?;
         let daemon = Daemon::platform(microvms.client().clone(), &id, &started.endpoint);
         daemon.wait_ready(Duration::from_secs(120)).await?;
-        ensure_installed(&daemon, a.agent).await?;
+        ensure_installed(&daemon, a.agent, out).await?;
         let spec = session_spec(&a, microvms.region(), policy);
         daemon.session_put(SESSION, &spec).await?;
-        eprintln!(
-            "lmv: session ready in {:.0} s: egress {}{}",
+        out.note(format!(
+            "session ready in {:.0} s: egress {}{}",
             started_at.elapsed().as_secs_f64(),
             if spec.egress == Egress::Allow {
                 "allow "
@@ -673,7 +728,7 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
                 "open"
             },
             spec.allow.join(", ")
-        );
+        ));
         let short = id
             .trim_start_matches("microvm-")
             .split('-')
@@ -681,9 +736,10 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
             .unwrap_or("0")
             .to_string();
         let branch = a.repo.as_ref().map(|_| {
-            a.branch
-                .clone()
-                .unwrap_or_else(|| format!("lmv/agent-{short}"))
+            a.branch.clone().unwrap_or_else(|| match &a.label {
+                Some(label) => format!("lmv/agent-{label}-{short}"),
+                None => format!("lmv/agent-{short}"),
+            })
         });
         match (&a.repo, &branch) {
             (Some(repo), Some(branch)) => {
@@ -700,7 +756,7 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
                     &["git", "-C", WORK, "switch", "--quiet", "-c", branch],
                 )
                 .await?;
-                eprintln!("lmv: cloned {repo} on branch {branch}");
+                out.note(format!("cloned {repo} on branch {branch}"));
             }
             _ => {
                 step(&daemon, "mkdir", &["mkdir", "-p", WORK]).await?;
@@ -739,9 +795,9 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
             .await?;
         }
         let request = agent_request(crate::exec::new_id()?, &a, &task, kiro_key.as_deref());
-        let ok = run_agent(&daemon, request, a.agent, json).await?;
+        let ok = run_agent(&daemon, request, a.agent, json, out).await?;
 
-        let (mut pushed, mut patch) = (false, None);
+        let (mut pushed, mut patch, mut changed) = (false, None, false);
         if let (Some(repo), Some(branch)) = (&a.repo, &branch) {
             step(&daemon, "git add", &["git", "-C", WORK, "add", "-A"]).await?;
             let staged = step(
@@ -773,8 +829,9 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
                 step(&daemon, "git commit", &argv).await?;
             }
             if staged.is_empty() && ahead.is_empty() {
-                eprintln!("lmv: the agent changed nothing");
+                out.note("the agent changed nothing".into());
             } else if a.push {
+                changed = true;
                 step(
                     &daemon,
                     "git push",
@@ -790,11 +847,12 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
                 )
                 .await?;
                 pushed = true;
-                eprintln!("lmv: pushed https://github.com/{repo}/tree/{branch}");
-                eprintln!(
-                    "lmv: open a pull request: https://github.com/{repo}/compare/{branch}?expand=1"
-                );
+                out.note(format!("pushed https://github.com/{repo}/tree/{branch}"));
+                out.note(format!(
+                    "open a pull request: https://github.com/{repo}/compare/{branch}?expand=1"
+                ));
             } else {
+                changed = true;
                 let diff = step(
                     &daemon,
                     "git format-patch",
@@ -813,10 +871,10 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
                     PathBuf::from(format!("{}.patch", branch.replace('/', "-")))
                 });
                 std::fs::write(&path, &diff)?;
-                eprintln!(
-                    "lmv: saved the agent's changes to {} (apply with git am)",
+                out.note(format!(
+                    "saved the agent's changes to {} (apply with git am)",
                     path.display()
-                );
+                ));
                 patch = Some(path);
             }
         }
@@ -825,19 +883,263 @@ pub async fn run(microvms: &Microvms, a: AgentRunArgs, json: bool) -> Result<Out
             microvm_id: id.clone(),
             ok,
             branch,
+            changed,
             pushed,
             patch,
+            seconds: started_at.elapsed().as_secs_f64(),
         })
     }
     .await;
     if a.keep {
-        eprintln!("lmv: kept {id}");
+        out.note(format!("kept {id}"));
     } else if let Err(e) = microvms.terminate(&id).await {
-        eprintln!("lmv: could not terminate {id}: {e}");
+        out.note(format!("could not terminate {id}: {e}"));
     } else {
-        eprintln!("lmv: terminated {id}");
+        out.note(format!("terminated {id}"));
     }
     result
+}
+
+// ----------------------------------------------------------------------------- batch
+
+/// One task of a batch (`--tasks`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSpec {
+    #[serde(default)]
+    pub name: String,
+    pub task: String,
+    #[serde(default)]
+    pub branch: Option<String>,
+    #[serde(default)]
+    pub agent: Option<AgentKind>,
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+impl<'de> serde::Deserialize<'de> for AgentKind {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let text = String::deserialize(d)?;
+        AgentKind::from_str(&text, true).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum TaskEntry {
+    Text(String),
+    Spec(TaskSpec),
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+/// Parse a task file: a JSON array of strings or task objects, or one task per line.
+/// Tasks without a name are named `t1`, `t2`, ... by position.
+pub fn parse_tasks(text: &str) -> Result<Vec<TaskSpec>> {
+    let mut tasks: Vec<TaskSpec> = if text.trim_start().starts_with('[') {
+        serde_json::from_str::<Vec<TaskEntry>>(text)
+            .map_err(|e| {
+                Error::Invalid(format!("the task file is not a JSON array of tasks: {e}"))
+            })?
+            .into_iter()
+            .map(|e| match e {
+                TaskEntry::Text(task) => TaskSpec {
+                    name: String::new(),
+                    task,
+                    branch: None,
+                    agent: None,
+                    model: None,
+                },
+                TaskEntry::Spec(spec) => spec,
+            })
+            .collect()
+    } else {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| TaskSpec {
+                name: String::new(),
+                task: l.to_string(),
+                branch: None,
+                agent: None,
+                model: None,
+            })
+            .collect()
+    };
+    if tasks.is_empty() {
+        return Err(Error::Invalid("the task file has no tasks".into()));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (i, t) in tasks.iter_mut().enumerate() {
+        if t.name.is_empty() {
+            t.name = format!("t{}", i + 1);
+        }
+        if !valid_name(&t.name) {
+            return Err(Error::Invalid(format!(
+                "task name {:?}: 1 to 32 of A-Z, a-z, 0-9, '-' or '_'",
+                t.name
+            )));
+        }
+        if !seen.insert(t.name.clone()) {
+            return Err(Error::Invalid(format!(
+                "task name {:?} is used twice",
+                t.name
+            )));
+        }
+    }
+    Ok(tasks)
+}
+
+/// The arguments of one task: the shared ones, with the task's own.
+pub fn task_args(shared: &AgentRunArgs, t: &TaskSpec) -> AgentRunArgs {
+    let mut a = shared.clone();
+    a.tasks = None;
+    a.task = Some(t.task.clone());
+    a.task_file = None;
+    a.branch = t.branch.clone();
+    a.label = Some(t.name.clone());
+    if let Some(agent) = t.agent {
+        a.agent = agent;
+    }
+    if t.model.is_some() {
+        a.model = t.model.clone();
+    }
+    a
+}
+
+pub struct TaskResult {
+    pub name: String,
+    pub agent: AgentKind,
+    pub outcome: Result<Outcome>,
+}
+
+/// Run every task of `--tasks`, `--parallel` at a time, each in its own VM. Every task is
+/// checked before any VM starts.
+pub async fn run_batch(
+    microvms: &Microvms,
+    shared: AgentRunArgs,
+    json: bool,
+) -> Result<Vec<TaskResult>> {
+    use futures_util::StreamExt;
+    let path = shared
+        .tasks
+        .clone()
+        .ok_or_else(|| Error::Invalid("no --tasks".into()))?;
+    let tasks = parse_tasks(&std::fs::read_to_string(&path)?)?;
+    let runs: Vec<(String, AgentRunArgs)> = tasks
+        .iter()
+        .map(|t| (t.name.clone(), task_args(&shared, t)))
+        .collect();
+    for (name, a) in &runs {
+        check(a).map_err(|e| Error::Invalid(format!("task {name}: {e}")))?;
+    }
+    let mut branches = std::collections::BTreeSet::new();
+    for (name, a) in &runs {
+        if let Some(b) = &a.branch
+            && !branches.insert(b.clone())
+        {
+            return Err(Error::Invalid(format!(
+                "task {name}: branch {b} is used by another task"
+            )));
+        }
+    }
+    eprintln!(
+        "lmv: {} tasks, {} at a time",
+        runs.len(),
+        usize::from(shared.parallel).min(runs.len())
+    );
+    let results = futures_util::stream::iter(runs)
+        .map(|(name, a)| async move {
+            let out = Out::labelled(&name);
+            let agent = a.agent;
+            let outcome = run(microvms, a, json, &out).await;
+            if let Err(e) = &outcome {
+                out.note(format!("failed: {e}"));
+            }
+            TaskResult {
+                name,
+                agent,
+                outcome,
+            }
+        })
+        .buffer_unordered(usize::from(shared.parallel))
+        .collect::<Vec<_>>()
+        .await;
+    let order: Vec<String> = tasks.into_iter().map(|t| t.name).collect();
+    let mut results = results;
+    results.sort_by_key(|r| order.iter().position(|n| *n == r.name));
+    Ok(results)
+}
+
+/// The batch's summary, one row per task.
+pub fn summary(results: &[TaskResult]) -> String {
+    let rows: Vec<[String; 5]> = results
+        .iter()
+        .map(|r| {
+            let (status, secs, what) = match &r.outcome {
+                Ok(o) => (
+                    if o.ok { "done" } else { "failed" }.to_string(),
+                    format!("{:.0} s", o.seconds),
+                    if o.pushed {
+                        format!("pushed {}", o.branch.as_deref().unwrap_or(""))
+                    } else if let Some(p) = &o.patch {
+                        format!("patch {}", p.display())
+                    } else if o.changed {
+                        "changed".into()
+                    } else {
+                        "no changes".into()
+                    },
+                ),
+                Err(e) => (
+                    "error".into(),
+                    "-".into(),
+                    e.to_string().chars().take(80).collect(),
+                ),
+            };
+            [
+                r.name.clone(),
+                r.agent.program().to_string(),
+                status,
+                secs,
+                what,
+            ]
+        })
+        .collect();
+    let head = ["task", "agent", "result", "time", "output"].map(String::from);
+    let widths: Vec<usize> = (0..5)
+        .map(|i| {
+            rows.iter()
+                .chain([&head])
+                .map(|r| r[i].chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let fmt = |r: &[String; 5]| {
+        r.iter()
+            .enumerate()
+            .map(|(i, c)| {
+                if i == 4 {
+                    c.clone()
+                } else {
+                    format!("{c:<w$}", w = widths[i])
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
+    };
+    let mut out = fmt(&head);
+    for r in &rows {
+        out.push('\n');
+        out.push_str(&fmt(r));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1029,6 +1331,150 @@ mod tests {
         // The claude and codex requests never carry the key.
         let claude = agent_request("e1".into(), &args(&[]), "x", Some("k"));
         assert!(!claude.env.contains_key("KIRO_API_KEY"));
+    }
+
+    #[test]
+    fn task_files_are_json_or_one_task_per_line() {
+        let json = r#"["fix the test", {"name": "docs", "task": "write docs", "agent": "codex",
+                       "branch": "lmv/docs", "model": "us.openai.gpt-6-astra"}]"#;
+        let tasks = parse_tasks(json).unwrap();
+        assert_eq!(
+            (tasks[0].name.as_str(), tasks[0].task.as_str()),
+            ("t1", "fix the test")
+        );
+        assert_eq!(tasks[1].name, "docs");
+        assert_eq!(tasks[1].agent, Some(AgentKind::Codex));
+        assert_eq!(tasks[1].branch.as_deref(), Some("lmv/docs"));
+        let lines = parse_tasks("# comment\nfirst task\n\n  second task  \n").unwrap();
+        assert_eq!(
+            lines
+                .iter()
+                .map(|t| (t.name.as_str(), t.task.as_str()))
+                .collect::<Vec<_>>(),
+            [("t1", "first task"), ("t2", "second task")]
+        );
+        assert!(parse_tasks("# nothing\n").is_err());
+        assert!(
+            parse_tasks(r#"[{"name": "a", "task": "x"}, {"name": "a", "task": "y"}]"#).is_err(),
+            "a name twice"
+        );
+        assert!(parse_tasks(r#"[{"name": "a b", "task": "x"}]"#).is_err());
+        assert!(parse_tasks(r#"[{"task": "x", "agent": "gemini"}]"#).is_err());
+        assert!(
+            parse_tasks(r#"[{"task": "x", "pirority": 1}]"#).is_err(),
+            "unknown field"
+        );
+    }
+
+    #[test]
+    fn each_task_gets_the_shared_options_and_its_own() {
+        let mut shared = args(&[
+            "--repo",
+            "o/r",
+            "--git-vendor",
+            "v",
+            "--push",
+            "--allow",
+            "pypi.org",
+        ]);
+        shared.task = None;
+        shared.tasks = Some(PathBuf::from("tasks.json"));
+        let t = TaskSpec {
+            name: "docs".into(),
+            task: "write docs".into(),
+            branch: None,
+            agent: Some(AgentKind::Codex),
+            model: None,
+        };
+        let a = task_args(&shared, &t);
+        assert_eq!(a.task.as_deref(), Some("write docs"));
+        assert!(a.tasks.is_none() && a.push && a.allow == ["pypi.org"]);
+        assert_eq!(
+            (a.agent, a.label.as_deref()),
+            (AgentKind::Codex, Some("docs"))
+        );
+        assert!(check_with(&a, None).is_ok());
+        // --tasks replaces --task and the per-run options.
+        assert!(
+            Wrap::try_parse_from([
+                "x",
+                "img",
+                "--tasks",
+                "f",
+                "--execution-role",
+                "a",
+                "--session-role",
+                "b"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Wrap::try_parse_from([
+                "x",
+                "img",
+                "--tasks",
+                "f",
+                "--task",
+                "t",
+                "--execution-role",
+                "a"
+            ])
+            .is_err()
+        );
+        assert!(
+            Wrap::try_parse_from([
+                "x",
+                "img",
+                "--tasks",
+                "f",
+                "--parallel",
+                "17",
+                "--execution-role",
+                "a"
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn the_summary_has_a_row_per_task() {
+        let ok = Outcome {
+            microvm_id: "m1".into(),
+            ok: true,
+            branch: Some("lmv/agent-docs-1".into()),
+            changed: true,
+            pushed: true,
+            patch: None,
+            seconds: 61.4,
+        };
+        let results = [
+            TaskResult {
+                name: "docs".into(),
+                agent: AgentKind::Claude,
+                outcome: Ok(ok),
+            },
+            TaskResult {
+                name: "t2".into(),
+                agent: AgentKind::Codex,
+                outcome: Err(Error::Invalid("boom".into())),
+            },
+        ];
+        let table = summary(&results);
+        let lines: Vec<&str> = table.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(
+            lines[0].starts_with("task  agent   result  time  output"),
+            "{table}"
+        );
+        assert!(
+            lines[1].contains("docs")
+                && lines[1].contains("done")
+                && lines[1].contains("61 s")
+                && lines[1].ends_with("pushed lmv/agent-docs-1")
+        );
+        assert!(
+            lines[2].contains("codex") && lines[2].contains("error") && lines[2].contains("boom")
+        );
     }
 
     #[test]

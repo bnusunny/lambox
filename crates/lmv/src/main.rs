@@ -543,8 +543,33 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 ));
             }
         },
+        Command::Agent(AgentCommand::Run(args)) if args.tasks.is_some() => {
+            let results = agent::run_batch(&control(s).await?, *args, s.json).await?;
+            if s.json {
+                for r in &results {
+                    let line = match &r.outcome {
+                        Ok(o) => serde_json::json!({
+                            "event": "agent", "task": r.name, "microvmId": o.microvm_id,
+                            "ok": o.ok, "branch": o.branch, "changed": o.changed,
+                            "pushed": o.pushed, "patch": o.patch, "seconds": o.seconds,
+                        }),
+                        Err(e) => serde_json::json!({
+                            "event": "agent", "task": r.name, "ok": false, "error": e.to_string(),
+                        }),
+                    };
+                    println!("{line}");
+                }
+            } else {
+                println!("{}", agent::summary(&results));
+            }
+            let all_ok = results
+                .iter()
+                .all(|r| r.outcome.as_ref().is_ok_and(|o| o.ok));
+            return Ok(if all_ok { 0 } else { 1 });
+        }
         Command::Agent(AgentCommand::Run(args)) => {
-            let outcome = agent::run(&control(s).await?, *args, s.json).await?;
+            let outcome =
+                agent::run(&control(s).await?, *args, s.json, &agent::Out::default()).await?;
             if s.json {
                 let line = serde_json::json!({
                     "event": "agent",

@@ -15,6 +15,7 @@ getrandom.workspace = true
 lambda-microvm.workspace = true
 lmv-plugin.workspace = true
 reqwest.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 tokio.workspace = true

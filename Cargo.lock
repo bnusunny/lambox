@@ -1700,6 +1700,7 @@ dependencies = [
  "lmv-init",
  "lmv-plugin",
  "reqwest",
+ "serde",
  "serde_json",
  "tar",
  "tokio",
