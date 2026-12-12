@@ -4,7 +4,9 @@
 # sandbox cannot, on purpose.
 #
 # Only jobs in the repository's aws-e2e environment can assume it (the trust policy matches
-# the token's sub claim), and that environment deploys from protected branches only, so a
+# the token's sub claim, which names the owner and repository by their immutable ids:
+# gh api repos/bnusunny/lmv/actions/oidc/customization/sub), and that environment
+# deploys from protected branches only, so a
 # pull request from a fork never gets these credentials. The permissions cover the test
 # images (lmv-ci-*, lmv-image-probe*), VMs started from them, passing the probe build role,
 # reading and writing the build-context prefix in the probe bucket (and listing the bucket,
