@@ -49,11 +49,13 @@ from .daemon import (
     _control_frame,
     _decode,
     _quote,
+    _start_frame,
+    _start_stream_path,
     _stdin_frame,
     _tunnel_close_error,
     exit_status,
 )
-from .errors import InvalidError, LmvError, TransportError
+from .errors import ApiError, InvalidError, LmvError, TransportError
 
 _to_thread = asyncio.to_thread
 
@@ -117,6 +119,10 @@ class AsyncExecStream:
     async def signal(self, sig: str) -> None:
         await self._ws.send(_control_frame({"op": "signal", "sig": sig}))
 
+    async def ack(self) -> None:
+        """On a start socket: release the exec at its exit."""
+        await self._ws.send(_control_frame({"op": "ack"}))
+
     async def close(self) -> None:
         await self._ws.close()
 
@@ -127,13 +133,22 @@ class AsyncExecFollower:
 
     RECONNECT_FOR = 300.0
 
-    def __init__(self, daemon: "AsyncDaemon", exec_id: str):
+    def __init__(self, daemon: "AsyncDaemon", exec_id: str, start: Optional[t.ExecStartRequest] = None):
         self._daemon = daemon
         self.exec_id = exec_id
         self.offsets = Offsets()
         self.reconnects = 0
         self._stream: Optional[AsyncExecStream] = None
         self._done = False
+        # With `start`, each connection starts the exec (or attaches to it) until a frame
+        # shows it started; reconnects after that only attach.
+        self._start = start
+        self._seen = False
+
+    async def _open(self) -> AsyncExecStream:
+        if self._start is not None and not self._seen:
+            return await self._daemon.exec_start_stream(self._start, self.offsets)
+        return await self._daemon.exec_stream(self.exec_id, self.offsets)
 
     async def stream(self) -> AsyncExecStream:
         """The open stream, for stdin or signals. Opens one if needed."""
@@ -142,7 +157,7 @@ class AsyncExecFollower:
             delay = 0.25
             while True:
                 try:
-                    self._stream = await self._daemon.exec_stream(self.exec_id, self.offsets)
+                    self._stream = await self._open()
                     break
                 except LmvError as e:
                     if not e.retryable or time.monotonic() + delay > deadline:
@@ -157,23 +172,55 @@ class AsyncExecFollower:
     async def __anext__(self) -> ExecEvent:
         if self._done:
             raise StopAsyncIteration
+        start_deadline = time.monotonic() + self._daemon.retry_for
+        start_delay = 0.25
         while True:
             stream = await self.stream()
             try:
                 event = await stream.next()
             except (OSError, TransportError):
                 event = None
+            except ApiError as e:
+                # A start socket's retryable start error (the exec limit, a suspending VM):
+                # start again, as the POST would be retried.
+                await stream.close()
+                self._stream = None
+                if not e.retryable or time.monotonic() + start_delay > start_deadline:
+                    raise
+                await asyncio.sleep(_backoff(start_delay))
+                start_delay = min(start_delay * 2, 4.0)
+                continue
             if event is None:
                 await stream.close()
                 self._stream = None
                 self.reconnects += 1
                 continue
+            self._seen = True
             self.offsets = Offsets(stream.offsets.stdout, stream.offsets.stderr)
             if isinstance(event, Exit):
                 self._done = True
-                await stream.close()
-                self._stream = None
+                # A start socket stays open for the ack.
+                if self._start is None:
+                    await stream.close()
+                    self._stream = None
             return event
+
+    async def ack(self) -> None:
+        """Release the exec after its exit: over the start socket while it is open (no request
+        of its own), else with `POST /v1/exec/{id}/ack`."""
+        stream, self._stream = self._stream, None
+        if stream is not None and self._start is not None and self._done:
+            try:
+                await stream.ack()
+                # The daemon releases on the ack, then closes: wait for that close.
+                while await stream.next(timeout=5) is not None:
+                    pass
+                return
+            except (OSError, TimeoutError, ConnectionClosed):
+                pass
+            finally:
+                await stream.close()
+        await self._daemon.exec_ack(self.exec_id)
 
 
 # ------------------------------------------------------------------------------- tunnel
@@ -369,6 +416,29 @@ class AsyncDaemon:
     def exec_follow(self, exec_id: str) -> AsyncExecFollower:
         return AsyncExecFollower(self, exec_id)
 
+    async def exec_start_stream(self, request: t.ExecStartRequest, offsets: Optional[Offsets] = None) -> AsyncExecStream:
+        """Open a start socket and send its start frame; see `Daemon.exec_start_stream`."""
+        offsets = offsets or Offsets()
+        stream = AsyncExecStream(await self._websocket(_start_stream_path(request, offsets)), offsets)
+        await stream._ws.send(_start_frame(request))
+        return stream
+
+    async def serves_exec_start_stream(self) -> bool:
+        """Whether this daemon starts execs on their stream socket, asking its health once.
+        Shared with `sync`: set `sync.start_stream_feature = False` for the three-request path."""
+        if self.sync.start_stream_feature is None:
+            await self.health()
+        return bool(self.sync.start_stream_feature)
+
+    async def exec_run(self, request: t.ExecStartRequest) -> AsyncExecFollower:
+        """Start an exec and follow it; see `Daemon.exec_run`."""
+        if await self.serves_exec_start_stream():
+            follower = AsyncExecFollower(self, request.id, start=request)
+            await follower.stream()
+            return follower
+        await self.exec_start(request)
+        return self.exec_follow(request.id)
+
     async def run(
         self,
         argv: List[str],
@@ -388,13 +458,15 @@ class AsyncDaemon:
         acknowledged afterwards, so it does not linger. With `session`, it runs in that
         session; see `Daemon.session_put`."""
         request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout, session)
-        await self.exec_start(request)
-        follower = self.exec_follow(request.id)
+        follower = await self.exec_run(request)
         if stdin is not None:
             stream = await follower.stream()
-            for i in range(0, len(stdin), 64 * 1024):
-                await stream.send_stdin(stdin[i:i + 64 * 1024])
-            await stream.close_stdin()
+            try:
+                for i in range(0, len(stdin), 64 * 1024):
+                    await stream.send_stdin(stdin[i:i + 64 * 1024])
+                await stream.close_stdin()
+            except ConnectionClosed:
+                pass  # The start failed: the first event raises its error.
         out, err = bytearray(), bytearray()
         async for event in follower:
             if isinstance(event, Stdout):
@@ -405,7 +477,7 @@ class AsyncDaemon:
                 await _call(on_stderr, event.data)
             elif isinstance(event, Exit):
                 try:
-                    await self.exec_ack(request.id)
+                    await follower.ack()
                 except LmvError:
                     pass
                 return CommandResult(exit_status(event.result), bytes(out), bytes(err), event.result)

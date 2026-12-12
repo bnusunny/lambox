@@ -94,7 +94,7 @@ describe("Daemon against lmv-init", { skip }, () => {
       const t0 = Date.now();
       const health = await w.waitReady(10_000);
       assert.ok(Date.now() - t0 >= 500);
-      assert.deepEqual(health.features, ["exec", "fs", "tcp"]);
+      assert.deepEqual(health.features, ["exec", "fs", "tcp", "exec-start-stream"]);
     } finally {
       await fresh.stop();
     }
@@ -285,3 +285,66 @@ test("a dead daemon is a retryable transport error", async () => {
   d.retryForMs = 0;
   await assert.rejects(d.health(), (e: unknown) => e instanceof TransportError && e.retryable);
 });
+
+for (const serves of [true, false]) {
+  describe(`run and execRun ${serves ? "on the start socket" : "on the three-request fallback"}`, { skip }, () => {
+    let proc: DaemonProcess;
+    let d: Daemon;
+
+    before(async () => {
+      proc = await startDaemon();
+      await startVm(proc.base);
+      d = Daemon.direct(proc.base);
+      assert.equal(await d.servesExecStartStream(), true);
+      d.startStreamFeature = serves;
+    });
+    after(async () => {
+      await proc?.stop();
+    });
+
+    test("run returns status, output and stdin, and acknowledges its exec", async () => {
+      const r = await d.run(["/bin/sh", "-c", "printf out; printf err >&2; exit 3"]);
+      assert.deepEqual([r.exitCode, r.stdout.toString(), r.stderr.toString()], [3, "out", "err"]);
+      const data = Buffer.alloc(200_000, "x");
+      assert.ok((await d.run(["cat"], { stdin: data })).stdout.equals(data));
+      assert.equal((await d.run(["sleep", "30"], { timeout: 1 })).exitCode, 124);
+      assert.deepEqual(await d.execList(), []);
+    });
+
+    test("start errors are the same ApiError", async () => {
+      const isStart = (e: unknown) => e instanceof ApiError && e.status === 400 && e.code === types.ErrorCode.E_EXEC_START;
+      await assert.rejects(d.run(["/no/such/program"]), isStart);
+      await assert.rejects(d.run(["/no/such/program"], { stdin: Buffer.from("input") }), isStart);
+      await d.execStart({ id: "busy", argv: ["sleep", "5"] });
+      await assert.rejects(
+        (async () => {
+          for await (const _ of await d.execRun({ id: "busy", argv: ["sleep", "6"] })) {
+            // drain
+          }
+        })(),
+        (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === types.ErrorCode.E_EXEC_CONFLICT,
+      );
+      await d.execKill("busy");
+    });
+
+    test("ack releases the exec, which is kept until then", async () => {
+      const follower = await d.execRun({ id: "acked", argv: ["true"] });
+      let exit = false;
+      for await (const e of follower) exit ||= e.type === "exit";
+      assert.ok(exit);
+      assert.equal((await d.execGet("acked")).state, types.ExecState.EXITED);
+      await follower.ack();
+      await assert.rejects(d.execGet("acked"), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_EXEC_NOT_FOUND);
+    });
+
+    test("a stream dropped before any frame reconnects to the same exec", async () => {
+      const follower = await d.execRun({ id: "dropped", argv: ["/bin/sh", "-c", "sleep 0.3; echo out"] });
+      (await follower.stream()).terminate();
+      let out = "";
+      for await (const e of follower) if (e.type === "stdout") out += e.data.toString();
+      assert.equal(out, "out\n");
+      assert.equal(follower.reconnects, 1);
+      await follower.ack();
+    });
+  });
+}

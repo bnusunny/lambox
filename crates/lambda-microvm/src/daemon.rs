@@ -156,7 +156,13 @@ pub struct Daemon {
     base: String,
     access: Access,
     port: u16,
+    /// Whether the daemon serves the one-request exec (`exec-start-stream` in its health
+    /// features). Learned from the first health answer and shared by clones of this handle.
+    start_stream: Arc<std::sync::Mutex<Option<bool>>>,
 }
+
+/// The health feature of a daemon that starts and streams an exec on one socket.
+pub const FEATURE_EXEC_START_STREAM: &str = "exec-start-stream";
 
 /// Options for a single-file upload.
 #[derive(Debug, Clone, Default)]
@@ -187,6 +193,7 @@ impl Daemon {
             base: base_url.trim_end_matches('/').to_string(),
             access: Access::Direct,
             port: DAEMON_PORT,
+            start_stream: Arc::default(),
         }
     }
 
@@ -209,6 +216,7 @@ impl Daemon {
                 cached: Mutex::new(None),
             })),
             port: DAEMON_PORT,
+            start_stream: Arc::default(),
         }
     }
 
@@ -317,7 +325,34 @@ impl Daemon {
     pub async fn health(&self) -> Result<Health> {
         let health: Health = self.json(Method::GET, "/v1/health", None).await?;
         crate::check_daemon_proto(health.proto).map_err(Error::Proto)?;
+        let serves = health
+            .features
+            .iter()
+            .any(|f| f == FEATURE_EXEC_START_STREAM);
+        *self.start_stream.lock().expect("feature lock") = Some(serves);
         Ok(health)
+    }
+
+    /// Whether [`Daemon::exec_run`] starts execs on their stream socket, asking the daemon's
+    /// health once per handle.
+    pub async fn serves_exec_start_stream(&self) -> Result<bool> {
+        let known = *self.start_stream.lock().expect("feature lock");
+        match known {
+            Some(serves) => Ok(serves),
+            None => Ok(self
+                .health()
+                .await?
+                .features
+                .iter()
+                .any(|f| f == FEATURE_EXEC_START_STREAM)),
+        }
+    }
+
+    /// Override what the daemon's health said about `exec-start-stream`: `Some(false)` makes
+    /// [`Daemon::exec_run`] use the three-request path. For tests of that path.
+    #[doc(hidden)]
+    pub fn set_exec_start_stream(&self, serves: Option<bool>) {
+        *self.start_stream.lock().expect("feature lock") = serves;
     }
 
     /// Check that the API answers (the VM started, and this caller is served).
@@ -436,6 +471,29 @@ impl Daemon {
         .map(|_| ())
     }
 
+    /// Open a `start=1` stream and send its start frame: the daemon starts the exec, or
+    /// attaches to it when it already runs with this request.
+    pub async fn exec_start_stream(
+        &self,
+        request: &ExecStartRequest,
+        offsets: Offsets,
+    ) -> Result<ExecStream> {
+        let path = format!(
+            "/v1/exec/{}/stream?start=1&stdout={}&stderr={}",
+            encode(&request.id),
+            offsets.stdout,
+            offsets.stderr
+        );
+        let mut stream = ExecStream {
+            ws: self.websocket(&path).await?,
+            offsets,
+        };
+        stream
+            .control(serde_json::json!({"op": "start", "request": request}))
+            .await?;
+        Ok(stream)
+    }
+
     /// Open the exec's output stream from the given byte offsets.
     pub async fn exec_stream(&self, id: &str, offsets: Offsets) -> Result<ExecStream> {
         let path = format!(
@@ -459,7 +517,26 @@ impl Daemon {
             offsets: Offsets::default(),
             stream: None,
             reconnects: 0,
+            start: None,
+            seen: false,
+            exited: false,
         }
+    }
+
+    /// Start an exec and follow it. On a daemon that lists `exec-start-stream` the exec starts
+    /// on its stream socket, one request in all (`EXEC-ONE-REQUEST.md`); otherwise this is
+    /// [`Daemon::exec_start`] then [`Daemon::exec_follow`]. A start error is returned here on
+    /// the old path and by the follower's first [`ExecFollower::next`] on the new one, as the
+    /// same [`Error::Api`]. Release the exec with [`ExecFollower::ack`] after the exit.
+    pub async fn exec_run(&self, request: &ExecStartRequest) -> Result<ExecFollower> {
+        let mut follower = self.exec_follow(&request.id);
+        if self.serves_exec_start_stream().await? {
+            follower.start = Some(request.clone());
+            follower.stream().await?;
+        } else {
+            self.exec_start(request).await?;
+        }
+        Ok(follower)
     }
 
     // ---------------------------------------------------------------------------- fs
@@ -750,6 +827,16 @@ impl ExecStream {
                                     }
                                     return Ok(Some(ExecEvent::Gap { channel, from, to }));
                                 }
+                                // A `start=1` socket whose start failed: the error the POST
+                                // would have returned.
+                                Some("error") => {
+                                    let error = serde_json::from_value(event["error"].clone())
+                                        .map_err(|e| {
+                                            Error::Invalid(format!("bad error event: {e}"))
+                                        })?;
+                                    let status = event["status"].as_u64().unwrap_or(400) as u16;
+                                    return Err(Error::Api { status, error });
+                                }
                                 _ => continue,
                             }
                         }
@@ -778,6 +865,11 @@ impl ExecStream {
             .await
     }
 
+    /// On a `start=1` socket: release the exec at its exit (`{"op":"ack"}`).
+    pub async fn ack(&mut self) -> Result<()> {
+        self.control(serde_json::json!({"op": "ack"})).await
+    }
+
     async fn control(&mut self, value: serde_json::Value) -> Result<()> {
         let mut frame = vec![5u8];
         frame.extend_from_slice(value.to_string().as_bytes());
@@ -792,6 +884,12 @@ pub struct ExecFollower {
     offsets: Offsets,
     stream: Option<ExecStream>,
     reconnects: u32,
+    /// The request, when the exec starts on its stream socket (`exec_run` on a daemon that
+    /// serves it). Each connection sends it until a frame shows the exec started.
+    start: Option<ExecStartRequest>,
+    /// Whether any frame arrived, so the exec has started and reconnects only attach.
+    seen: bool,
+    exited: bool,
 }
 
 /// How long the follower keeps trying to reconnect before it gives up.
@@ -814,7 +912,13 @@ impl ExecFollower {
         let deadline = Instant::now() + RECONNECT_FOR;
         let mut delay = Duration::from_millis(250);
         loop {
-            match self.daemon.exec_stream(&self.id, self.offsets).await {
+            let opened = match &self.start {
+                Some(request) if !self.seen => {
+                    self.daemon.exec_start_stream(request, self.offsets).await
+                }
+                _ => self.daemon.exec_stream(&self.id, self.offsets).await,
+            };
+            match opened {
                 Ok(stream) => return Ok(stream),
                 Err(e) if e.retryable() && Instant::now() + delay < deadline => {
                     tokio::time::sleep(delay).await;
@@ -827,13 +931,23 @@ impl ExecFollower {
 
     /// The next event; `Ok(None)` after the exit event.
     pub async fn next(&mut self) -> Result<Option<ExecEvent>> {
+        if self.exited {
+            return Ok(None);
+        }
+        let start_deadline = Instant::now() + RETRY_WINDOW;
+        let mut start_delay = Duration::from_millis(250);
         loop {
             let stream = self.stream().await?;
             match stream.next().await {
                 Ok(Some(event)) => {
                     self.offsets = stream.offsets();
+                    self.seen = true;
                     if matches!(event, ExecEvent::Exit(_)) {
-                        self.stream = None;
+                        self.exited = true;
+                        // A start socket stays open for the ack.
+                        if self.start.is_none() {
+                            self.stream = None;
+                        }
                     }
                     return Ok(Some(event));
                 }
@@ -842,9 +956,39 @@ impl ExecFollower {
                     self.stream = None;
                     self.reconnects += 1;
                 }
+                // A start socket's retryable start error (the exec limit, a suspending VM):
+                // send the start again, as the POST would be retried.
+                Err(e @ Error::Api { .. })
+                    if e.retryable()
+                        && self.start.is_some()
+                        && Instant::now() + start_delay < start_deadline =>
+                {
+                    self.stream = None;
+                    tokio::time::sleep(jittered(start_delay)).await;
+                    start_delay = (start_delay * 2).min(Duration::from_secs(4));
+                }
                 Err(e) => return Err(e),
             }
         }
+    }
+
+    /// Release the exec after its exit: over the start socket when it is still open (no
+    /// request of its own), else with `POST /v1/exec/{id}/ack`.
+    pub async fn ack(&mut self) -> Result<()> {
+        if let Some(mut stream) = self.stream.take()
+            && self.start.is_some()
+            && self.exited
+            && stream.ack().await.is_ok()
+        {
+            // The daemon releases on the ack and then closes; wait for that close so the
+            // release has happened when this returns.
+            let _ = tokio::time::timeout(Duration::from_secs(5), async {
+                while let Ok(Some(_)) = stream.next().await {}
+            })
+            .await;
+            return Ok(());
+        }
+        self.daemon.exec_ack(&self.id).await
     }
 }
 

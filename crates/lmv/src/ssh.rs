@@ -167,8 +167,7 @@ async fn root(daemon: &Daemon, script: &str, args: &[&str]) -> Result<(i32, Stri
         kill_grace_sec: None,
         session: None,
     };
-    daemon.exec_start(&request).await?;
-    let mut follower = daemon.exec_follow(&id);
+    let mut follower = daemon.exec_run(&request).await?;
     let (mut out, mut err) = (Vec::new(), Vec::new());
     loop {
         match follower.next().await? {
@@ -176,7 +175,7 @@ async fn root(daemon: &Daemon, script: &str, args: &[&str]) -> Result<(i32, Stri
             Some(ExecEvent::Stderr(b)) => err.extend_from_slice(&b),
             Some(ExecEvent::Gap { .. }) => {}
             Some(ExecEvent::Exit(r)) => {
-                let _ = daemon.exec_ack(&id).await;
+                let _ = follower.ack().await;
                 return Ok((
                     crate::exec::exit_status(&r),
                     String::from_utf8_lossy(&out).into_owned(),

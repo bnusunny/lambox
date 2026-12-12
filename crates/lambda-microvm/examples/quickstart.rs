@@ -37,9 +37,9 @@ async fn main() -> lambda_microvm::Result<()> {
         kill_grace_sec: None,
         session: None,
     };
-    daemon.exec_start(&request).await?;
-    // The follower reconnects when a suspend and resume drops the stream.
-    let mut follower = daemon.exec_follow(&request.id);
+    // One request starts the exec and carries its output. The follower reconnects when a
+    // suspend and resume drops the stream.
+    let mut follower = daemon.exec_run(&request).await?;
     while let Some(event) = follower.next().await? {
         match event {
             ExecEvent::Stdout(b) => print!("{}", String::from_utf8_lossy(&b)),
@@ -48,6 +48,8 @@ async fn main() -> lambda_microvm::Result<()> {
             ExecEvent::Exit(result) => println!("exit: {:?}", result.code),
         }
     }
+    // Release the exec's buffers in the daemon.
+    follower.ack().await?;
 
     vms.terminate(&vm.microvm_id).await
 }

@@ -31,23 +31,26 @@ def test_wait_ready_waits_for_the_run_hook(daemon_process):
     started = time.monotonic()
     health = d.wait_ready(timeout=10)
     assert time.monotonic() - started >= 0.5
-    assert health.features == ["exec", "fs", "tcp"]
+    assert health.features == ["exec", "fs", "tcp", "exec-start-stream"]
 
 
-def test_run_returns_status_and_output(daemon):
+def test_run_returns_status_and_output(daemon_both):
+    daemon = daemon_both
     r = daemon.run(["/bin/sh", "-c", "printf out; printf err >&2; exit 3"])
     assert (r.exit_code, r.stdout, r.stderr) == (3, b"out", b"err")
     assert r.result.kind == types.ExecResultKind.EXITED
     assert daemon.exec_list() == [], "run acknowledges its exec"
 
 
-def test_run_feeds_stdin_and_sets_the_environment(daemon):
+def test_run_feeds_stdin_and_sets_the_environment(daemon_both):
+    daemon = daemon_both
     assert daemon.run(["cat"], stdin=b"x" * 200_000).stdout == b"x" * 200_000
     r = daemon.run(["env"], env={"ONLY": "this"})
     assert sorted(r.stdout.decode().split()) == ["ONLY=this", "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
 
 
-def test_timeout_kill_and_signal_statuses(daemon):
+def test_timeout_kill_and_signal_statuses(daemon_both):
+    daemon = daemon_both
     assert daemon.run(["sleep", "30"], timeout=1).exit_code == 124
     daemon.exec_start(req("k", ["sleep", "30"]))
     daemon.exec_kill("k")
@@ -226,3 +229,49 @@ def test_the_follower_reconnects_when_its_stream_drops(daemon):
                 first = False
     assert out == b"1\n2\n3\n4\n5\n"
     assert follower.reconnects >= 1
+
+
+def test_exec_run_raises_the_same_start_errors_on_both_paths(daemon_both):
+    d = daemon_both
+    with pytest.raises(ApiError) as e:
+        d.run(["/no/such/program"])
+    assert (e.value.status, e.value.code) == (400, types.ErrorCode.E_EXEC_START)
+    with pytest.raises(ApiError) as e:
+        d.run(["/no/such/program"], stdin=b"input")
+    assert e.value.code == types.ErrorCode.E_EXEC_START
+    d.exec_start(req("busy", ["sleep", "5"]))
+    with pytest.raises(ApiError) as e:
+        list(d.exec_run(req("busy", ["sleep", "6"])))
+    assert (e.value.status, e.value.code) == (409, types.ErrorCode.E_EXEC_CONFLICT)
+    d.exec_kill("busy")
+
+
+def test_exec_run_acks_over_the_start_socket(daemon_both):
+    d = daemon_both
+    follower = d.exec_run(req("acked", ["/bin/sh", "-c", "echo hi"]))
+    events = list(follower)
+    assert isinstance(events[-1], Exit) and events[-1].result.code == 0
+    assert d.exec_get("acked").state == types.ExecState.EXITED, "kept until the ack"
+    follower.ack()
+    with pytest.raises(ApiError) as e:
+        d.exec_get("acked")
+    assert e.value.code == types.ErrorCode.E_EXEC_NOT_FOUND
+
+
+def test_a_start_socket_dropped_before_any_frame_starts_the_exec_once(daemon):
+    assert daemon.serves_exec_start_stream()
+    follower = daemon.exec_run(req("once", ["/bin/sh", "-c", "sleep 0.3; echo out"]))
+    follower._stream._ws.close()
+    out = b"".join(e.data for e in follower if isinstance(e, Stdout))
+    assert out == b"out\n"
+    assert follower.reconnects == 1
+    follower.ack()
+    assert daemon.exec_list() == []
+
+
+def test_a_new_handle_learns_the_feature_from_health(daemon_process):
+    start_vm(daemon_process)
+    d = Daemon.direct(daemon_process)
+    assert d.start_stream_feature is None
+    assert d.run(["true"]).exit_code == 0
+    assert d.start_stream_feature is True

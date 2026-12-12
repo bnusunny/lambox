@@ -156,8 +156,17 @@ function decodeFrame(data: Buffer, offsets: Offsets): ExecEvent | null {
       else if (gap.channel === 2) offsets.stderr = gap.end;
       return gap;
     }
+    // A start socket whose start failed: the error `POST /v1/exec` would have thrown.
+    if (event.event === "error") throw fromHttp(Number(event.status ?? 400), JSON.stringify(event.error));
   }
   return null;
+}
+
+/** The health feature of a daemon that starts and streams an exec on one socket. */
+export const FEATURE_EXEC_START_STREAM = "exec-start-stream";
+
+function controlFrame(op: Record<string, unknown>): Buffer {
+  return Buffer.concat([Buffer.from([5]), Buffer.from(JSON.stringify(op))]);
 }
 
 // ------------------------------------------------------------------------------- websockets
@@ -304,11 +313,21 @@ export class ExecStream {
   }
 
   closeStdin(): Promise<void> {
-    return this.inbox.send(Buffer.concat([Buffer.from([5]), Buffer.from(JSON.stringify({ op: "stdin_close" }))]));
+    return this.inbox.send(controlFrame({ op: "stdin_close" }));
   }
 
   signal(sig: string): Promise<void> {
-    return this.inbox.send(Buffer.concat([Buffer.from([5]), Buffer.from(JSON.stringify({ op: "signal", sig }))]));
+    return this.inbox.send(controlFrame({ op: "signal", sig }));
+  }
+
+  /** On a start socket: release the exec at its exit. */
+  ack(): Promise<void> {
+    return this.inbox.send(controlFrame({ op: "ack" }));
+  }
+
+  /** On a start socket: the first frame, which starts the exec or attaches to it. */
+  start(request: t.ExecStartRequest): Promise<void> {
+    return this.inbox.send(controlFrame({ op: "start", request: t.ExecStartRequest.encode(request) }));
   }
 
   close(): void {
@@ -329,11 +348,21 @@ export class ExecFollower implements AsyncIterableIterator<ExecEvent> {
   reconnects = 0;
   private current: ExecStream | undefined;
   private done = false;
+  /** Whether any frame arrived, so the exec started and reconnects only attach. */
+  private seen = false;
 
+  /** With `start`, each connection starts the exec (or attaches to it) until a frame shows it
+   * started; reconnects after that only attach. */
   constructor(
     private readonly daemon: Daemon,
     readonly execId: string,
+    private readonly start?: t.ExecStartRequest,
   ) {}
+
+  private open(): Promise<ExecStream> {
+    if (this.start !== undefined && !this.seen) return this.daemon.execStartStream(this.start, this.offsets);
+    return this.daemon.execStream(this.execId, this.offsets);
+  }
 
   /** The open stream, for stdin or signals. Opens one if needed. */
   async stream(): Promise<ExecStream> {
@@ -342,7 +371,7 @@ export class ExecFollower implements AsyncIterableIterator<ExecEvent> {
       let delay = 250;
       for (;;) {
         try {
-          this.current = await this.daemon.execStream(this.execId, this.offsets);
+          this.current = await this.open();
           break;
         } catch (e) {
           if (!(e instanceof LmvError) || !e.retryable || Date.now() + delay > deadline) throw e;
@@ -360,12 +389,24 @@ export class ExecFollower implements AsyncIterableIterator<ExecEvent> {
 
   async next(): Promise<IteratorResult<ExecEvent>> {
     if (this.done) return { done: true, value: undefined };
+    const startDeadline = Date.now() + this.daemon.retryForMs;
+    let startDelay = 250;
     for (;;) {
       const stream = await this.stream();
       let event: ExecEvent | null;
       try {
         event = await stream.next();
       } catch (e) {
+        if (e instanceof ApiError) {
+          // A start socket's retryable start error (the exec limit, a suspending VM): start
+          // again, as the POST would be retried.
+          stream.close();
+          this.current = undefined;
+          if (!e.retryable || Date.now() + startDelay > startDeadline) throw e;
+          await sleep(backoff(startDelay));
+          startDelay = Math.min(startDelay * 2, 4000);
+          continue;
+        }
         if (!(e instanceof TransportError)) throw e;
         event = null;
       }
@@ -375,14 +416,38 @@ export class ExecFollower implements AsyncIterableIterator<ExecEvent> {
         this.reconnects += 1;
         continue;
       }
+      this.seen = true;
       this.offsets = { ...stream.offsets };
       if (event.type === "exit") {
         this.done = true;
-        stream.close();
-        this.current = undefined;
+        // A start socket stays open for the ack.
+        if (this.start === undefined) {
+          stream.close();
+          this.current = undefined;
+        }
       }
       return { done: false, value: event };
     }
+  }
+
+  /** Release the exec after its exit: over the start socket while it is open (no request of
+   * its own), else with `POST /v1/exec/{id}/ack`. */
+  async ack(): Promise<void> {
+    const stream = this.current;
+    this.current = undefined;
+    if (stream !== undefined && this.start !== undefined && this.done) {
+      try {
+        await stream.ack();
+        // The daemon releases on the ack, then closes: wait for that close.
+        while ((await stream.next(5000)) !== null);
+        return;
+      } catch {
+        // Fall back to the request below.
+      } finally {
+        stream.close();
+      }
+    }
+    await this.daemon.execAck(this.execId);
   }
 
   async return(): Promise<IteratorResult<ExecEvent>> {
@@ -526,6 +591,9 @@ export class Daemon {
    * 503 or E_NOT_READY for a while). 0 fails at once. */
   retryForMs = 60_000;
   readonly port = DAEMON_PORT;
+  /** Whether the daemon serves the one-request exec: undefined until a health answer says.
+   * `false` makes `run` and `execRun` use the three-request path. */
+  startStreamFeature: boolean | undefined;
 
   private constructor(
     baseUrl: string,
@@ -634,6 +702,7 @@ export class Daemon {
     if (health.proto < SUPPORTED_PROTO[0] || health.proto > SUPPORTED_PROTO[1]) {
       throw new ProtocolMismatch(health.proto, SUPPORTED_PROTO);
     }
+    this.startStreamFeature = (health.features ?? []).includes(FEATURE_EXEC_START_STREAM);
     return health;
   }
 
@@ -697,11 +766,40 @@ export class Daemon {
     return new ExecFollower(this, execId);
   }
 
+  /** Open a start socket and send its start frame: the daemon starts the exec, or attaches to
+   * it when it already runs with this request. */
+  async execStartStream(request: t.ExecStartRequest, offsets: Offsets = { stdout: 0, stderr: 0 }): Promise<ExecStream> {
+    const path = `/v1/exec/${quote(request.id)}/stream?start=1&stdout=${offsets.stdout}&stderr=${offsets.stderr}`;
+    const stream = new ExecStream(await this.websocket(path), offsets);
+    await stream.start(request);
+    return stream;
+  }
+
+  /** Whether this daemon starts execs on their stream socket, asking its health once. */
+  async servesExecStartStream(): Promise<boolean> {
+    if (this.startStreamFeature === undefined) await this.health();
+    return this.startStreamFeature === true;
+  }
+
+  /** Start an exec and follow it. On a daemon that lists `exec-start-stream` the exec starts on
+   * its stream socket, one request in all (EXEC-ONE-REQUEST.md); otherwise this is `execStart`
+   * then `execFollow`. A start error is thrown here on the old path and by the first event on
+   * the new one, as the same `ApiError`. Call the follower's `ack()` after the exit. */
+  async execRun(request: t.ExecStartRequest): Promise<ExecFollower> {
+    if (await this.servesExecStartStream()) {
+      const follower = new ExecFollower(this, request.id, request);
+      await follower.stream();
+      return follower;
+    }
+    await this.execStart(request);
+    return this.execFollow(request.id);
+  }
+
   /** Run a command to its end and resolve with its status and output. Output also goes to the
    * callbacks as it arrives. The exec is acknowledged afterwards, so it does not linger. */
   async run(argv: string[], options: RunOptions = {}): Promise<CommandResult> {
     const execId = "js-" + randomBytes(6).toString("hex");
-    await this.execStart({
+    const follower = await this.execRun({
       id: execId,
       argv: [...argv],
       cwd: options.cwd ?? null,
@@ -712,13 +810,17 @@ export class Daemon {
       timeout_sec: options.timeout ?? null,
       session: options.session ?? null,
     });
-    const follower = this.execFollow(execId);
     if (options.stdin !== undefined) {
       const stream = await follower.stream();
-      for (let i = 0; i < options.stdin.length; i += STDIN_CHUNK) {
-        await stream.sendStdin(options.stdin.subarray(i, i + STDIN_CHUNK));
+      try {
+        for (let i = 0; i < options.stdin.length; i += STDIN_CHUNK) {
+          await stream.sendStdin(options.stdin.subarray(i, i + STDIN_CHUNK));
+        }
+        await stream.closeStdin();
+      } catch (e) {
+        // The start failed and the daemon closed the socket: the first event throws its error.
+        if (!(e instanceof TransportError)) throw e;
       }
-      await stream.closeStdin();
     }
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -730,7 +832,7 @@ export class Daemon {
         err.push(event.data);
         await options.onStderr?.(event.data);
       } else if (event.type === "exit") {
-        await this.execAck(execId).catch(() => undefined);
+        await follower.ack().catch(() => undefined);
         return { exitCode: exitStatus(event.result), stdout: Buffer.concat(out), stderr: Buffer.concat(err), result: event.result };
       }
     }

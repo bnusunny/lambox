@@ -469,3 +469,189 @@ async fn health_advertises_exec() {
     let (_, body) = d.raw("GET", "/v1/health", "").await;
     assert!(body.contains(r#""features":["exec","#), "{body}");
 }
+
+// ------------------------------------------------------------ one-request exec (start=1)
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
+
+fn control(value: Value) -> Message {
+    let mut bytes = vec![5u8];
+    bytes.extend_from_slice(value.to_string().as_bytes());
+    Message::Binary(bytes.into())
+}
+
+/// Open a `start=1` socket and send its start frame.
+async fn start_socket(d: &Daemon, path_id: &str, request: Value) -> Socket {
+    let mut ws = d.connect(path_id, "?start=1&stdout=0&stderr=0").await;
+    ws.send(control(json!({"op": "start", "request": request})))
+        .await
+        .unwrap();
+    ws
+}
+
+/// Read frames until the exit event (or the close), without closing the socket.
+async fn read_to_exit(ws: &mut Socket) -> Transcript {
+    let mut t = Transcript::default();
+    let reading = async {
+        while let Some(message) = ws.next().await {
+            match message.unwrap() {
+                Message::Binary(b) => match b[0] {
+                    1 => t.stdout.extend_from_slice(&b[1..]),
+                    2 => t.stderr.extend_from_slice(&b[1..]),
+                    3 => {
+                        let event: Value = serde_json::from_slice(&b[1..]).unwrap();
+                        let last = event["event"] == "exit";
+                        t.events.push(event);
+                        if last {
+                            break;
+                        }
+                    }
+                    other => panic!("unexpected channel {other}"),
+                },
+                Message::Close(frame) => {
+                    t.close_code = frame.map(|f| u16::from(f.code));
+                    break;
+                }
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), reading)
+        .await
+        .expect("the stream reached the exit");
+    t
+}
+
+async fn exec_status(d: &Daemon, id: &str) -> (u16, Value) {
+    d.call("GET", &format!("/v1/exec/{id}"), Value::Null).await
+}
+
+#[tokio::test]
+async fn a_start_socket_starts_streams_and_releases_on_ack() {
+    let d = daemon().await;
+    let mut ws = start_socket(&d, "one", sh("one", "printf out; printf err >&2; exit 4")).await;
+    let t = read_to_exit(&mut ws).await;
+    assert_eq!(t.stdout, b"out");
+    assert_eq!(t.stderr, b"err");
+    assert_eq!(t.exit()["result"]["code"], 4, "{:?}", t.events);
+    ws.send(control(json!({"op": "ack"}))).await.unwrap();
+    let rest = read_all(ws).await;
+    assert_eq!(rest.close_code, Some(1000));
+    let (status, body) = exec_status(&d, "one").await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (404, Some("E_EXEC_NOT_FOUND"))
+    );
+}
+
+#[tokio::test]
+async fn an_ack_sent_before_the_exit_applies_at_the_exit() {
+    let d = daemon().await;
+    let mut ws = start_socket(&d, "early", sh("early", "sleep 0.3")).await;
+    ws.send(control(json!({"op": "ack"}))).await.unwrap();
+    let t = read_all(ws).await;
+    assert_eq!(t.exit()["result"]["code"], 0);
+    assert_eq!(t.close_code, Some(1000));
+    assert_eq!(exec_status(&d, "early").await.0, 404);
+}
+
+#[tokio::test]
+async fn a_start_socket_closed_without_an_ack_leaves_the_exec_retained() {
+    let d = daemon().await;
+    let mut ws = start_socket(&d, "kept", sh("kept", "true")).await;
+    read_to_exit(&mut ws).await;
+    ws.close(None).await.unwrap();
+    drop(ws);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (status, info) = exec_status(&d, "kept").await;
+    assert_eq!((status, info["state"].as_str()), (200, Some("exited")));
+}
+
+#[tokio::test]
+async fn an_identical_start_frame_attaches_and_a_different_one_conflicts() {
+    let d = daemon().await;
+    assert_eq!(d.start(sh("both", "sleep 0.5; printf done")).await.0, 201);
+
+    let ws = start_socket(&d, "both", sh("both", "printf other")).await;
+    let t = read_all(ws).await;
+    assert_eq!(t.events.len(), 1, "{:?}", t.events);
+    let event = &t.events[0];
+    assert_eq!(event["event"], "error");
+    assert_eq!(event["status"], 409);
+    assert_eq!(event["error"]["code"], "E_EXEC_CONFLICT");
+    assert_eq!(event["error"]["retryable"], false);
+    assert_eq!(t.close_code, Some(1000));
+
+    let mut ws = start_socket(&d, "both", sh("both", "sleep 0.5; printf done")).await;
+    ws.send(control(json!({"op": "ack"}))).await.unwrap();
+    let t = read_all(ws).await;
+    assert_eq!(t.stdout, b"done");
+    assert_eq!(t.exit()["result"]["code"], 0);
+    assert_eq!(exec_status(&d, "both").await.0, 404);
+}
+
+#[tokio::test]
+async fn a_start_frame_for_another_id_is_a_bad_request() {
+    let d = daemon().await;
+    let t = read_all(start_socket(&d, "path", sh("body", "true")).await).await;
+    assert_eq!(t.events[0]["status"], 400);
+    assert_eq!(t.events[0]["error"]["code"], "E_BAD_REQUEST");
+    assert_eq!(exec_status(&d, "body").await.0, 404);
+    assert_eq!(exec_status(&d, "path").await.0, 404);
+}
+
+#[tokio::test]
+async fn a_start_failure_arrives_as_an_error_event() {
+    let d = daemon().await;
+    let request = json!({"id": "nope", "argv": ["/does/not/exist"]});
+    let (http_status, http_body) = d.start(request.clone()).await;
+    let t = read_all(start_socket(&d, "nope", request).await).await;
+    assert_eq!(t.events[0]["status"], http_status, "{:?}", t.events);
+    assert_eq!(t.events[0]["error"]["code"], http_body["code"]);
+}
+
+#[tokio::test]
+async fn a_start_socket_whose_first_frame_is_not_a_start_is_closed_with_1008() {
+    let d = daemon().await;
+    let mut ws = d.connect("x", "?start=1").await;
+    ws.send(control(json!({"op": "ack"}))).await.unwrap();
+    let t = read_all(ws).await;
+    assert_eq!(t.close_code, Some(1008));
+    assert!(t.events.is_empty());
+
+    let mut ws = d.connect("x", "?start=1").await;
+    ws.send(Message::Binary(vec![0u8, b'h', b'i'].into()))
+        .await
+        .unwrap();
+    assert_eq!(read_all(ws).await.close_code, Some(1008));
+    assert_eq!(exec_status(&d, "x").await.0, 404);
+}
+
+#[tokio::test]
+async fn a_start_socket_is_refused_while_the_vm_suspends() {
+    let d = daemon().await;
+    let hook = "/aws/lambda-microvms/runtime/v1/suspend";
+    assert_eq!(d.raw("POST", hook, "{}").await.0, 200);
+    let t = read_all(start_socket(&d, "late", sh("late", "true")).await).await;
+    assert_eq!(t.events[0]["status"], 503, "{:?}", t.events);
+    assert_eq!(t.events[0]["error"]["code"], "E_NOT_READY");
+    assert_eq!(t.events[0]["error"]["retryable"], true);
+}
+
+#[tokio::test]
+async fn an_ack_followed_at_once_by_a_close_still_releases() {
+    let d = daemon().await;
+    for i in 0..20 {
+        let id = format!("quick-{i}");
+        let mut ws = start_socket(&d, &id, sh(&id, "true")).await;
+        read_to_exit(&mut ws).await;
+        ws.send(control(json!({"op": "ack"}))).await.unwrap();
+        ws.close(None).await.unwrap();
+        drop(ws);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while exec_status(&d, &id).await.0 != 404 {
+            assert!(Instant::now() < deadline, "{id} was not released");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}

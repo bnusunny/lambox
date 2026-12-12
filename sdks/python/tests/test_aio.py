@@ -26,6 +26,12 @@ def adaemon(daemon_process) -> AsyncDaemon:
     return AsyncDaemon.direct(daemon_process)
 
 
+@pytest.fixture
+def adaemon_both(daemon_both) -> AsyncDaemon:
+    """`daemon_both` (conftest.py) through the asyncio API."""
+    return AsyncDaemon(daemon_both)
+
+
 def test_wait_ready_waits_for_the_run_hook(daemon_process):
     d = AsyncDaemon.direct(daemon_process)
 
@@ -37,10 +43,11 @@ def test_wait_ready_waits_for_the_run_hook(daemon_process):
         assert time.monotonic() - started >= 0.5
         return health
 
-    assert run(go()).features == ["exec", "fs", "tcp"]
+    assert run(go()).features == ["exec", "fs", "tcp", "exec-start-stream"]
 
 
-def test_run_returns_status_output_and_feeds_async_callbacks(adaemon):
+def test_run_returns_status_output_and_feeds_async_callbacks(adaemon_both):
+    adaemon = adaemon_both
     seen = []
 
     async def on_stdout(data):
@@ -58,7 +65,8 @@ def test_run_returns_status_output_and_feeds_async_callbacks(adaemon):
     assert b"".join(seen) == b"out"
 
 
-def test_commands_run_concurrently_on_one_loop(adaemon):
+def test_commands_run_concurrently_on_one_loop(adaemon_both):
+    adaemon = adaemon_both
     async def go():
         started = time.monotonic()
         results = await asyncio.gather(*(adaemon.run(["/bin/sh", "-c", f"sleep 1; echo {i}"]) for i in range(8)))
@@ -234,3 +242,35 @@ def test_async_microvms_runs_waits_and_terminates():
     assert d.sync.base_url == "https://vm.example"
     assert client.calls[1][1]["runHookPayload"] == "hi"
     assert client.calls[-1] == ("terminate", "microvm-1")
+
+
+def test_exec_run_raises_the_same_start_errors_and_acks_on_both_paths(adaemon_both):
+    d = adaemon_both
+
+    async def go():
+        with pytest.raises(ApiError) as e:
+            await d.run(["/no/such/program"], stdin=b"input")
+        assert (e.value.status, e.value.code) == (400, types.ErrorCode.E_EXEC_START)
+        await d.exec_start(types.ExecStartRequest(id="busy", argv=["sleep", "5"]))
+        with pytest.raises(ApiError) as e:
+            async for _ in await d.exec_run(types.ExecStartRequest(id="busy", argv=["sleep", "6"])):
+                pass
+        assert e.value.code == types.ErrorCode.E_EXEC_CONFLICT
+        await d.exec_kill("busy")
+
+        follower = await d.exec_run(types.ExecStartRequest(id="acked", argv=["true"]))
+        events = [e async for e in follower]
+        assert isinstance(events[-1], Exit)
+        assert (await d.exec_get("acked")).state == types.ExecState.EXITED
+        await follower.ack()
+        with pytest.raises(ApiError) as e:
+            await d.exec_get("acked")
+        assert e.value.code == types.ErrorCode.E_EXEC_NOT_FOUND
+
+        follower = await d.exec_run(types.ExecStartRequest(id="dropped", argv=["/bin/sh", "-c", "sleep 0.3; echo out"]))
+        await (await follower.stream())._ws.close()
+        out = b"".join([e.data async for e in follower if isinstance(e, Stdout)])
+        assert out == b"out\n"
+        await follower.ack()
+
+    run(go())

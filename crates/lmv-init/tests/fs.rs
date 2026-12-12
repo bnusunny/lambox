@@ -505,5 +505,8 @@ async fn tar_limits_stop_the_upload() {
 async fn health_advertises_fs() {
     let d = daemon().await;
     let r = d.request("GET", "/v1/health", &[], b"").await;
-    assert!(String::from_utf8_lossy(&r.body).contains(r#""features":["exec","fs","tcp"]"#));
+    assert!(
+        String::from_utf8_lossy(&r.body)
+            .contains(r#""features":["exec","fs","tcp","exec-start-stream"]"#)
+    );
 }

@@ -210,7 +210,22 @@ def _decode(message: Union[str, bytes], offsets: Offsets) -> Optional[ExecEvent]
             elif gap.channel == 2:
                 offsets.stderr = gap.end
             return gap
+        if event.get("event") == "error":
+            # A start socket whose start failed: the error `POST /v1/exec` would have raised.
+            raise from_http(int(event.get("status", 400)), json.dumps(event.get("error")))
     return None
+
+
+#: The health feature of a daemon that starts and streams an exec on one socket.
+FEATURE_EXEC_START_STREAM = "exec-start-stream"
+
+
+def _start_stream_path(request: t.ExecStartRequest, offsets: Offsets) -> str:
+    return f"/v1/exec/{_quote(request.id)}/stream?start=1&stdout={offsets.stdout}&stderr={offsets.stderr}"
+
+
+def _start_frame(request: t.ExecStartRequest) -> bytes:
+    return _control_frame({"op": "start", "request": request.to_dict()})
 
 
 def _stdin_frame(data: bytes) -> bytes:
@@ -265,6 +280,10 @@ class ExecStream:
     def signal(self, sig: str) -> None:
         self._ws.send(_control_frame({"op": "signal", "sig": sig}))
 
+    def ack(self) -> None:
+        """On a start socket: release the exec at its exit."""
+        self._ws.send(_control_frame({"op": "ack"}))
+
     def close(self) -> None:
         self._ws.close()
 
@@ -275,13 +294,22 @@ class ExecFollower:
 
     RECONNECT_FOR = 300.0
 
-    def __init__(self, daemon: "Daemon", exec_id: str):
+    def __init__(self, daemon: "Daemon", exec_id: str, start: Optional[t.ExecStartRequest] = None):
         self._daemon = daemon
         self.exec_id = exec_id
         self.offsets = Offsets()
         self.reconnects = 0
         self._stream: Optional[ExecStream] = None
         self._done = False
+        # With `start`, each connection starts the exec (or attaches to it) until a frame
+        # shows it started; reconnects after that only attach.
+        self._start = start
+        self._seen = False
+
+    def _open(self) -> ExecStream:
+        if self._start is not None and not self._seen:
+            return self._daemon.exec_start_stream(self._start, self.offsets)
+        return self._daemon.exec_stream(self.exec_id, self.offsets)
 
     def stream(self) -> ExecStream:
         """The open stream, for stdin or signals. Opens one if needed."""
@@ -290,7 +318,7 @@ class ExecFollower:
             delay = 0.25
             while True:
                 try:
-                    self._stream = self._daemon.exec_stream(self.exec_id, self.offsets)
+                    self._stream = self._open()
                     break
                 except LmvError as e:
                     if not e.retryable or time.monotonic() + delay > deadline:
@@ -305,23 +333,55 @@ class ExecFollower:
     def __next__(self) -> ExecEvent:
         if self._done:
             raise StopIteration
+        start_deadline = time.monotonic() + self._daemon.retry_for
+        start_delay = 0.25
         while True:
             stream = self.stream()
             try:
                 event = stream.next()
             except (OSError, TransportError):
                 event = None
+            except ApiError as e:
+                # A start socket's retryable start error (the exec limit, a suspending VM):
+                # start again, as the POST would be retried.
+                stream.close()
+                self._stream = None
+                if not e.retryable or time.monotonic() + start_delay > start_deadline:
+                    raise
+                time.sleep(_backoff(start_delay))
+                start_delay = min(start_delay * 2, 4.0)
+                continue
             if event is None:
                 stream.close()
                 self._stream = None
                 self.reconnects += 1
                 continue
+            self._seen = True
             self.offsets = Offsets(stream.offsets.stdout, stream.offsets.stderr)
             if isinstance(event, Exit):
                 self._done = True
-                stream.close()
-                self._stream = None
+                # A start socket stays open for the ack.
+                if self._start is None:
+                    stream.close()
+                    self._stream = None
             return event
+
+    def ack(self) -> None:
+        """Release the exec after its exit: over the start socket while it is open (no request
+        of its own), else with `POST /v1/exec/{id}/ack`."""
+        stream, self._stream = self._stream, None
+        if stream is not None and self._start is not None and self._done:
+            try:
+                stream.ack()
+                # The daemon releases on the ack, then closes: wait for that close.
+                while stream.next(timeout=5) is not None:
+                    pass
+                return
+            except (OSError, TimeoutError, ConnectionClosed):
+                pass
+            finally:
+                stream.close()
+        self._daemon.exec_ack(self.exec_id)
 
 
 # ------------------------------------------------------------------------------- tunnel
@@ -435,6 +495,9 @@ class Daemon:
         #: 503 or E_NOT_READY for a while). 0 fails at once.
         self.retry_for = retry_for
         self.port = DAEMON_PORT
+        #: Whether the daemon serves the one-request exec: None until a health answer says.
+        #: False makes `run` and `exec_run` use the three-request path.
+        self.start_stream_feature: Optional[bool] = None
 
     @classmethod
     def direct(cls, base_url: str) -> "Daemon":
@@ -508,6 +571,7 @@ class Daemon:
         health = t.Health.from_dict(self._json("GET", "/v1/health"))
         if health.proto not in SUPPORTED_PROTO:
             raise ProtocolMismatch(health.proto, SUPPORTED_PROTO)
+        self.start_stream_feature = FEATURE_EXEC_START_STREAM in health.features
         return health
 
     def ping(self) -> None:
@@ -560,6 +624,33 @@ class Daemon:
     def exec_follow(self, exec_id: str) -> ExecFollower:
         return ExecFollower(self, exec_id)
 
+    def exec_start_stream(self, request: t.ExecStartRequest, offsets: Optional[Offsets] = None) -> ExecStream:
+        """Open a start socket and send its start frame: the daemon starts the exec, or attaches
+        to it when it already runs with this request."""
+        offsets = offsets or Offsets()
+        stream = ExecStream(self._websocket(_start_stream_path(request, offsets)), offsets)
+        stream._ws.send(_start_frame(request))
+        return stream
+
+    def serves_exec_start_stream(self) -> bool:
+        """Whether this daemon starts execs on their stream socket, asking its health once."""
+        if self.start_stream_feature is None:
+            self.health()
+        return bool(self.start_stream_feature)
+
+    def exec_run(self, request: t.ExecStartRequest) -> ExecFollower:
+        """Start an exec and follow it. On a daemon that lists `exec-start-stream` the exec
+        starts on its stream socket, one request in all (EXEC-ONE-REQUEST.md); otherwise this is
+        `exec_start` then `exec_follow`. A start error is raised here on the old path and by the
+        first event on the new one, as the same `ApiError`. Call the follower's `ack()` after
+        the exit."""
+        if self.serves_exec_start_stream():
+            follower = ExecFollower(self, request.id, start=request)
+            follower.stream()
+            return follower
+        self.exec_start(request)
+        return self.exec_follow(request.id)
+
     def run(
         self,
         argv: List[str],
@@ -578,14 +669,15 @@ class Daemon:
         callbacks as it arrives. The exec is acknowledged afterwards, so it does not linger.
         With `session`, it runs in that session: in its cgroup, behind its fence, as its user."""
         request = _command_request(argv, cwd, env, inherit_image_env, user, stdin is not None, timeout, session)
-        exec_id = request.id
-        self.exec_start(request)
-        follower = self.exec_follow(exec_id)
+        follower = self.exec_run(request)
         if stdin is not None:
             stream = follower.stream()
-            for i in range(0, len(stdin), 64 * 1024):
-                stream.send_stdin(stdin[i:i + 64 * 1024])
-            stream.close_stdin()
+            try:
+                for i in range(0, len(stdin), 64 * 1024):
+                    stream.send_stdin(stdin[i:i + 64 * 1024])
+                stream.close_stdin()
+            except ConnectionClosed:
+                pass  # The start failed: the first event raises its error.
         out, err = bytearray(), bytearray()
         for event in follower:
             if isinstance(event, Stdout):
@@ -598,7 +690,7 @@ class Daemon:
                     on_stderr(event.data)
             elif isinstance(event, Exit):
                 try:
-                    self.exec_ack(exec_id)
+                    follower.ack()
                 except LmvError:
                     pass
                 return CommandResult(exit_status(event.result), bytes(out), bytes(err), event.result)
