@@ -35,8 +35,9 @@ impl Error {
     pub fn retryable(&self) -> bool {
         match self {
             Error::Api { error, .. } => error.retryable,
-            // The platform proxy answers 502 and 503 while a VM resumes (TEST-PLAN T11).
-            Error::Http { status, .. } => matches!(status, 502..=504),
+            // The platform proxy answers 502 and 503 while a VM resumes (TEST-PLAN T11), and 429
+            // when the VM's endpoint is over its request rate (PLATFORM-FINDINGS.md).
+            Error::Http { status, .. } => matches!(status, 429 | 502..=504),
             Error::Transport(_) => true,
             _ => false,
         }

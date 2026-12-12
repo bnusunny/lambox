@@ -33,8 +33,9 @@ export class HttpError extends LmvError {
     readonly body: string,
   ) {
     super(`HTTP ${status}: ${body.slice(0, 300)}`);
-    // The proxy answers 502 to 504 while a VM resumes.
-    this.retryable = status >= 502 && status <= 504;
+    // The proxy answers 502 to 504 while a VM resumes, and 429 when the VM's endpoint is over
+    // its request rate.
+    this.retryable = status === 429 || (status >= 502 && status <= 504);
   }
 }
 

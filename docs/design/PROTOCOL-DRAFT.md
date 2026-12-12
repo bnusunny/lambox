@@ -67,6 +67,18 @@ Every non-2xx response on `/v1/*` has this JSON body:
 
 Codes are stable strings. HTTP status classes: 400 invalid request, 401 bad token, 404 not found, 409 conflict, 413 too large, 429 over a limit, 503 not ready. `retryable` tells the client whether the same request may be repeated unchanged.
 
+Answers without this body come from the platform in front of the daemon: 502 to 504 while a VM resumes, and 429 `Rate limit exceeded` when the VM's endpoint is over its request rate (`PLATFORM-FINDINGS.md`, "The endpoint's request rate").
+
+### Client retries
+
+All three SDKs apply the same rules, within 60 seconds from the first attempt, waiting 250 ms doubling to 4 s, plus up to the same again at random:
+
+- **Retried:** a daemon error with `retryable: true`; the platform's 429 and 502 to 504.
+- **After a timeout or a dropped connection,** the outcome is unknown, so the request is retried only when sending it twice is harmless. Every request is, except `POST /v1/exec/{id}/signal`, which would deliver the signal twice. Starting an exec is safe because its `id` makes a repeat the same exec.
+- **One attempt** of a control request (health, exec start, get, ack, kill, sessions, stat) may take 20 s. Downloads and uploads are not limited per attempt, as they take as long as their data.
+- **Opening a WebSocket** (an exec stream, a tunnel) retries the platform's answers and network failures, 30 s per attempt. The daemon's own answer, such as `E_EXEC_NOT_FOUND` or `E_TCP_CONNECT`, goes back to the caller at once, retryable or not, so a tunnel to a port nothing listens on fails at once.
+- **A 403 from the platform** is retried once with a fresh auth token.
+
 ## 6. Exec
 
 ### Start
@@ -188,3 +200,4 @@ No resumable uploads in v0. Large transfers are retried whole, or split with `Ra
 - Whether the ring defaults (8 MiB, 10 minutes, 64 execs) fit real use. Pick after the first end-to-end test.
 - Whether the daemon later also carries a PTY so `connect` works without `SHELL_INGRESS`.
 - T1 and T2 above, plus whether the proxy passes `Range` and chunked request bodies unchanged.
+- One request per command instead of three, under the endpoint's request rate: `EXEC-ONE-REQUEST.md` (a design, not built).

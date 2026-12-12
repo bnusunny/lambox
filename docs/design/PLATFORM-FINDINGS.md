@@ -487,6 +487,39 @@ Meaning for the design: three fences work in a privileged VM: uid policy routing
 - **Runtime logs are unaffected.** Markers written to `lmv-init`'s stdout with no fence, with the nft fence, with the routing fence and after the resume all reached CloudWatch, in group `/aws/lambda-microvms/<image name>` and stream `<date>[<version>]<microvm id>`. Log delivery does not go through the guest network path the fences change. KeplerPlatformDocs describes it as FluxPump over vsock, with its own credentials.
 - **No IPv6 metadata address.** A token `PUT` to `fd00:ec2::254` fails (exit 7). The guest has no route for it, so the IPv4 fences cover the service.
 
+## The endpoint's request rate: 2026-12-12. Answered, with a gap.
+
+Lambda MicroVMs limits requests per second per MicroVM, and the limit cannot be raised: 40 at 4 vCPU / 8 GB and 160 at 16 vCPU / 32 GB ([Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/limits.html), "Per-MicroVM throughput"). Over it, the platform answers 429 `Rate limit exceeded`, with no daemon error body. Concurrent connections are limited separately, to at least 150 per VM.
+
+Measured on one 512 MiB VM (`lmv-ghcr-base-test`) from a Cloud Desktop, with health requests, a 30 s rest before each test:
+
+| Test | Refused |
+|---|---|
+| 60 at once | 2 of 60; the first refusal at request 33 |
+| 2 per second for 15 s | 12 of 30 |
+| 4 per second for 15 s | 2 of 60 |
+| 8 per second for 15 s | 0 of 120 |
+| 16 per second for 15 s | 75 of 240 (about 11 per second accepted) |
+| 60 at once again | 17 of 60, from the first request |
+
+- **Small VMs have little headroom.** A 512 MiB VM sustained about 8 to 11 requests per second with a burst of about 30. The refusals are not a simple rate: 2 per second lost 40%, 8 per second none.
+- **Overload lingers:** after the 16 per second test, 30 s of rest was not enough for a burst.
+- **What it means for clients:** each `run` costs three requests (start, the output WebSocket, ack). Ten commands at once on one VM refused requests in every 10-way round of a probe, where 5 at once never did.
+- **CI saw something else:** in the e2e workflow (512 MiB VMs, several VMs in the account at once), the same ten-command check failed with 60 s timeouts and closed connections rather than 429s. It may be the same limit, holding or dropping a connection instead of refusing it. Not shown.
+
+**WebSocket frames do not count against it.** On one 512 MiB VM, a health "detector" sent 3 requests a second for 30 s while one exec stream carried frames at a set rate, after 60 s of rest each time (`tools/e2e/frame_probe.py`, 2026-12-12):
+
+| Phase | Frames per second on the stream | Detector requests answered |
+|---|---|---|
+| baseline, no stream | 0 | 90 of 90 |
+| output (daemon to client) | 9.8, 45.0, 138.2 | 90 of 90 each |
+| stdin (client to daemon) | 10.0, 50.0, 199.8 | 90 of 90 each |
+| baseline again | 0 | 90 of 90 |
+
+Every stream ran to its exit. If frames counted, 200 a second would be about 20 times the budget. So the limit counts requests (each HTTP request and each WebSocket upgrade), not the frames on an open socket. Not tested: byte volume (the frames were 2 bytes; transfer speed has its own limit, above), and many streams at once. The output phase reached 138 frames a second, not 200, because the command, a shell loop calling `date` and `sleep`, could not write faster.
+
+The SDKs retry the 429 and a stalled attempt since then (`PROTOCOL-DRAFT.md` §5, "Client retries"). With that, the same probe on a fresh 512 MiB VM had no failed operation in three rounds each of 10 and 20 at once, where before it lost up to 9 of 10 and 20 of 20. The retries cost time: at 20 at once, full runs took a median of 2 to 7 s and at most 11.5 s, and the slowest single start 23.8 s.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.

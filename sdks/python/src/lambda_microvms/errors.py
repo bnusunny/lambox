@@ -33,8 +33,9 @@ class HttpError(LmvError):
         super().__init__(f"HTTP {status}: {body[:300]}")
         self.status = status
         self.body = body
-        # The proxy answers 502 to 504 while a VM resumes.
-        self.retryable = 502 <= status <= 504
+        # The proxy answers 502 to 504 while a VM resumes, and 429 when the VM's endpoint is
+        # over its request rate.
+        self.retryable = status == 429 or 502 <= status <= 504
 
 
 class TransportError(LmvError):
