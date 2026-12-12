@@ -31,6 +31,10 @@ try {
 }
 ```
 
+## Images and versions
+
+`run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(image, { imageVersion: "2" })` starts version `2.0` instead of the latest active one, and `imageVersions(image)` lists the versions oldest first. `executionRole` sets the IAM role the VM runs as.
+
 ## Types
 
 `src/types.ts` is generated from `schema/` by `cargo xtask types`. Do not edit it by hand.
