@@ -148,6 +148,8 @@ An image built `FROM public.ecr.aws/lambda/microvms:al2023-minimal` with `COPY -
 ### T16: registry pulls. Partly done.
 Four builds started together from the public Lambda base image all reached `CREATED`, as did the eight variant builds started in one batch. Not tested: zstd layers and a private ECR repository. Both need ECR permissions on the build role, which is an IAM change for the account owner.
 
+A public GHCR image works as a base (2026-12-12). Image `lmv-ghcr-base-test`, Dockerfile `FROM ghcr.io/bnusunny/lmv-base:0.0.1` alone, built with `--no-lmv-init` and the usual build role (no registry permissions). Both CPU configurations (graviton3, graviton4) built in 102 s. A VM from it was ready with `lmv-init 0.0.1 (protocol 1)` as PID 1 (`/usr/local/bin/lmv-init --`), on aarch64 Amazon Linux 2023, and `exec` worked. The image's manifest list uses Docker media types and gzip layers. Not tested: a private GHCR package, which the build would need registry credentials for.
+
 ## lmv-init in a MicroVM: 2026-12-10. Pass.
 Image `lmv-init-smoke-arm64` (`image/probe/variants/init/Dockerfile`): `lmv-init` is the entrypoint and owns the hook port 9100, and the probe runs as the app on 9101 with `LMV_INIT_APP_HOOK_PORT=9101`. Driver: `python -m lmv_probe_driver.init_smoke`. Two runs, same result.
 

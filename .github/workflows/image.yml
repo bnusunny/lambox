@@ -2,7 +2,7 @@ name: image
 
 # The lmv base image (image/base/Dockerfile): the Lambda MicroVMs AL2023 base with lmv-init
 # as the entrypoint, for linux/arm64 and linux/amd64. A release pushes it to
-# ghcr.io/<owner>/lmv-base as X.Y.Z, X.Y and latest (and X from 1.0 on). release.yml calls
+# ghcr.io/<owner>/lmv-base as X.Y.Z, X.Y, X and latest. release.yml calls
 # this workflow after publishing; running it by hand with a tag (re)pushes that release's
 # image, and without one builds both platforms and pushes nothing.
 on:
