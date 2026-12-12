@@ -112,7 +112,15 @@ def main() -> int:
         r, secs = build(good, GOOD)
         print(f"      build v2 ({secs:.0f} s): {r.stderr.strip().splitlines()[-1] if r.stderr else ''}")
         check("building again makes version 2", r.returncode == 0 and "version 2.0" in r.stderr and "building a new version" in r.stderr, r.stderr)
-        check("the default run starts version 2", run_and_read().startswith("v2"))
+        # Right after a version builds, the platform can briefly still start the previous one:
+        # try three times, 20 s apart, and show what each started.
+        for attempt in range(3):
+            seen = run_and_read()
+            print(f"      default run, attempt {attempt + 1}: {seen}")
+            if seen.startswith("v2"):
+                break
+            time.sleep(20)
+        check("the default run starts version 2", seen.startswith("v2"), seen)
         check("run --image-version 1 starts version 1", run_and_read("--image-version", "1").startswith("v1"))
 
         r = lmv("--json", "image", "versions", GOOD)

@@ -7,9 +7,9 @@ name: e2e
 # deploys from protected branches only, and the role (image/probe/iam/create-ci-role.sh)
 # trusts that environment alone.
 #
-# The two builds run side by side; the CLI and SDK suites run in parallel against one image
-# built from this commit, and the lmv image suite, which builds its own images, runs beside
-# them. cleanup runs last, whatever failed.
+# The two builds run side by side; the CLI and SDK suites run one after another against one
+# image built from this commit, and the lmv image suite, which builds its own images, runs
+# beside them. cleanup runs last, whatever failed.
 on:
   schedule:
     - cron: "17 9 * * *"
@@ -102,6 +102,10 @@ jobs:
     needs: image
     strategy:
       fail-fast: false
+      # One at a time: run side by side, the suites' bursts of connections through the
+      # platform endpoint (the asyncio suite opens ten at once) timed out or were dropped in
+      # both parallel runs, and never in a serial one.
+      max-parallel: 1
       matrix:
         suite: [cli, python, python-aio, node]
     name: suite (${{ matrix.suite }})

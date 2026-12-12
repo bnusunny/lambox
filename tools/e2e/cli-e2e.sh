@@ -123,7 +123,8 @@ other=$(aws lambda-microvms run-microvm --region "$region" \
   --ingress-network-connectors "arn:aws:lambda:$region:aws:network-connector:aws-network-connector:HTTP_INGRESS" \
   --maximum-duration-in-seconds 600 --query microvmId --output text)
 id=$other
-for _ in $(seq 1 60); do "$lmv" get "$id" | grep -q RUNNING && break; sleep 1; done
+# RUNNING is the platform's state; lmv-init may still be starting, so wait for its health.
+for _ in $(seq 1 90); do "$lmv" health "$id" >/dev/null 2>&1 && break; sleep 1; done
 out=$("$lmv" exec "$id" -- echo started-elsewhere 2>&1)
 check "lmv exec works on a VM the AWS CLI started" test "$out" = started-elsewhere
 "$lmv" terminate "$id"
