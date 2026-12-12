@@ -22,6 +22,8 @@ jobs:
       - run: cargo xtask schema --check
       # Fails when the SDKs' generated types differ from the schemas.
       - run: cargo xtask types --check
+      # Fails when the docs' CLI reference differs from `lmv --help`.
+      - run: python3 docs/book/cli_reference.py --check
 
   python-sdk:
     runs-on: ubuntu-latest

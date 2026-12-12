@@ -1,0 +1,616 @@
+# CLI reference
+
+Generated from `lmv --help` by `docs/book/cli_reference.py`; do not edit by hand.
+
+## `lmv`
+
+```text
+CLI for AWS Lambda MicroVMs
+
+Usage: lmv [OPTIONS] <COMMAND>
+
+Commands:
+  run              Start a MicroVM from an image and wait until its daemon is ready. Prints the id
+  list             List MicroVMs in the region
+  get              Show one MicroVM
+  health           Report the daemon's health and protocol version
+  suspend          Suspend a MicroVM
+  resume           Resume a suspended MicroVM
+  terminate        Terminate a MicroVM
+  exec             Run a command in a MicroVM. Exits with the command's status
+  cp               Copy files or directories: `lmv cp ./src ID:/workspace` or `lmv cp ID:/out ./out`
+  port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
+  agent            Run a coding agent on a task in a fresh MicroVM
+  image            Build and manage MicroVM images
+  ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
+  plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+  -V, --version            Print version
+```
+
+### `lmv run`
+
+```text
+Start a MicroVM from an image and wait until its daemon is ready. Prints the id
+
+Usage: lmv run [OPTIONS] [IMAGE]
+
+Arguments:
+  [IMAGE]  Image name or ARN, or in plugin mode the template's logical ID. Optional when the template has exactly one MicroVM image
+
+Options:
+      --payload <PAYLOAD>              The app's own run-hook payload, delivered to its /run hook
+      --region <REGION>                AWS region. Defaults to the AWS configuration
+      --idle-timeout <IDLE_TIMEOUT>    Seconds without outside traffic before the VM suspends [default: 900]
+      --profile <PROFILE>              AWS profile
+      --json                           Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --suspended-for <SUSPENDED_FOR>  Seconds a suspended VM is kept before it ends [default: 300]
+      --context <FILE>                 A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --no-auto-resume                 Do not resume a suspended VM when a request arrives
+      --max-duration <MAX_DURATION>    Most seconds the VM may live [default: 3600]
+      --egress-connector <ARN>         A network connector ARN for outbound traffic. Repeatable. In plugin mode, defaults to the connectors the template's image declares
+      --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
+      --image-version <VERSION>        The image version to start. Default: the image's latest active version
+  -h, --help                           Print help
+```
+
+### `lmv list`
+
+```text
+List MicroVMs in the region
+
+Usage: lmv list [OPTIONS]
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv get`
+
+```text
+Show one MicroVM
+
+Usage: lmv get [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv health`
+
+```text
+Report the daemon's health and protocol version
+
+Usage: lmv health [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv suspend`
+
+```text
+Suspend a MicroVM
+
+Usage: lmv suspend [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --wait               
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv resume`
+
+```text
+Resume a suspended MicroVM
+
+Usage: lmv resume [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --wait               
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv terminate`
+
+```text
+Terminate a MicroVM
+
+Usage: lmv terminate [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv exec`
+
+```text
+Run a command in a MicroVM. Exits with the command's status
+
+Usage: lmv exec [OPTIONS] <ID> -- <COMMAND>...
+
+Arguments:
+  <ID>          
+  <COMMAND>...  The program and its arguments
+
+Options:
+  -i, --interactive        Forward this terminal's stdin to the command
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --cwd <CWD>          
+      --profile <PROFILE>  AWS profile
+  -e, --env <KEY=VALUE>    KEY=VALUE, added to an otherwise empty environment. Repeatable
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --inherit-env        Start from the image's environment instead of an empty one
+  -u, --user <USER>        
+      --timeout <TIMEOUT>  Seconds before the daemon stops the command
+  -h, --help               Print help
+```
+
+### `lmv cp`
+
+```text
+Copy files or directories: `lmv cp ./src ID:/workspace` or `lmv cp ID:/out ./out`
+
+Usage: lmv cp [OPTIONS] <SOURCE> <DESTINATION>
+
+Arguments:
+  <SOURCE>       
+  <DESTINATION>  
+
+Options:
+  -p, --parents            Create missing parent directories of a file's destination in the VM
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv port-forward`
+
+```text
+Forward a port on this machine's loopback to a port inside the MicroVM
+
+Usage: lmv port-forward [OPTIONS] <ID> <PORTS>
+
+Arguments:
+  <ID>     
+  <PORTS>  `[LOCAL:]REMOTE`, for example `5432` or `15432:5432`. LOCAL 0 picks a free port
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv agent`
+
+```text
+Run a coding agent on a task in a fresh MicroVM
+
+Usage: lmv agent [OPTIONS] <COMMAND>
+
+Commands:
+  run   Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv agent run`
+
+```text
+Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
+
+Usage: lmv agent run [OPTIONS] --execution-role <ARN> <IMAGE>
+
+Arguments:
+  <IMAGE>
+          Image name or ARN: one with lmv-init and git, created with `additionalOsCapabilities: ["ALL"]` so the daemon can fence a session. An agent the image lacks is installed first (npm, or Kiro's installer)
+
+Options:
+      --agent <AGENT>
+          The coding agent
+
+          Possible values:
+          - claude: Claude Code on Bedrock, through the session role
+          - codex:  OpenAI Codex CLI on Bedrock (`amazon-bedrock-runtime`), through the session role
+          - kiro:   Kiro CLI, on Kiro's own service, with `KIRO_API_KEY` from this machine's environment
+          
+          [default: claude]
+
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+      --profile <PROFILE>
+          AWS profile
+
+      --task <TASK>
+          The task: the prompt the agent gets
+
+      --json
+          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+
+      --task-file <FILE>
+          Read the task from a file
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+
+      --tasks <FILE>
+          Run many tasks, each in its own VM: a JSON array of tasks (a string, or an object with `task` and optional `name`, `branch`, `agent`, `model`), or a text file with one task per line (`#` lines skipped). The other options apply to every task
+
+      --parallel <PARALLEL>
+          With --tasks, how many run at once (1 to 16)
+          
+          [default: 3]
+
+      --repo <OWNER/NAME>
+          A GitHub repository to clone into the agent's workspace: OWNER/NAME
+
+      --git-vendor <FUNCTION>
+          The token vendor for github.com: a Lambda function name or ARN. Needed with --repo
+          
+          [env: LMV_GIT_VENDOR=]
+
+      --branch <BRANCH>
+          The branch the agent works on, created from the default branch. Default `lmv/agent-<VM id prefix>`
+
+      --push
+          Commit the agent's changes and push the branch. The session's token then gets `contents: write`; otherwise read only, and the changes are saved as a patch
+
+      --pr
+          Push the branch and open a pull request against the repository's default branch, with the task and the agent's summary as its description. The session's token gets `pull_requests: write` too, so the GitHub App behind --git-vendor needs that permission; the pull request is opened by the App
+
+      --patch <FILE>
+          Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lmv-agent-5bb53452.patch`
+
+      --execution-role <ARN>
+          The VM's execution role. It must be allowed to assume --session-role and to invoke --git-vendor
+          
+          [env: LMV_EXECUTION_ROLE=]
+
+      --session-role <ARN>
+          The role the agent's AWS calls use. Narrowed to Bedrock InvokeModel unless --session-policy is given. Needed for the Bedrock agents (claude, codex)
+          
+          [env: LMV_SESSION_ROLE=]
+
+      --session-policy <FILE>
+          An IAM policy document (JSON file) that narrows --session-role instead
+
+      --egress <EGRESS>
+          Possible values:
+          - allow: Only the allow list: Bedrock, github.com with --repo, and each --allow
+          - open:  Everything except the metadata service
+          
+          [default: allow]
+
+      --allow <ENTRY>
+          Another host, `*.domain`, address or network the agent may reach, optionally with `:port`. Repeatable. For example `registry.npmjs.org` or `pypi.org`
+
+      --model <MODEL>
+          The model. Default: `us.anthropic.claude-sonnet-4-6` for claude, `us.openai.gpt-6-astra` for codex (Bedrock inference profiles), Kiro's own default for kiro
+
+      --small-model <SMALL_MODEL>
+          Claude Code's model for small, fast calls
+          
+          [default: us.anthropic.claude-haiku-4-5-20251001-v1:0]
+
+      --max-turns <MAX_TURNS>
+          Most turns (claude only)
+          
+          [default: 50]
+
+      --timeout <TIMEOUT>
+          Seconds the agent may run before it is stopped
+          
+          [default: 1800]
+
+      --keep
+          Leave the VM running at the end, and print its id, instead of terminating it
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `lmv image`
+
+```text
+Build and manage MicroVM images
+
+Usage: lmv image [OPTIONS] <COMMAND>
+
+Commands:
+  init      Write a starter Dockerfile for an lmv image into DIR
+  build     Build DIR (a Dockerfile and its build context) into an image, or a new version of it
+  list      List the account's images, or with --managed the platform's base images
+  get       Show one image and the builds of its latest version
+  versions  List an image's versions
+  logs      Print an image's build log from CloudWatch
+  retire    Mark a version INACTIVE
+  restore   Mark a version ACTIVE again
+  delete    Delete an image, or one of its versions
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image init`
+
+```text
+Write a starter Dockerfile for an lmv image into DIR
+
+Usage: lmv image init [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image build`
+
+```text
+Build DIR (a Dockerfile and its build context) into an image, or a new version of it
+
+Usage: lmv image build [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
+
+Arguments:
+  <DIR>  The directory with the Dockerfile; its contents are the build context
+
+Options:
+      --name <NAME>                   The image's name. An existing image of this name gets a new version
+      --region <REGION>               AWS region. Defaults to the AWS configuration
+      --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LMV_BUILD_ROLE=]
+      --profile <PROFILE>             AWS profile
+      --bucket <BUCKET>               The S3 bucket the build context goes to [env: LMV_IMAGE_BUCKET=]
+      --json                          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --prefix <PREFIX>               The key prefix in the bucket [default: lmv-images]
+      --lmv-init <PATH>               The lmv-init binary to add to the build context, as ./lmv-init: a static aarch64 build [env: LMV_INIT_BIN=]
+      --no-lmv-init                   Add no lmv-init: the Dockerfile gets it itself. Wins over --lmv-init and LMV_INIT_BIN
+      --memory <MEMORY>               Minimum memory, in MiB [default: 512]
+      --privileged                    additionalOsCapabilities ["ALL"]: lmv-init's root may then fence sessions (`lmv agent run` needs it)
+      --env <KEY=VALUE>               KEY=VALUE baked into the image. Repeatable
+      --egress-connector <ARN>        A network connector ARN for the image's egress. Repeatable
+      --base-image <ARN>              The base image. Default: the platform's Amazon Linux 2023 base
+      --base-image-version <VERSION>  
+      --description <DESCRIPTION>     
+      --tag <KEY=VALUE>               KEY=VALUE tag, on a new image. Repeatable
+      --kms-key <ARN>                 
+      --no-wait                       Return once the platform has the request, without waiting for the build
+  -h, --help                          Print help
+```
+
+#### `lmv image list`
+
+```text
+List the account's images, or with --managed the platform's base images
+
+Usage: lmv image list [OPTIONS]
+
+Options:
+      --managed            
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image get`
+
+```text
+Show one image and the builds of its latest version
+
+Usage: lmv image get [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image versions`
+
+```text
+List an image's versions
+
+Usage: lmv image versions [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image logs`
+
+```text
+Print an image's build log from CloudWatch
+
+Usage: lmv image logs [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --since <SINCE>      Minutes of log to print, back from now [default: 60]
+      --lines <LINES>      Lines at most [default: 200]
+      --profile <PROFILE>  AWS profile
+      --follow             Keep printing new lines until interrupted
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image retire`
+
+```text
+Mark a version INACTIVE
+
+Usage: lmv image retire [OPTIONS] <NAME> <VERSION>
+
+Arguments:
+  <NAME>     
+  <VERSION>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image restore`
+
+```text
+Mark a version ACTIVE again
+
+Usage: lmv image restore [OPTIONS] <NAME> <VERSION>
+
+Arguments:
+  <NAME>     
+  <VERSION>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lmv image delete`
+
+```text
+Delete an image, or one of its versions
+
+Usage: lmv image delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --version <VERSION>  
+      --profile <PROFILE>  AWS profile
+      --yes                Do not ask first
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lmv ssh`
+
+```text
+Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
+
+Usage: lmv ssh [OPTIONS] <ID> [-- <SSH_ARGS>...]
+
+Arguments:
+  <ID>           
+  [SSH_ARGS]...  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+  -u, --user <USER>        The user to log in as [default: root]
+      --port <PORT>        The guest port sshd listens on, on 127.0.0.1 [default: 2222]
+      --profile <PROFILE>  AWS profile
+      --config             Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH) instead of connecting. Its key, in ~/.lmv/ssh/ID/, stays authorized until --revoke
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --revoke             Remove the --config key from the VM and delete it here
+  -h, --help               Print help
+```
+
+### `lmv plugin-manifest`
+
+```text
+Print the plugin manifest SAM CLI reads before it launches this binary
+
+Usage: lmv plugin-manifest [OPTIONS]
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+  -h, --help               Print help
+```

@@ -1,0 +1,38 @@
+# Rust SDK
+
+The `lambda-microvm` crate is the SDK the CLI is built on:
+
+- `Microvms`: the control plane (run, get, list, suspend, resume, terminate, wait), over `aws-sdk-lambdamicrovms`.
+- `Daemon`: the client for `lmv-init` in a VM: exec with output that follows reconnects, files and tar, and TCP tunnels.
+- `image` and `package`: MicroVM images, from a build-context directory to a built version.
+- `proto`: the protocol types, re-exported from `lambda-microvm-proto`.
+
+It is not on crates.io yet. Depend on it from git:
+
+```toml
+[dependencies]
+lambda-microvm = { git = "https://github.com/bnusunny/lmv", tag = "v0.0.1" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+## Example
+
+This is [`crates/lambda-microvm/examples/quickstart.rs`](https://github.com/bnusunny/lmv/blob/main/crates/lambda-microvm/examples/quickstart.rs), which CI compiles:
+
+```rust
+{{#include ../../../../crates/lambda-microvm/examples/quickstart.rs}}
+```
+
+Run it with:
+
+```sh
+cargo run -p lambda-microvm --example quickstart -- my-image
+```
+
+## Notes
+
+- `Microvms::from_env(profile, region)` reads the usual AWS configuration.
+- `Microvms::daemon` returns a client for the VM's platform endpoint, which authenticates with platform auth tokens for port 9100 (`CreateMicrovmAuthToken`). `Daemon::wait_ready` waits until the daemon reports `ready`.
+- Exec ids are chosen by the client. Repeating an identical start request returns the existing exec, so a retry after a dropped connection is safe.
+- `Daemon::exec_follow` yields `Stdout`, `Stderr`, `Gap` (bytes the daemon's buffer dropped) and `Exit` events, and reconnects from the last byte it received.
+- The API docs: `cargo doc -p lambda-microvm --open`.
