@@ -38,6 +38,13 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     failures += 0 if ok else 1
 
 
+def records(r: subprocess.CompletedProcess) -> list[dict]:
+    """The JSON lines of a `--json` command, without its error record: a failed list reads as
+    an empty one, and the check that wanted items fails."""
+    out = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+    return [o for o in out if o.get("event") != "error"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default="us-west-2")
@@ -73,7 +80,7 @@ def main() -> int:
 
     # A previous run's images may still be deleting: wait until neither is listed, or DELETED.
     for _ in range(60):
-        listed = [json.loads(l) for l in lmv("--json", "image", "list").stdout.splitlines() if l.strip()]
+        listed = records(lmv("--json", "image", "list"))
         left = [i for i in listed if i["name"] in (GOOD, BAD) and i["state"] != "DELETED"]
         if not left:
             break
@@ -109,7 +116,7 @@ def main() -> int:
         check("run --image-version 1 starts version 1", run_and_read("--image-version", "1").startswith("v1"))
 
         r = lmv("--json", "image", "versions", GOOD)
-        versions = [json.loads(l) for l in r.stdout.splitlines() if l.strip()]
+        versions = records(r)
         print(f"      versions: {[(v['version'], v['state'], v['status']) for v in versions]}")
         check("versions lists both, oldest first", [v["version"] for v in versions] == ["1.0", "2.0"], r.stdout + r.stderr)
         r = lmv("image", "get", GOOD)
@@ -141,7 +148,7 @@ def main() -> int:
         r = lmv("image", "delete", GOOD, "--version", "1", "--yes")
         check("delete --version removes a version", r.returncode == 0, r.stderr)
         for _ in range(30):
-            versions = [json.loads(l)["version"] for l in lmv("--json", "image", "versions", GOOD).stdout.splitlines() if l.strip()]
+            versions = [v["version"] for v in records(lmv("--json", "image", "versions", GOOD))]
             if versions == ["2.0"]:
                 break
             time.sleep(10)
