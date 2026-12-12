@@ -1,0 +1,36 @@
+# Node.js SDK
+
+The `lambda-microvms` package for Node.js 22 or later is ESM, written in TypeScript, and ships its types. It has the same operations as the Python SDK:
+
+- `Microvms`: the control plane (run, get, list, suspend, resume, terminate), over the AWS SDK for JavaScript v3.
+- `Daemon`: the client for `lmv-init` in a VM: commands with output that follows reconnects, files and tar, and TCP port forwarding.
+
+It is not on npm yet. Build it from a checkout:
+
+```sh
+git clone https://github.com/bnusunny/lmv
+cd lmv/sdks/node && npm ci && npm run build
+npm install /path/to/lmv/sdks/node     # from your project
+```
+
+## Example
+
+```js
+import { Microvms } from "lambda-microvms";
+
+const vms = new Microvms({ region: "us-west-2" });
+const vm = await vms.run("my-image"); // resolves once the daemon is ready
+try {
+  const d = await vms.daemon(vm.microvmId);
+  const results = await Promise.all([1, 2, 3].map((i) => d.run(["sh", "-c", `echo ${i}`])));
+  console.log(results.map((r) => r.stdout.toString()));
+  const fwd = await d.forward(8080); // 127.0.0.1:<fwd.port> here -> 8080 in the VM
+  await fwd.close();
+} finally {
+  await vms.terminate(vm.microvmId);
+}
+```
+
+## Types
+
+`src/types.ts` is generated from `schema/` by `cargo xtask types`. Do not edit it by hand.

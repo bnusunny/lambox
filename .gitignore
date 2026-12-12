@@ -8,3 +8,4 @@ __pycache__/
 /image/probe/dist/
 node_modules/
 /sdks/node/dist/
+/docs/book/book/

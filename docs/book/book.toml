@@ -1,0 +1,18 @@
+[book]
+title = "lmv"
+description = "A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs"
+authors = ["The lmv contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/bnusunny/lmv"
+edit-url-template = "https://github.com/bnusunny/lmv/edit/main/docs/book/{path}"
+site-url = "/lmv/"
+
+[output.html.search]
+enable = true

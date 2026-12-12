@@ -1,0 +1,58 @@
+# Python SDK
+
+The `lambda-microvms` package has the same operations as the Rust SDK, in two APIs:
+
+- `lambda_microvms`: synchronous. `Microvms` for the control plane, `Daemon` for `lmv-init` in a VM.
+- `lambda_microvms.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP tunnels run on the event loop; the short calls (boto3, the daemon's HTTP requests) run in a worker thread through the sync client.
+
+Requires Python 3.10 or later, `boto3>=1.43.35` (the first release with the Lambda MicroVMs model) and `websockets>=14.2`. It is not on PyPI yet:
+
+```sh
+pip install 'git+https://github.com/bnusunny/lmv@v0.0.1#subdirectory=sdks/python'
+```
+
+## Sync
+
+```python
+from lambda_microvms import Microvms
+
+vms = Microvms(region="us-west-2")
+vm = vms.run("my-image")                 # waits until the daemon is ready
+try:
+    d = vms.daemon(vm.microvm_id)
+    r = d.run(["python3", "-c", "print(6 * 7)"])
+    print(r.exit_code, r.stdout)
+    with open("data.csv", "rb") as f:
+        d.upload("/workspace/data.csv", f, mkdirs=True)
+    with d.forward(5432) as fwd:         # 127.0.0.1:<fwd.port> here -> 5432 in the VM
+        print("postgres is at port", fwd.port)
+finally:
+    vms.terminate(vm.microvm_id)
+```
+
+## asyncio
+
+```python
+import asyncio
+from lambda_microvms.aio import AsyncMicrovms
+
+async def main():
+    vms = AsyncMicrovms(region="us-west-2")
+    vm = await vms.run("my-image")
+    try:
+        d = await vms.daemon(vm.microvm_id)
+        results = await asyncio.gather(*(d.run(["sh", "-c", f"echo {i}"]) for i in range(10)))
+        print([r.stdout for r in results])
+        async with d.forward(8080) as fwd:
+            print("the VM's port 8080 is at 127.0.0.1:%d" % fwd.port)
+    finally:
+        await vms.terminate(vm.microvm_id)
+
+asyncio.run(main())
+```
+
+Downloads and an exec's events are async iterators (`async for`).
+
+## Types
+
+The protocol types in `lambda_microvms._types` are generated from `schema/` by `cargo xtask types`. Do not edit them by hand.
