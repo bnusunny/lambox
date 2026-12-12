@@ -20,8 +20,7 @@
   ],
   "scripts": {
     "build": "tsc -p .",
-    "test": "tsc -p . && node --test --test-concurrency=1 \"dist/test/*.test.js\"",
-    "coverage": "tsc -p . && node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=\"dist/src/**\" --test-coverage-lines=94 \"dist/test/*.test.js\""
+    "test": "tsc -p . && node --test --test-concurrency=1 \"dist/test/*.test.js\""
   },
   "dependencies": {
     "@aws-sdk/client-lambda-microvms": "^3.1188.0",

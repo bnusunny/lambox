@@ -60,9 +60,8 @@ Pre-release (0.0.x): expect breaking changes before 0.1. The CLI, SDKs and daemo
 ## Contributing
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+make pr         # what main's required CI checks run
+make help       # every target, including coverage and docs
 ```
 
 Changes go through pull requests, with [Conventional Commits](https://www.conventionalcommits.org) messages. [Contributing](https://bnusunny.github.io/lmv/contributing.html) has the full set of checks, the SDK and live tests, and the generated files. Coding agents should read [`AGENTS.md`](AGENTS.md).
