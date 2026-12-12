@@ -3,7 +3,6 @@
 //! confines extraction to the target); files go through the atomic single-file routes.
 
 use std::io::{self, Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
@@ -176,7 +175,7 @@ pub async fn upload(daemon: &Daemon, local: &Path, remote: &str, parents: bool) 
             result
         });
         let options = UploadOptions {
-            mode: Some(meta.permissions().mode() & 0o777),
+            mode: unix_mode(&meta),
             mkdirs: parents,
             user: None,
         };
@@ -263,7 +262,7 @@ pub async fn download(daemon: &Daemon, remote: &str, local: &Path) -> Result<()>
                 .as_deref()
                 .and_then(|m| u32::from_str_radix(m, 8).ok())
             {
-                std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(mode & 0o777))?;
+                set_unix_mode(&temp, mode)?;
             }
             std::fs::rename(&temp, &target)?;
             Ok::<(), Error>(())
@@ -275,6 +274,32 @@ pub async fn download(daemon: &Daemon, remote: &str, local: &Path) -> Result<()>
         result?;
     }
     progress.finish();
+    Ok(())
+}
+
+/// The file's permission bits, sent so the VM copy keeps them. Windows has none to send, so
+/// the daemon picks its default.
+#[cfg(unix)]
+fn unix_mode(meta: &std::fs::Metadata) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(meta.permissions().mode() & 0o777)
+}
+
+#[cfg(not(unix))]
+fn unix_mode(_meta: &std::fs::Metadata) -> Option<u32> {
+    None
+}
+
+/// Applies a VM file's permission bits to its local copy. Windows cannot express them, so
+/// there the copy keeps the default permissions.
+#[cfg(unix)]
+fn set_unix_mode(path: &Path, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o777))
+}
+
+#[cfg(not(unix))]
+fn set_unix_mode(_path: &Path, _mode: u32) -> io::Result<()> {
     Ok(())
 }
 
@@ -318,6 +343,8 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::testing::{local_daemon, scratch};
     use super::*;
 

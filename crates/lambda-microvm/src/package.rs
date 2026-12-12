@@ -322,11 +322,10 @@ pub fn read_context(dir: &Path) -> Result<Context> {
                         CONTEXT_MAX >> 20
                     )));
                 }
-                use std::os::unix::fs::PermissionsExt;
                 entries.push(Entry {
                     name: shown,
                     data: std::fs::read(item.path())?,
-                    executable: meta.permissions().mode() & 0o111 != 0,
+                    executable: is_executable(&meta),
                 });
             }
         }
@@ -335,6 +334,19 @@ pub fn read_context(dir: &Path) -> Result<Context> {
         entries,
         dockerfile,
     })
+}
+
+/// Whether a context file keeps its executable bit in the image. Windows has no such bit, so
+/// there a file is plain unless the Dockerfile sets its mode (`COPY --chmod`, `RUN chmod`).
+#[cfg(unix)]
+fn is_executable(meta: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Whether the Dockerfile gets `lmv-init`: it names it (a `COPY` of it, or the `ENTRYPOINT`).

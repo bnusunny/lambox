@@ -201,12 +201,10 @@ impl TempDir {
         getrandom::fill(&mut bytes).map_err(|e| Error::Invalid(e.to_string()))?;
         let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
         let path = std::env::temp_dir().join(format!("lmv-ssh-{name}"));
-        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        private_dir(&path, false)?;
         Ok(Self(path))
     }
 }
-
-use std::os::unix::fs::DirBuilderExt;
 
 impl Drop for TempDir {
     fn drop(&mut self) {
@@ -313,8 +311,28 @@ pub fn config_dir(home: &Path, id: &str) -> PathBuf {
 
 fn home() -> Result<PathBuf> {
     std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|h| !h.is_empty()))
         .map(PathBuf::from)
         .ok_or_else(|| Error::Invalid("HOME is not set".into()))
+}
+
+/// Creates a directory only this user can read, for ssh keys. `existing` allows it to be
+/// there already (its mode is reset). On Windows the directory inherits the ACL of its
+/// parent, which under the user's profile or temp directory is already private.
+#[cfg(unix)]
+fn private_dir(path: &Path, existing: bool) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    std::fs::DirBuilder::new()
+        .recursive(existing)
+        .mode(0o700)
+        .create(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+}
+
+#[cfg(not(unix))]
+fn private_dir(path: &Path, existing: bool) -> std::io::Result<()> {
+    std::fs::DirBuilder::new().recursive(existing).create(path)
 }
 
 /// A path in ssh_config: quoted when it has a space.
@@ -344,11 +362,7 @@ pub async fn config(daemon: &Daemon, a: SshArgs) -> Result<i32> {
     check(&a)?;
     need("ssh-keygen")?;
     let dir = config_dir(&home()?, &a.id);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    private_dir(&dir, true)?;
     let public = match std::fs::read_to_string(dir.join("key.pub")) {
         Ok(k) if dir.join("key").is_file() => k.trim().to_string(),
         _ => {
