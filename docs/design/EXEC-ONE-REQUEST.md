@@ -1,6 +1,6 @@
 # One request per command: start and stream an exec on one WebSocket
 
-Status: design for review, 2026-12-12. Nothing here is built. Section 6, step 0, is a measurement to make first, because its answer can change the design.
+Status: design for review, 2026-12-12. Nothing here is built. Its one open question about the platform, whether WebSocket frames count against the request rate, is answered: they do not (§5).
 
 Related: `PROTOCOL-DRAFT.md` §6 (exec), §5 ("Client retries"); `PLATFORM-FINDINGS.md`, "The endpoint's request rate".
 
@@ -67,13 +67,13 @@ Signals and kills on a running exec can already go over its socket (`{"op":"sign
 
 ## 5. Risks
 
-- **Does the platform count WebSocket frames as requests?** If it does, a chatty stream, with many small output frames, would use the budget the start saved, and this design gains less than §3 says. The probes so far carried almost no output per stream, so they do not answer it. Step 0 measures it.
+- **Does the platform count WebSocket frames as requests? No, measured.** A stream carrying up to 138 output frames a second, or 200 stdin frames a second, for 30 s, left a detector at 3 health requests a second answered 90 of 90 times, as with no stream (`PLATFORM-FINDINGS.md`, "The endpoint's request rate"). The limit counts requests and WebSocket upgrades, so the saving in §3 holds however much a command prints. Byte volume and many streams at once were not tested.
 - **Errors move from HTTP statuses to an event.** Every SDK has to map the event to the same error type, or callers see different errors on the two paths. A conformance vector for each error case covers that (`schema/vectors`).
 - **A start frame that never comes.** A client that upgrades and then stalls holds a connection, and connections are limited too (at least 150 per VM). The 10 s deadline bounds it.
 
 ## 6. Plan
 
-0. **Measure** on a 512 MiB VM: open one exec stream, then have the command write at increasing frame rates (for example 10, 50 and 200 frames a second for 30 s each) while a second client sends health requests at 5 per second. If either side sees 429s or closes that it does not see with the stream idle, frames count, and the design needs a frame-batching change in the daemon first (coalescing output into fewer, larger frames). Record the answer in `PLATFORM-FINDINGS.md`.
+0. **Measure whether frames count. Done:** they do not (§5). No frame batching is needed first.
 1. **Protocol.** Add `start=1`, the `start` and `ack` control ops, the `error` event and the `exec-start-stream` feature to `PROTOCOL-DRAFT.md` §6, the types to `lambda-microvm-proto`, then regenerate the schemas and SDK types, and add vectors.
 2. **Daemon.** `lmv-init` serves it, sharing the start path with `POST /v1/exec` so the two cannot drift. Tests: an identical start frame attaches, a different one conflicts, a missing one closes at 10 s, ack releases, an error event matches the POST's error.
 3. **SDKs.** Rust, Python and Node.js use it when the feature is listed, and fall back otherwise. Each SDK's existing run tests then run against both a current daemon and one with the feature turned off.
@@ -82,5 +82,4 @@ Signals and kills on a running exec can already go over its socket (`{"op":"sign
 ## 7. Open points
 
 - Whether `ack` should also be allowed before the exit, as "release when done", so a client can close early and still have the buffers freed.
-- Whether the daemon should coalesce small output frames anyway, to spend less of the budget if frames turn out to count.
 - Whether the CLI should warn when a VM's memory gives it a request rate below what a command such as `agent run --parallel` needs.

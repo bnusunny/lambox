@@ -507,6 +507,17 @@ Measured on one 512 MiB VM (`lmv-ghcr-base-test`) from a Cloud Desktop, with hea
 - **What it means for clients:** each `run` costs three requests (start, the output WebSocket, ack). Ten commands at once on one VM refused requests in every 10-way round of a probe, where 5 at once never did.
 - **CI saw something else:** in the e2e workflow (512 MiB VMs, several VMs in the account at once), the same ten-command check failed with 60 s timeouts and closed connections rather than 429s. It may be the same limit, holding or dropping a connection instead of refusing it. Not shown.
 
+**WebSocket frames do not count against it.** On one 512 MiB VM, a health "detector" sent 3 requests a second for 30 s while one exec stream carried frames at a set rate, after 60 s of rest each time (`tools/e2e/frame_probe.py`, 2026-12-12):
+
+| Phase | Frames per second on the stream | Detector requests answered |
+|---|---|---|
+| baseline, no stream | 0 | 90 of 90 |
+| output (daemon to client) | 9.8, 45.0, 138.2 | 90 of 90 each |
+| stdin (client to daemon) | 10.0, 50.0, 199.8 | 90 of 90 each |
+| baseline again | 0 | 90 of 90 |
+
+Every stream ran to its exit. If frames counted, 200 a second would be about 20 times the budget. So the limit counts requests (each HTTP request and each WebSocket upgrade), not the frames on an open socket. Not tested: byte volume (the frames were 2 bytes; transfer speed has its own limit, above), and many streams at once. The output phase reached 138 frames a second, not 200, because the command, a shell loop calling `date` and `sleep`, could not write faster.
+
 The SDKs retry the 429 and a stalled attempt since then (`PROTOCOL-DRAFT.md` §5, "Client retries"). With that, the same probe on a fresh 512 MiB VM had no failed operation in three rounds each of 10 and 20 at once, where before it lost up to 9 of 10 and 20 of 20. The retries cost time: at 20 at once, full runs took a median of 2 to 7 s and at most 11.5 s, and the slowest single start 23.8 s.
 
 ## Repeat or extend next
