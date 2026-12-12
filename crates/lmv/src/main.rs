@@ -337,6 +337,7 @@ fn print_info(info: &Info, json: bool) {
             "imageVersion": info.image_version,
             "startedAt": info.started_at,
             "stateReason": info.state_reason,
+            "executionRoleArn": info.execution_role_arn,
         });
         println!("{value}");
     } else {
@@ -346,8 +347,13 @@ fn print_info(info: &Info, json: bool) {
             .as_deref()
             .map(|r| format!("  ({r})"))
             .unwrap_or_default();
+        let role = info
+            .execution_role_arn
+            .as_deref()
+            .map(|r| format!("  role {}", r.rsplit('/').next().unwrap_or(r)))
+            .unwrap_or_default();
         println!(
-            "{}  {:<11}  {image}:{}  {}{reason}",
+            "{}  {:<11}  {image}:{}  {}{role}{reason}",
             info.microvm_id, info.state, info.image_version, info.started_at
         );
     }

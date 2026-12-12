@@ -151,6 +151,42 @@ pub fn match_version<'a>(versions: &'a [VersionInfo], asked: &str) -> Option<&'a
         .map(|v| v.version.as_str())
 }
 
+/// The version of `versions` that `asked` names, if a VM can start from it: the platform
+/// starts only `ACTIVE` versions, and for any other answers "No version found".
+pub fn runnable_version(image: &str, versions: &[VersionInfo], asked: &str) -> Result<String> {
+    let Some(name) = match_version(versions, asked) else {
+        return Err(Error::Invalid(format!(
+            "{image} has no version {asked:?}; it has {}",
+            versions
+                .iter()
+                .map(|v| v.version.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    };
+    let v = versions
+        .iter()
+        .find(|v| v.version == name)
+        .expect("match_version returns a listed version");
+    if v.status == "ACTIVE" {
+        return Ok(v.version.clone());
+    }
+    let why = if v.state == "SUCCESSFUL" {
+        "it was retired; set it ACTIVE again to start it".to_string()
+    } else {
+        let reason = v
+            .reason
+            .as_deref()
+            .map(|r| format!(": {r}"))
+            .unwrap_or_default();
+        format!("its build is {}{reason}", v.state)
+    };
+    Err(Error::Invalid(format!(
+        "{image} version {} is {} and cannot be started: {why}",
+        v.version, v.status
+    )))
+}
+
 /// Whether an image state is one a build ends in.
 pub fn settled(state: &str) -> bool {
     !matches!(state, "CREATING" | "UPDATING" | "DELETING")
@@ -654,6 +690,38 @@ mod tests {
         assert_eq!(match_version(&vs, "10.0"), Some("10.0"));
         assert_eq!(match_version(&vs, "3"), None);
         assert_eq!(match_version(&vs, "1.1"), None);
+    }
+
+    #[test]
+    fn only_an_active_version_is_runnable_and_the_error_says_why() {
+        let failed = VersionInfo {
+            state: "FAILED".into(),
+            status: "INACTIVE".into(),
+            reason: Some("Access denied when fetching artifact from S3.".into()),
+            ..version("1.0")
+        };
+        let retired = VersionInfo {
+            status: "INACTIVE".into(),
+            ..version("2.0")
+        };
+        let vs = [failed, retired, version("3.0")];
+        assert_eq!(runnable_version("img", &vs, "3").unwrap(), "3.0");
+        let e = runnable_version("img", &vs, "1").unwrap_err().to_string();
+        assert!(
+            e.contains("img version 1.0 is INACTIVE")
+                && e.contains("its build is FAILED: Access denied"),
+            "{e}"
+        );
+        let e = runnable_version("img", &vs, "2").unwrap_err().to_string();
+        assert!(
+            e.contains("img version 2.0 is INACTIVE") && e.contains("retired"),
+            "{e}"
+        );
+        let e = runnable_version("img", &vs, "4").unwrap_err().to_string();
+        assert!(
+            e.contains("has no version \"4\"; it has 1.0, 2.0, 3.0"),
+            "{e}"
+        );
     }
 
     #[test]

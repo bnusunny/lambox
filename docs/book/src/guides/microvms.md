@@ -6,9 +6,9 @@ Every command takes `--region` and `--profile`, and `--json` for machine-readabl
 
 ```sh
 id=$(lmv run my-image)                    # prints the id once lmv-init is ready
-lmv run my-image --image-version 2        # a pinned version (2 means 2.0)
+lmv run my-image --image-version 2        # a pinned version (2 means 2.0); it must be ACTIVE
 lmv list
-lmv get "$id"
+lmv get "$id"                             # includes the execution role
 lmv health "$id"                          # the daemon's version, protocol and features
 lmv suspend "$id"
 lmv resume "$id"

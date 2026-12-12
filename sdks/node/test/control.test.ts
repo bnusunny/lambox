@@ -85,8 +85,18 @@ class ImageStub {
         return input.nextToken
           ? { items: [{ name: "img", imageArn: `${ARN}new`, state: "UPDATED" }] }
           : { items: [{ name: "img", imageArn: `${ARN}old`, state: "DELETED" }], nextToken: "p2" };
-      case "ListMicrovmImageVersionsCommand":
-        return { items: [{ imageVersion: "10.0" }, { imageVersion: "2.0" }, { imageVersion: "9.0" }] };
+      case "ListMicrovmImageVersionsCommand": {
+        const active = { state: "SUCCESSFUL", status: "ACTIVE" };
+        return {
+          items: [
+            { imageVersion: "10.0", ...active },
+            { imageVersion: "2.0", ...active },
+            { imageVersion: "9.0", ...active },
+            { imageVersion: "11.0", state: "FAILED", status: "INACTIVE", stateReason: "Access denied" },
+            { imageVersion: "12.0", state: "SUCCESSFUL", status: "INACTIVE" },
+          ],
+        };
+      }
       case "RunMicrovmCommand":
         return { microvmId: "microvm-1", endpoint: "vm.example" };
       default:
@@ -94,6 +104,22 @@ class ImageStub {
     }
   }
 }
+
+test("run refuses an inactive version and says why", async () => {
+  const client = new ImageStub();
+  const vms = new Microvms({ client, region: "us-west-2" });
+  await assert.rejects(
+    vms.run("img", { imageVersion: "11", wait: false }),
+    (e: unknown) => e instanceof InvalidError && e.message === "img version 11.0 is INACTIVE and cannot be started: its build is FAILED: Access denied",
+  );
+  await assert.rejects(
+    vms.run("img", { imageVersion: "12", wait: false }),
+    (e: unknown) => e instanceof InvalidError && /img version 12.0 is INACTIVE and cannot be started: it was retired/.test(e.message),
+  );
+  assert.equal(client.calls.some((c) => c.name === "RunMicrovmCommand"), false);
+  // Resolving finds inactive versions too: restoring one needs that.
+  assert.equal(await vms.resolveImageVersion("img", "12"), "12.0");
+});
 
 test("a deleted image with the same name is skipped", async () => {
   const vms = new Microvms({ client: new ImageStub(), region: "us-west-2" });
@@ -103,10 +129,10 @@ test("a deleted image with the same name is skipped", async () => {
 
 test("versions sort by number, and N means N.0", async () => {
   const vms = new Microvms({ client: new ImageStub(), region: "us-west-2" });
-  assert.deepEqual(await vms.imageVersions("img"), ["2.0", "9.0", "10.0"]);
+  assert.deepEqual(await vms.imageVersions("img"), ["2.0", "9.0", "10.0", "11.0", "12.0"]);
   assert.equal(await vms.resolveImageVersion("img", "10"), "10.0");
   assert.equal(await vms.resolveImageVersion("img", "2.0"), "2.0");
-  await assert.rejects(vms.resolveImageVersion("img", "3"), (e: unknown) => e instanceof InvalidError && /has no version "3"; it has 2.0, 9.0, 10.0/.test(e.message));
+  await assert.rejects(vms.resolveImageVersion("img", "3"), (e: unknown) => e instanceof InvalidError && /has no version "3"; it has 2.0, 9.0, 10.0, 11.0, 12.0/.test(e.message));
 });
 
 test("run passes the resolved version, omits it by default, and refuses a missing one", async () => {

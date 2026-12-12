@@ -55,7 +55,7 @@ Downloads and an exec's events are async iterators (`async for`).
 
 ## Images and versions
 
-`run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(..., image_version="2")` starts version `2.0` instead of the latest active one, and `image_versions(image)` lists the versions oldest first. `execution_role=ARN` sets the IAM role the VM runs as.
+`run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(..., image_version="2")` starts version `2.0` instead of the latest active one; an inactive version (a failed build, or one retired) is refused with the reason before anything starts. `image_versions(image)` lists the versions oldest first. `execution_role=ARN` sets the IAM role the VM runs as, and `get(id).execution_role_arn` reports it.
 
 ## Types
 
