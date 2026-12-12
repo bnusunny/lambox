@@ -1,0 +1,59 @@
+# release-plz opens a release PR that bumps the version and updates CHANGELOG.md. Merging it
+# tags `vX.Y.Z` and creates a draft GitHub release; the release workflow then builds the
+# binaries, attaches them and publishes the release. See .github/workflows/release-plz.yml.
+#
+# Nothing goes to crates.io: versions come from `vX.Y.Z` git tags. Every crate inherits the
+# workspace version, so a release bumps them all together.
+
+[workspace]
+git_only = true
+release = false
+release_always = false
+git_tag_name = "v{{ version }}"
+# The crates are not published, so their Rust API is not a compatibility promise.
+semver_check = false
+# The release workflow publishes the release once the binaries are attached.
+git_release_draft = true
+
+[[package]]
+name = "lmv"
+release = true
+version_group = "lmv"
+git_release_name = "lmv {{ version }}"
+changelog_path = "CHANGELOG.md"
+# The CLI ships these crates' code, so their commits are lmv changes too.
+changelog_include = ["lambda-microvm", "lambda-microvm-proto", "lmv-init", "lmv-plugin"]
+
+# The crates the CLI is built from. A change in one releases lmv; they get no tag, release
+# or changelog of their own.
+[[package]]
+name = "lambda-microvm"
+release = true
+version_group = "lmv"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "lambda-microvm-proto"
+release = true
+version_group = "lmv"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "lmv-init"
+release = true
+version_group = "lmv"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false
+
+[[package]]
+name = "lmv-plugin"
+release = true
+version_group = "lmv"
+git_tag_enable = false
+git_release_enable = false
+changelog_update = false

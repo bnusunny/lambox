@@ -44,7 +44,7 @@ curl -sSfL https://github.com/bnusunny/lmv/releases/latest/download/install.sh |
 
 The installer picks the build for your OS and CPU (Linux, macOS or Windows under Git Bash; x86_64 or arm64), checks it against the release's `SHA256SUMS`, and installs `lmv` to `~/.local/bin` without root. `LMV_VERSION=v0.1.0` pins a release and `LMV_INSTALL_DIR` changes the directory. Or download an archive from the [releases page](https://github.com/bnusunny/lmv/releases). Each release also carries `lmv-init-aarch64-unknown-linux-musl.tar.gz`, the guest daemon for `lmv image build --lmv-init`.
 
-Releasing: set `version` in `[workspace.package]` in `Cargo.toml`, merge, and push the tag `v<version>`. `.github/workflows/release.yml` builds the six targets, tests the installer against them, and publishes the release. Running that workflow by hand builds and tests without publishing.
+Releasing: [release-plz](https://release-plz.dev) (`.github/workflows/release-plz.yml`, configured in `release-plz.toml`) keeps a release PR open that bumps the workspace version and updates `CHANGELOG.md` from the commits since the last `v*` tag. Merging it tags `v<version>` and runs `.github/workflows/release.yml`, which builds the six targets, tests the installer against them, and publishes the release. Conventional commit prefixes (`feat:`, `fix:`) sort the changelog. Cargo's rules for 0.x versions mean every release is a patch until 0.1, and after that only a breaking change (`feat!:`) bumps the minor version. To choose a version, commit it to `[workspace.package]` and the release PR follows it. Pushing a `v<version>` tag by hand also releases, and running `release.yml` by hand builds and tests without publishing.
 
 ## Using the CLI
 

@@ -1,40 +1,53 @@
 name: release
 
 # A tag `vX.Y.Z` builds the CLI for six targets and publishes a GitHub release with the
-# archives, SHA256SUMS and install.sh. Running the workflow by hand builds and smoke-tests
-# everything and publishes nothing.
+# archives, SHA256SUMS and install.sh. release-plz calls this workflow with the tag it just
+# created (its tag push cannot trigger workflows). Running it by hand builds and
+# smoke-tests everything and publishes nothing.
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag, vX.Y.Z
+        required: true
+        type: string
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
+  # The tag to release; empty for a build-only run.
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
       # The binaries report the workspace version, so a tag must name the same one.
       - id: v
         run: |
           version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           echo "workspace version: $version"
-          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} does not match the workspace version $version (Cargo.toml)"
+          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match the workspace version $version (Cargo.toml)"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -69,6 +82,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
       # Installs the toolchain pinned in rust-toolchain.toml, then the target.
       - run: rustup toolchain install && rustup target add ${{ matrix.target }}
       - if: matrix.zig
@@ -131,6 +146,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -152,7 +169,7 @@ jobs:
           [ ! -e "$RUNNER_TEMP/bin2/lmv" ]
 
   publish:
-    if: github.ref_type == 'tag'
+    if: needs.version.outputs.tag != ''
     needs: [version, build, install-test]
     runs-on: ubuntu-latest
     permissions:
@@ -161,6 +178,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -177,10 +196,20 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+      # release-plz leaves a draft carrying the changelog: attach the files, then publish it.
+      # A tag pushed by hand has no release yet, so create one with generated notes.
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          prerelease=""
-          case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${GITHUB_REF_NAME}" --verify-tag --generate-notes $prerelease \
-            --title "lmv ${{ needs.version.outputs.version }}" dist/*
+          prerelease=false
+          case "$TAG" in *-*) prerelease=true ;; esac
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --draft=false --prerelease="$prerelease" \
+              --latest="$([ "$prerelease" = true ] && echo false || echo true)"
+          else
+            flag=""
+            [ "$prerelease" = true ] && flag="--prerelease"
+            gh release create "$TAG" --verify-tag --generate-notes $flag \
+              --title "lmv ${{ needs.version.outputs.version }}" dist/*
+          fi

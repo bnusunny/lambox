@@ -1,0 +1,82 @@
+name: release-plz
+
+# On every push to main, release-plz keeps a release PR open that bumps the workspace
+# version and updates CHANGELOG.md (configured in release-plz.toml). Merging that PR tags
+# vX.Y.Z and creates a draft GitHub release; the `binaries` job then runs release.yml,
+# which builds, attaches the archives and publishes the release.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      # Push the tag and create the draft release.
+      contents: write
+      # Tell whether the head commit came from the release PR.
+      pull-requests: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The toolchain pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - id: release-plz
+        uses: release-plz/action@c9b2af555d8665af2c6ade3b71b996702975ee79 # v0.5.149
+        with:
+          command: release
+          version: 0.5.0
+        env:
+          # GITHUB_TOKEN on purpose: its tag push triggers no workflow, so the binaries
+          # are built once, by the job below.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - id: tag
+        env:
+          RELEASES: ${{ steps.release-plz.outputs.releases }}
+        run: |
+          tag=$(jq -r '[.[] | select(.package_name == "lmv") | .tag] | first // empty' <<< "${RELEASES:-[]}")
+          echo "released: ${tag:-nothing}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+  release-pr:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    # One at a time per branch, so two pushes cannot race on the release PR.
+    concurrency:
+      group: release-plz-pr-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: release-plz/action@c9b2af555d8665af2c6ade3b71b996702975ee79 # v0.5.149
+        with:
+          command: release-pr
+          version: 0.5.0
+        env:
+          # A PR opened with GITHUB_TOKEN runs no CI. Set the RELEASE_PLZ_TOKEN secret (a
+          # fine-grained token or GitHub App token with contents and pull-requests write)
+          # to have CI check the release PR.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
