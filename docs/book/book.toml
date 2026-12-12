@@ -1,5 +1,5 @@
 [book]
-title = "lmv"
+title = "lmv: the Lambda MicroVMs CLI"
 description = "A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs"
 authors = ["The lmv contributors"]
 language = "en"

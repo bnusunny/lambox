@@ -1,4 +1,4 @@
-# lmv
+# lmv: the Lambda MicroVMs CLI
 
 lmv is a command-line tool, a set of SDKs and an in-guest daemon for [AWS Lambda MicroVMs](https://aws.amazon.com/lambda/). It lets you start a MicroVM from an image, then work inside it the way you would on any Linux machine: run commands, copy files, forward ports and open an SSH session.
 
