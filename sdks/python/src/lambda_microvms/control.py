@@ -22,6 +22,8 @@ class Info:
     started_at: str
     endpoint: Optional[str] = None
     state_reason: Optional[str] = None
+    #: The IAM role the VM runs as. Only `get` reports it; list items do not carry it.
+    execution_role_arn: Optional[str] = None
 
 
 @dataclass
@@ -36,6 +38,15 @@ def _version_key(version: str) -> List[int]:
     return [int(p) if p.isdigit() else 1 << 62 for p in version.split(".")]
 
 
+def _match_version(image: str, items: List[dict], asked: str) -> dict:
+    """The version item `asked` names: itself, or `N` for `N.0`."""
+    by_name = {str(v["imageVersion"]): v for v in items}
+    for name in (asked, f"{asked}.0"):
+        if name in by_name:
+            return by_name[name]
+    raise InvalidError(f"{image} has no version {asked!r}; it has {', '.join(by_name) or 'none'}")
+
+
 def _info(item: dict) -> Info:
     return Info(
         microvm_id=item["microvmId"],
@@ -45,6 +56,7 @@ def _info(item: dict) -> Info:
         started_at=str(item.get("startedAt", "")),
         endpoint=item.get("endpoint") or None,
         state_reason=item.get("stateReason"),
+        execution_role_arn=item.get("executionRoleArn"),
     )
 
 
@@ -81,27 +93,43 @@ class Microvms:
             if not token:
                 raise InvalidError(f"no MicroVM image named {image!r} in {self.region}")
 
-    def image_versions(self, image: str) -> List[str]:
-        """The image's version names, oldest first (`1.0`, `2.0`, ...)."""
+    def _version_items(self, image: str) -> List[dict]:
         arn = self.image_arn(image)
-        versions: List[str] = []
+        items: List[dict] = []
         token = None
         while True:
             page = self._call(
                 "list_microvm_image_versions", imageIdentifier=arn, **({"nextToken": token} if token else {})
             )
-            versions.extend(str(v["imageVersion"]) for v in page.get("items", []))
+            items.extend(page.get("items", []))
             token = page.get("nextToken")
             if not token:
-                return sorted(versions, key=_version_key)
+                return sorted(items, key=lambda v: _version_key(str(v["imageVersion"])))
+
+    def image_versions(self, image: str) -> List[str]:
+        """The image's version names, oldest first (`1.0`, `2.0`, ...)."""
+        return [str(v["imageVersion"]) for v in self._version_items(image)]
 
     def resolve_image_version(self, image: str, asked: str) -> str:
         """The image's version that `asked` names: itself, or `N` for `N.0`."""
-        versions = self.image_versions(image)
-        for name in (asked, f"{asked}.0"):
-            if name in versions:
-                return name
-        raise InvalidError(f"{image} has no version {asked!r}; it has {', '.join(versions) or 'none'}")
+        return str(_match_version(image, self._version_items(image), asked)["imageVersion"])
+
+    def _runnable_version(self, image_arn: str, image: str, asked: str) -> str:
+        """The version `asked` names, if a VM can start from it: the platform starts only
+        `ACTIVE` versions, and for any other answers "No version found". `image` is the
+        name the caller gave, for messages."""
+        v = _match_version(image, self._version_items(image_arn), asked)
+        name = str(v["imageVersion"])
+        status = str(v.get("status", ""))
+        if status == "ACTIVE":
+            return name
+        state = str(v.get("state", ""))
+        if state == "SUCCESSFUL":
+            why = "it was retired; set it ACTIVE again to start it"
+        else:
+            reason = f": {v['stateReason']}" if v.get("stateReason") else ""
+            why = f"its build is {state}{reason}"
+        raise InvalidError(f"{image} version {name} is {status} and cannot be started: {why}")
 
     def run(
         self,
@@ -145,7 +173,7 @@ class Microvms:
         if execution_role is not None:
             kwargs["executionRoleArn"] = execution_role
         if image_version is not None:
-            kwargs["imageVersion"] = self.resolve_image_version(kwargs["imageIdentifier"], image_version)
+            kwargs["imageVersion"] = self._runnable_version(kwargs["imageIdentifier"], image, image_version)
         out = self._call("run_microvm", **kwargs)
         started = Started(out["microvmId"], out["endpoint"], kwargs["imageIdentifier"])
         if wait:

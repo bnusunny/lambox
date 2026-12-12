@@ -60,6 +60,8 @@ pub struct Info {
     pub image_version: String,
     pub started_at: String,
     pub state_reason: Option<String>,
+    /// The IAM role the VM runs as. Only `get` reports it; list items do not carry it.
+    pub execution_role_arn: Option<String>,
 }
 
 #[derive(Clone)]
@@ -166,7 +168,14 @@ impl Microvms {
         }
         let image_arn = self.image_arn(&options.image).await?;
         let image_version = match &options.image_version {
-            Some(v) => Some(self.resolve_image_version(&image_arn, v).await?),
+            Some(v) => {
+                let versions = self.list_image_versions(&image_arn).await?;
+                Some(crate::image::runnable_version(
+                    &options.image,
+                    &versions,
+                    v,
+                )?)
+            }
             None => None,
         };
         let idle = IdlePolicy::builder()
@@ -214,6 +223,7 @@ impl Microvms {
             image_version: out.image_version,
             started_at: out.started_at.to_string(),
             state_reason: out.state_reason,
+            execution_role_arn: out.execution_role_arn,
         })
     }
 
@@ -236,6 +246,7 @@ impl Microvms {
                 image_version: i.image_version,
                 started_at: i.started_at.to_string(),
                 state_reason: None,
+                execution_role_arn: None,
             }));
             next = page.next_token;
             if next.is_none() {

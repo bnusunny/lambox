@@ -130,27 +130,28 @@ export class Microvms {
     }
   }
 
-  /** The image's version names, oldest first (`1.0`, `2.0`, ...). */
-  async imageVersions(image: string): Promise<string[]> {
+  private async versionItems(image: string): Promise<VersionItem[]> {
     const imageIdentifier = await this.imageArn(image);
-    const versions: string[] = [];
+    const items: VersionItem[] = [];
     let nextToken: string | undefined;
     for (;;) {
-      const page = await this.call<{ items?: { imageVersion?: string }[]; nextToken?: string }>(
+      const page = await this.call<{ items?: VersionItem[]; nextToken?: string }>(
         new ListMicrovmImageVersionsCommand(nextToken ? { imageIdentifier, nextToken } : { imageIdentifier }),
       );
-      for (const v of page.items ?? []) if (v.imageVersion) versions.push(v.imageVersion);
+      for (const v of page.items ?? []) if (v.imageVersion) items.push(v);
       nextToken = page.nextToken;
-      if (!nextToken) return versions.sort(compareVersions);
+      if (!nextToken) return items.sort((a, b) => compareVersions(a.imageVersion ?? "", b.imageVersion ?? ""));
     }
+  }
+
+  /** The image's version names, oldest first (`1.0`, `2.0`, ...). */
+  async imageVersions(image: string): Promise<string[]> {
+    return (await this.versionItems(image)).map((v) => v.imageVersion ?? "");
   }
 
   /** The image's version that `asked` names: itself, or `N` for `N.0`. */
   async resolveImageVersion(image: string, asked: string): Promise<string> {
-    const versions = await this.imageVersions(image);
-    const hit = [asked, `${asked}.0`].find((v) => versions.includes(v));
-    if (hit) return hit;
-    throw new InvalidError(`${image} has no version ${JSON.stringify(asked)}; it has ${versions.join(", ") || "none"}`);
+    return matchVersion(image, await this.versionItems(image), asked).imageVersion ?? "";
   }
 
   /** Start a VM. With `wait` (the default), resolve once it is running and its daemon is ready. */
@@ -174,7 +175,7 @@ export class Microvms {
     if (options.egressConnectors?.length) input.egressNetworkConnectors = [...options.egressConnectors];
     if (options.executionRole !== undefined) input.executionRoleArn = options.executionRole;
     if (options.imageVersion !== undefined) {
-      input.imageVersion = await this.resolveImageVersion(input.imageIdentifier ?? image, options.imageVersion);
+      input.imageVersion = runnableVersion(image, await this.versionItems(input.imageIdentifier ?? image), options.imageVersion);
     }
     const out = await this.call<{ microvmId?: string; endpoint?: string }>(new RunMicrovmCommand(input));
     if (!out.microvmId || !out.endpoint) throw new InvalidError("RunMicrovm returned no microvmId or endpoint");
@@ -232,6 +233,33 @@ export class Microvms {
     if (!vm.endpoint) throw new InvalidError(`${microvmId} has no endpoint (state ${vm.state})`);
     return Daemon.platform(this.client, microvmId, vm.endpoint);
   }
+}
+
+interface VersionItem {
+  imageVersion?: string;
+  state?: string;
+  status?: string;
+  stateReason?: string;
+}
+
+/** The version item `asked` names: itself, or `N` for `N.0`. */
+function matchVersion(image: string, items: VersionItem[], asked: string): VersionItem {
+  const hit = [asked, `${asked}.0`].map((name) => items.find((v) => v.imageVersion === name)).find((v) => v);
+  if (hit) return hit;
+  const names = items.map((v) => v.imageVersion).join(", ");
+  throw new InvalidError(`${image} has no version ${JSON.stringify(asked)}; it has ${names || "none"}`);
+}
+
+/** The version `asked` names, if a VM can start from it: the platform starts only `ACTIVE`
+ * versions, and for any other answers "No version found". */
+function runnableVersion(image: string, items: VersionItem[], asked: string): string {
+  const v = matchVersion(image, items, asked);
+  if (v.status === "ACTIVE") return v.imageVersion ?? "";
+  const why =
+    v.state === "SUCCESSFUL"
+      ? "it was retired; set it ACTIVE again to start it"
+      : `its build is ${v.state}${v.stateReason ? `: ${v.stateReason}` : ""}`;
+  throw new InvalidError(`${image} version ${v.imageVersion} is ${v.status} and cannot be started: ${why}`);
 }
 
 /** `10.0` sorts after `9.0`. */
