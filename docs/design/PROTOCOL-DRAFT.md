@@ -200,3 +200,4 @@ No resumable uploads in v0. Large transfers are retried whole, or split with `Ra
 - Whether the ring defaults (8 MiB, 10 minutes, 64 execs) fit real use. Pick after the first end-to-end test.
 - Whether the daemon later also carries a PTY so `connect` works without `SHELL_INGRESS`.
 - T1 and T2 above, plus whether the proxy passes `Range` and chunked request bodies unchanged.
+- One request per command instead of three, under the endpoint's request rate: `EXEC-ONE-REQUEST.md` (a design, not built).
