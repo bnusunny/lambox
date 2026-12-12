@@ -44,6 +44,24 @@ SUPPORTED_PROTO = range(PROTO_VERSION, PROTO_VERSION + 1)
 _TOKEN_MINUTES = 30
 _TOKEN_MARGIN = 300
 _CHUNK = 256 * 1024
+#: Seconds one attempt of a control request (health, exec start, ack...) may take. The daemon
+#: answers these at once, so a longer attempt is stalled and is retried.
+_ATTEMPT_TIMEOUT = 20.0
+#: Seconds one attempt to open a WebSocket may take.
+_WS_OPEN_TIMEOUT = 30
+
+
+def _retry_open(error: LmvError) -> bool:
+    """Retry a failed WebSocket open? The platform's answers (429, 502 to 504) and network
+    failures, yes. The daemon's own answer about the stream or tunnel (no such exec, nothing
+    listening on the port) goes back to the caller at once, retryable or not."""
+    return error.retryable and not isinstance(error, ApiError)
+
+
+def _backoff(delay: float) -> float:
+    """The wait before the next attempt: `delay` plus up to `delay` again at random, so
+    clients refused together do not retry together."""
+    return delay + random.uniform(0, delay)
 
 Body = Union[bytes, bytearray, IO[bytes], None]
 
@@ -436,7 +454,8 @@ class Daemon:
             headers["X-aws-proxy-port"] = str(self.port)
         return headers
 
-    def _send(self, method: str, path: str, body: Body = None, fresh: bool = False, extra: Optional[Dict[str, str]] = None):
+    def _send(self, method: str, path: str, body: Body = None, fresh: bool = False, extra: Optional[Dict[str, str]] = None,
+              timeout: Optional[float] = None):
         headers = self._headers(fresh)
         headers.update(extra or {})
         data = body
@@ -447,34 +466,39 @@ class Daemon:
             data = _chunks(body)
         request = urllib.request.Request(self.base_url + path, data=data, headers=headers, method=method)
         try:
-            return urllib.request.urlopen(request, timeout=self.timeout)  # noqa: S310 - our endpoint
+            return urllib.request.urlopen(request, timeout=timeout or self.timeout)  # noqa: S310 - our endpoint
         except urllib.error.HTTPError as e:
             text = e.read().decode(errors="replace")
             raise from_http(e.code, text) from None
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
             raise TransportError(str(e)) from e
 
-    def _retrying(self, method: str, path: str, body: Optional[bytes] = None):
+    def _retrying(self, method: str, path: str, body: Optional[bytes] = None, *, idempotent: bool = True,
+                  timeout: Optional[float] = None):
         """For requests whose body can be sent again: retry what is retryable (a resuming VM
-        answers 502 or 503 for a moment), and mint a new platform token once on a 403."""
+        answers 502 or 503 for a moment, its endpoint answers 429 over its request rate), and
+        mint a new platform token once on a 403. A timeout or dropped connection leaves the
+        outcome unknown, so it is retried only when `idempotent`. `timeout` limits each attempt."""
         deadline = time.monotonic() + self.retry_for
         delay = 0.25
         fresh = False
         while True:
             try:
-                return self._send(method, path, body, fresh)
+                return self._send(method, path, body, fresh, timeout=timeout)
             except LmvError as e:
                 if getattr(e, "status", None) == 403 and not fresh and self._auth is not None and not isinstance(e, ApiError):
                     fresh = True
                     continue
-                if not e.retryable or time.monotonic() + delay > deadline:
+                retry = e.retryable and (idempotent or not isinstance(e, TransportError))
+                if not retry or time.monotonic() + delay > deadline:
                     raise
-                time.sleep(delay + random.uniform(0, delay / 4))
+                time.sleep(_backoff(delay))
                 delay = min(delay * 2, 4.0)
 
-    def _json(self, method: str, path: str, payload=None) -> dict:
+    def _json(self, method: str, path: str, payload=None, *, idempotent: bool = True) -> dict:
         body = None if payload is None else json.dumps(payload).encode()
-        with self._retrying(method, path, body) as response:
+        timeout = min(self.timeout, _ATTEMPT_TIMEOUT)
+        with self._retrying(method, path, body, idempotent=idempotent, timeout=timeout) as response:
             text = response.read()
         return json.loads(text) if text else {}
 
@@ -519,7 +543,8 @@ class Daemon:
         return t.ExecList.from_dict(self._json("GET", "/v1/exec")).execs
 
     def exec_signal(self, exec_id: str, sig: str) -> t.ExecInfo:
-        return t.ExecInfo.from_dict(self._json("POST", f"/v1/exec/{_quote(exec_id)}/signal", {"sig": sig}))
+        # Sent twice, a signal would be delivered twice: not retried after an unknown outcome.
+        return t.ExecInfo.from_dict(self._json("POST", f"/v1/exec/{_quote(exec_id)}/signal", {"sig": sig}, idempotent=False))
 
     def exec_kill(self, exec_id: str) -> t.ExecInfo:
         return t.ExecInfo.from_dict(self._json("POST", f"/v1/exec/{_quote(exec_id)}/kill"))
@@ -726,16 +751,24 @@ class Daemon:
         return error
 
     def _websocket(self, path: str) -> ClientConnection:
+        """Open a WebSocket, retrying the platform's and the network's failures (see
+        `_retry_open`): an open that failed did nothing in the daemon, so a new attempt is safe."""
+        deadline = time.monotonic() + self.retry_for
+        delay = 0.25
         fresh = False
         while True:
             url, headers, subprotocols = self._ws_handshake(path, fresh)
             try:
-                return connect(url, additional_headers=headers, subprotocols=subprotocols, open_timeout=30, max_size=None, **_LEGACY)
+                return connect(url, additional_headers=headers, subprotocols=subprotocols,
+                               open_timeout=_WS_OPEN_TIMEOUT, max_size=None, **_LEGACY)
             except InvalidStatus as e:
                 error = self._ws_refused(e, fresh)
                 if error is None:
                     fresh = True
                     continue
-                raise error from None
             except (OSError, TimeoutError) as e:
-                raise TransportError(str(e)) from e
+                error = TransportError(str(e) or type(e).__name__)
+            if not _retry_open(error) or time.monotonic() + delay > deadline:
+                raise error
+            time.sleep(_backoff(delay))
+            delay = min(delay * 2, 4.0)

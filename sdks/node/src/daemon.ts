@@ -13,7 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CreateMicrovmAuthTokenCommand } from "@aws-sdk/client-lambda-microvms";
 import WebSocket from "ws";
 
-import { HttpError, InvalidError, LmvError, ProtocolMismatch, TransportError, fromAws, fromHttp } from "./errors.js";
+import { ApiError, HttpError, InvalidError, LmvError, ProtocolMismatch, TransportError, fromAws, fromHttp } from "./errors.js";
 import * as t from "./types.js";
 
 export const DAEMON_PORT = 9100;
@@ -24,6 +24,22 @@ const SUPPORTED_PROTO: readonly [number, number] = [PROTO_VERSION, PROTO_VERSION
 const TOKEN_MINUTES = 30;
 const TOKEN_MARGIN_MS = 5 * 60_000;
 const STDIN_CHUNK = 64 * 1024;
+/** One attempt of a control request (health, exec start, ack...). The daemon answers these at
+ * once, so a longer attempt is stalled and is retried. Exported for tests. */
+export const RETRY = { attemptTimeoutMs: 20_000 };
+
+/** The wait before the next attempt: `delay` plus up to `delay` again at random, so clients
+ * refused together do not retry together. */
+function backoff(delay: number): number {
+  return delay + Math.random() * delay;
+}
+
+/** Retry a failed WebSocket open? The platform's answers (429, 502 to 504) and network failures,
+ * yes. The daemon's own answer about the stream or tunnel (no such exec, nothing listening on
+ * the port) goes back to the caller at once, retryable or not. */
+function retryOpen(e: unknown): boolean {
+  return e instanceof LmvError && e.retryable && !(e instanceof ApiError);
+}
 
 /** What the SDK needs from an AWS SDK client: `send`. A `LambdaMicrovmsClient`, or a stub. */
 export interface CommandSender {
@@ -538,7 +554,12 @@ export class Daemon {
     return headers;
   }
 
-  private async send(method: string, path: string, body: Body | undefined, opts: { fresh?: boolean; timed: boolean }): Promise<Response> {
+  private async send(
+    method: string,
+    path: string,
+    body: Body | undefined,
+    opts: { fresh?: boolean; timed: boolean; timeoutMs?: number },
+  ): Promise<Response> {
     const init: RequestInit & { duplex?: "half" } = { method, headers: await this.headers(opts.fresh) };
     if (body !== undefined) {
       if (typeof body === "string" || body instanceof Uint8Array) {
@@ -550,7 +571,7 @@ export class Daemon {
     }
     const controller = new AbortController();
     init.signal = controller.signal;
-    const timer = opts.timed ? setTimeout(() => controller.abort(), this.timeoutMs) : undefined;
+    const timer = opts.timed ? setTimeout(() => controller.abort(), opts.timeoutMs ?? this.timeoutMs) : undefined;
     let response: Response;
     try {
       response = await fetch(this.baseUrl + path, init);
@@ -568,29 +589,40 @@ export class Daemon {
   }
 
   /** For requests whose body can be sent again: retry what is retryable (a resuming VM answers
-   * 502 or 503 for a moment), and mint a new platform token once on a 403. */
-  private async retrying(method: string, path: string, body?: Uint8Array | string): Promise<Response> {
+   * 502 or 503 for a moment, its endpoint answers 429 over its request rate), and mint a new
+   * platform token once on a 403. A timeout or dropped connection leaves the outcome unknown,
+   * so it is retried only when `idempotent`. `timeoutMs` limits each attempt. */
+  private async retrying(
+    method: string,
+    path: string,
+    body?: Uint8Array | string,
+    opts: { idempotent?: boolean; timeoutMs?: number } = {},
+  ): Promise<Response> {
     const deadline = Date.now() + this.retryForMs;
     let delay = 250;
     let fresh = false;
     for (;;) {
       try {
-        return await this.send(method, path, body, { fresh, timed: true });
+        return await this.send(method, path, body, { fresh, timed: true, timeoutMs: opts.timeoutMs });
       } catch (e) {
         if (!(e instanceof LmvError)) throw e;
         if (e instanceof HttpError && e.status === 403 && !fresh && this.auth !== undefined) {
           fresh = true;
           continue;
         }
-        if (!e.retryable || Date.now() + delay > deadline) throw e;
-        await sleep(delay + Math.random() * (delay / 4));
+        const retry = e.retryable && ((opts.idempotent ?? true) || !(e instanceof TransportError));
+        if (!retry || Date.now() + delay > deadline) throw e;
+        await sleep(backoff(delay));
         delay = Math.min(delay * 2, 4000);
       }
     }
   }
 
-  private async json(method: string, path: string, payload?: unknown): Promise<unknown> {
-    const response = await this.retrying(method, path, payload === undefined ? undefined : JSON.stringify(payload));
+  private async json(method: string, path: string, payload?: unknown, opts: { idempotent?: boolean } = {}): Promise<unknown> {
+    const response = await this.retrying(method, path, payload === undefined ? undefined : JSON.stringify(payload), {
+      idempotent: opts.idempotent,
+      timeoutMs: Math.min(this.timeoutMs, RETRY.attemptTimeoutMs),
+    });
     const text = await response.text();
     return text ? JSON.parse(text) : {};
   }
@@ -644,7 +676,8 @@ export class Daemon {
   }
 
   async execSignal(execId: string, sig: string): Promise<t.ExecInfo> {
-    return t.ExecInfo.decode(await this.json("POST", `/v1/exec/${quote(execId)}/signal`, { sig }));
+    // Sent twice, a signal would be delivered twice: not retried after an unknown outcome.
+    return t.ExecInfo.decode(await this.json("POST", `/v1/exec/${quote(execId)}/signal`, { sig }, { idempotent: false }));
   }
 
   async execKill(execId: string): Promise<t.ExecInfo> {
@@ -793,6 +826,8 @@ export class Daemon {
   private async websocket(path: string): Promise<Inbox> {
     const scheme = this.baseUrl.startsWith("https://") ? "wss" : "ws";
     const url = `${scheme}://${this.baseUrl.split("://", 2)[1]}${path}`;
+    const deadline = Date.now() + this.retryForMs;
+    let delay = 250;
     let fresh = false;
     for (;;) {
       const headers = await this.headers(fresh);
@@ -810,7 +845,10 @@ export class Daemon {
           fresh = true;
           continue;
         }
-        throw e;
+        // An open that failed did nothing in the daemon, so a new attempt is safe.
+        if (!retryOpen(e) || Date.now() + delay > deadline) throw e;
+        await sleep(backoff(delay));
+        delay = Math.min(delay * 2, 4000);
       }
     }
   }

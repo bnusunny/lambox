@@ -33,6 +33,67 @@ pub const DAEMON_PORT: u16 = 9100;
 const PROXY_TOKEN_MINUTES: i32 = 30;
 const PROXY_TOKEN_MARGIN: Duration = Duration::from_secs(300);
 
+/// How long a retryable answer is retried before it is returned.
+const RETRY_WINDOW: Duration = Duration::from_secs(60);
+/// One attempt of a control request (health, exec start, ack...). The daemon answers these at
+/// once, so an attempt that takes longer is stalled and is retried.
+const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 20_000 });
+/// One attempt to open a WebSocket.
+const WS_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Whether a request may be sent again after an attempt whose outcome is unknown (a timeout
+/// or a dropped connection), and how long one attempt may take.
+#[derive(Clone, Copy)]
+struct Retry {
+    idempotent: bool,
+    attempt_timeout: Option<Duration>,
+}
+
+/// A control request: idempotent, short attempts.
+const CONTROL: Retry = Retry {
+    idempotent: true,
+    attempt_timeout: Some(ATTEMPT_TIMEOUT),
+};
+
+/// A signal: sent twice, it would be delivered twice.
+const ONCE: Retry = Retry {
+    idempotent: false,
+    attempt_timeout: Some(ATTEMPT_TIMEOUT),
+};
+
+/// A download: idempotent, and as long as the data takes.
+const TRANSFER: Retry = Retry {
+    idempotent: true,
+    attempt_timeout: None,
+};
+
+/// Retry `e`? Answers say so themselves; an attempt that did not complete is retried only when
+/// sending the request twice is harmless.
+fn should_retry(e: &Error, retry: Retry) -> bool {
+    match e {
+        Error::Transport(_) => retry.idempotent,
+        other => other.retryable(),
+    }
+}
+
+/// The wait before the next attempt: `delay` plus up to `delay` again at random, so clients
+/// refused together do not retry together.
+fn jittered(delay: Duration) -> Duration {
+    use std::hash::{BuildHasher, Hasher};
+    let r = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    delay + delay.mul_f64((r % 1000) as f64 / 1000.0)
+}
+
+fn http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .expect("the HTTP client builds with its TLS backend")
+}
+
 type WsStream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 pub type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 
@@ -122,7 +183,7 @@ impl Daemon {
     /// A daemon at a plain base URL, with no platform in front (a local daemon).
     pub fn direct(base_url: &str) -> Self {
         Self {
-            http: reqwest::Client::new(),
+            http: http_client(),
             base: base_url.trim_end_matches('/').to_string(),
             access: Access::Direct,
             port: DAEMON_PORT,
@@ -139,7 +200,7 @@ impl Daemon {
             .trim_start_matches("https://")
             .trim_end_matches('/');
         Self {
-            http: reqwest::Client::new(),
+            http: http_client(),
             base: format!("https://{host}"),
             access: Access::Platform(Arc::new(PlatformAccess {
                 client,
@@ -173,6 +234,7 @@ impl Daemon {
         path: &str,
         body: Option<reqwest::Body>,
         fresh: bool,
+        timeout: Option<Duration>,
     ) -> Result<reqwest::Response> {
         let mut request = self.http.request(method, format!("{}{path}", self.base));
         for (k, v) in self.headers(fresh).await? {
@@ -181,20 +243,25 @@ impl Daemon {
         if let Some(body) = body {
             request = request.body(body);
         }
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
         let response = request.send().await?;
         check(response).await
     }
 
     /// Send a request whose body can be rebuilt, retrying while the answer is retryable (a
-    /// VM resuming answers 502 or 503 for a moment). A 403 from the platform retries once
-    /// with a freshly minted proxy token.
+    /// VM resuming answers 502 or 503 for a moment, its endpoint answers 429 over its request
+    /// rate), and after a timeout or dropped connection when `retry` says the request is
+    /// idempotent. A 403 from the platform retries once with a freshly minted proxy token.
     async fn retrying(
         &self,
         method: Method,
         path: &str,
         body: Option<Vec<u8>>,
+        retry: Retry,
     ) -> Result<reqwest::Response> {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + RETRY_WINDOW;
         let mut delay = Duration::from_millis(250);
         let mut fresh = false;
         loop {
@@ -204,6 +271,7 @@ impl Daemon {
                     path,
                     body.clone().map(reqwest::Body::from),
                     fresh,
+                    retry.attempt_timeout,
                 )
                 .await;
             match attempt {
@@ -212,8 +280,8 @@ impl Daemon {
                 {
                     fresh = true
                 }
-                Err(e) if e.retryable() && Instant::now() + delay < deadline => {
-                    tokio::time::sleep(delay).await;
+                Err(e) if should_retry(&e, retry) && Instant::now() + delay < deadline => {
+                    tokio::time::sleep(jittered(delay)).await;
                     delay = (delay * 2).min(Duration::from_secs(4));
                 }
                 other => return other,
@@ -227,7 +295,17 @@ impl Daemon {
         path: &str,
         body: Option<Vec<u8>>,
     ) -> Result<T> {
-        let response = self.retrying(method, path, body).await?;
+        self.json_with(method, path, body, CONTROL).await
+    }
+
+    async fn json_with<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Vec<u8>>,
+        retry: Retry,
+    ) -> Result<T> {
+        let response = self.retrying(method, path, body, retry).await?;
         response
             .json::<T>()
             .await
@@ -244,7 +322,7 @@ impl Daemon {
 
     /// Check that the API answers (the VM started, and this caller is served).
     pub async fn ping(&self) -> Result<()> {
-        self.retrying(Method::GET, "/v1/ping", None)
+        self.retrying(Method::GET, "/v1/ping", None, CONTROL)
             .await
             .map(|_| ())
     }
@@ -304,6 +382,7 @@ impl Daemon {
             Method::DELETE,
             &format!("/v1/sessions/{}", encode(id)),
             None,
+            CONTROL,
         )
         .await
         .map(|_| ())
@@ -332,10 +411,11 @@ impl Daemon {
     pub async fn exec_signal(&self, id: &str, sig: &str) -> Result<ExecInfo> {
         let body = serde_json::to_vec(&ExecSignalRequest { sig: sig.into() })
             .map_err(|e| Error::Invalid(e.to_string()))?;
-        self.json(
+        self.json_with(
             Method::POST,
             &format!("/v1/exec/{}/signal", encode(id)),
             Some(body),
+            ONCE,
         )
         .await
     }
@@ -346,9 +426,14 @@ impl Daemon {
     }
 
     pub async fn exec_ack(&self, id: &str) -> Result<()> {
-        self.retrying(Method::POST, &format!("/v1/exec/{}/ack", encode(id)), None)
-            .await
-            .map(|_| ())
+        self.retrying(
+            Method::POST,
+            &format!("/v1/exec/{}/ack", encode(id)),
+            None,
+            CONTROL,
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Open the exec's output stream from the given byte offsets.
@@ -395,6 +480,7 @@ impl Daemon {
                 Method::GET,
                 &format!("/v1/fs/file?path={}", encode(path)),
                 None,
+                TRANSFER,
             )
             .await?;
         let len = response.content_length();
@@ -418,7 +504,9 @@ impl Daemon {
         if let Some(user) = &options.user {
             query.push_str(&format!("&user={}", encode(user)));
         }
-        let response = self.request(Method::PUT, &query, Some(body), false).await?;
+        let response = self
+            .request(Method::PUT, &query, Some(body), false, None)
+            .await?;
         response
             .json()
             .await
@@ -440,7 +528,9 @@ impl Daemon {
         if let Some(user) = user {
             query.push_str(&format!("&user={}", encode(user)));
         }
-        let response = self.request(Method::PUT, &query, Some(body), false).await?;
+        let response = self
+            .request(Method::PUT, &query, Some(body), false, None)
+            .await?;
         response
             .json()
             .await
@@ -454,6 +544,7 @@ impl Daemon {
                 Method::GET,
                 &format!("/v1/fs/tar?path={}", encode(path)),
                 None,
+                TRANSFER,
             )
             .await?;
         Ok(Box::pin(response.bytes_stream().map_err(Error::from)))
@@ -470,7 +561,11 @@ impl Daemon {
 
     // ------------------------------------------------------------------- websockets
 
+    /// Open a WebSocket, retrying what `retrying` retries: an open that failed did nothing in
+    /// the daemon, so a new attempt is always safe.
     async fn websocket(&self, path: &str) -> Result<WsStream> {
+        let deadline = Instant::now() + RETRY_WINDOW;
+        let mut delay = Duration::from_millis(250);
         let mut fresh = false;
         loop {
             let scheme = if self.base.starts_with("https://") {
@@ -502,27 +597,40 @@ impl Daemon {
                 );
             }
             let connector = tokio_tungstenite::Connector::Rustls(tls_config());
-            match tokio_tungstenite::connect_async_tls_with_config(
-                request,
-                None,
-                false,
-                Some(connector),
+            let attempt = tokio::time::timeout(
+                WS_OPEN_TIMEOUT,
+                tokio_tungstenite::connect_async_tls_with_config(
+                    request,
+                    None,
+                    false,
+                    Some(connector),
+                ),
             )
-            .await
+            .await;
+            let err = match attempt {
+                Ok(Ok((ws, _))) => return Ok(ws),
+                Ok(Err(e)) => Error::from(e),
+                Err(_) => Error::Transport(format!(
+                    "the WebSocket did not open within {} s",
+                    WS_OPEN_TIMEOUT.as_secs()
+                )),
+            };
+            if matches!(err, Error::Http { status: 403, .. })
+                && !fresh
+                && matches!(self.access, Access::Platform(_))
             {
-                Ok((ws, _)) => return Ok(ws),
-                Err(e) => {
-                    let err = Error::from(e);
-                    if matches!(err, Error::Http { status: 403, .. })
-                        && !fresh
-                        && matches!(self.access, Access::Platform(_))
-                    {
-                        fresh = true;
-                        continue;
-                    }
-                    return Err(err);
-                }
+                fresh = true;
+                continue;
             }
+            // The daemon's own answer about the stream or tunnel (no such exec, nothing
+            // listening on the port) goes back to the caller at once, retryable or not.
+            let from_daemon = matches!(err, Error::Api { .. });
+            if !from_daemon && should_retry(&err, CONTROL) && Instant::now() + delay < deadline {
+                tokio::time::sleep(jittered(delay)).await;
+                delay = (delay * 2).min(Duration::from_secs(4));
+                continue;
+            }
+            return Err(err);
         }
     }
 }
@@ -829,5 +937,143 @@ mod tests {
     fn query_values_are_percent_encoded_but_keep_slashes() {
         assert_eq!(encode("/tmp/a b&c=d"), "/tmp/a%20b%26c%3Dd");
         assert_eq!(encode("/ok/path-1_2.txt"), "/ok/path-1_2.txt");
+    }
+
+    /// What the scripted server does with one connection.
+    enum Step {
+        /// Answer with this status and body.
+        Answer(u16, &'static str),
+        /// Read the request and never answer.
+        Stall,
+        /// Complete a WebSocket upgrade.
+        Upgrade,
+    }
+
+    /// A server on loopback that handles its n-th connection as `steps[n]`, and counts them.
+    async fn scripted(steps: Vec<Step>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = seen.clone();
+        tokio::spawn(async move {
+            for step in steps {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::spawn(async move {
+                    match step {
+                        Step::Upgrade => {
+                            let _ws = tokio_tungstenite::accept_async(sock).await.unwrap();
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                        Step::Stall => {
+                            let mut buf = [0u8; 4096];
+                            let _ = sock.read(&mut buf).await;
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                        }
+                        Step::Answer(status, body) => {
+                            let mut buf = [0u8; 4096];
+                            let _ = sock.read(&mut buf).await;
+                            let reply = format!(
+                                "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = sock.write_all(reply.as_bytes()).await;
+                        }
+                    }
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    const HEALTHY: &str = r#"{"proto":1,"daemon":"0.0.1","state":"ready"}"#;
+
+    #[tokio::test]
+    async fn the_platforms_429_is_retried_until_the_request_succeeds() {
+        let (base, seen) = scripted(vec![
+            Step::Answer(429, "Rate limit exceeded"),
+            Step::Answer(429, "Rate limit exceeded"),
+            Step::Answer(200, HEALTHY),
+        ])
+        .await;
+        let health = Daemon::direct(&base).health().await.unwrap();
+        assert_eq!(health.daemon, "0.0.1");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_stalled_control_request_is_tried_again() {
+        let (base, seen) = scripted(vec![Step::Stall, Step::Answer(200, HEALTHY)]).await;
+        let started = Instant::now();
+        Daemon::direct(&base).health().await.unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_signal_whose_outcome_is_unknown_is_not_sent_again() {
+        let (base, seen) = scripted(vec![Step::Stall, Step::Answer(200, "{}")]).await;
+        let err = Daemon::direct(&base)
+            .exec_signal("e1", "TERM")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Transport(_)), "{err}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_websocket_refused_with_429_is_opened_on_the_next_attempt() {
+        let (base, seen) = scripted(vec![
+            Step::Answer(429, "Rate limit exceeded"),
+            Step::Upgrade,
+        ])
+        .await;
+        Daemon::direct(&base)
+            .websocket("/v1/tcp?port=1")
+            .await
+            .unwrap();
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_answer_to_a_websocket_open_is_returned_at_once() {
+        let (base, seen) = scripted(vec![
+            Step::Answer(
+                502,
+                r#"{"code":"E_TCP_CONNECT","message":"nothing listens on 1","retryable":true}"#,
+            ),
+            Step::Upgrade,
+        ])
+        .await;
+        let err = Daemon::direct(&base)
+            .websocket("/v1/tcp?port=1")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.code(),
+            Some(lambda_microvm_proto::ErrorCode::TcpConnect),
+            "{err}"
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_daemon_429_follows_its_body_and_other_4xx_are_final() {
+        let http = |status| Error::Http {
+            status,
+            body: String::new(),
+        };
+        assert!(should_retry(&http(429), CONTROL));
+        assert!(!should_retry(&http(400), CONTROL));
+        assert!(!should_retry(&http(404), CONTROL));
+        assert!(should_retry(&Error::Transport("t".into()), CONTROL));
+        assert!(!should_retry(&Error::Transport("t".into()), ONCE));
+        let jitter = jittered(Duration::from_millis(100));
+        assert!(jitter >= Duration::from_millis(100) && jitter <= Duration::from_millis(200));
     }
 }

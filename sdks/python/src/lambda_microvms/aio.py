@@ -42,6 +42,9 @@ from .daemon import (
     Offsets,
     Stderr,
     Stdout,
+    _WS_OPEN_TIMEOUT,
+    _backoff,
+    _retry_open,
     _command_request,
     _control_frame,
     _decode,
@@ -468,20 +471,27 @@ class AsyncDaemon:
     # ------------------------------------------------------------------ websockets
 
     async def _websocket(self, path: str) -> ClientConnection:
+        """Open a WebSocket, retrying as `Daemon._websocket` does, with the waits on the loop."""
+        deadline = time.monotonic() + self.sync.retry_for
+        delay = 0.25
         fresh = False
         while True:
             # The handshake may mint a platform token with boto3, which blocks.
             url, headers, subprotocols = await _to_thread(self.sync._ws_handshake, path, fresh)
             try:
-                return await ws_connect(url, additional_headers=headers, subprotocols=subprotocols, open_timeout=30, max_size=None)
+                return await ws_connect(url, additional_headers=headers, subprotocols=subprotocols,
+                                        open_timeout=_WS_OPEN_TIMEOUT, max_size=None)
             except InvalidStatus as e:
                 error = self.sync._ws_refused(e, fresh)
                 if error is None:
                     fresh = True
                     continue
-                raise error from None
             except (OSError, asyncio.TimeoutError, TimeoutError) as e:
-                raise TransportError(str(e) or type(e).__name__) from e
+                error = TransportError(str(e) or type(e).__name__)
+            if not _retry_open(error) or time.monotonic() + delay > deadline:
+                raise error
+            await asyncio.sleep(_backoff(delay))
+            delay = min(delay * 2, 4.0)
 
 
 # ------------------------------------------------------------------------------- control
