@@ -1,4 +1,4 @@
-# lmv: the Lambda MicroVM CLI
+# lmv: the Lambda MicroVMs CLI
 
 [![ci](https://github.com/bnusunny/lmv/actions/workflows/ci.yml/badge.svg)](https://github.com/bnusunny/lmv/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/bnusunny/lmv?include_prereleases)](https://github.com/bnusunny/lmv/releases)
