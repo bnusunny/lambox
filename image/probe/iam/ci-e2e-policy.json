@@ -8,10 +8,15 @@
       "Resource": "*"
     },
     {
+      "Sid": "CreateIsAuthorizedOnStarBeforeTheImageExists",
+      "Effect": "Allow",
+      "Action": "lambda:CreateMicrovmImage",
+      "Resource": "*"
+    },
+    {
       "Sid": "TestImages",
       "Effect": "Allow",
       "Action": [
-        "lambda:CreateMicrovmImage",
         "lambda:UpdateMicrovmImage",
         "lambda:GetMicrovmImage",
         "lambda:DeleteMicrovmImage",
