@@ -53,7 +53,8 @@ jobs:
       - run: npm ci && npm run build
         working-directory: sdks/node
 
-      - uses: aws-actions/configure-aws-credentials@v6
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.LMV_E2E_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
@@ -87,9 +88,9 @@ jobs:
         run: node tools/e2e/node_sdk_e2e.mjs "$IMAGE"
       # Builds, versions and deletes its own images (lmv-image-probe, lmv-image-probe-bad).
       - name: lmv image
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.aws.outcome == 'success' }}
         run: python3 tools/e2e/image_probe.py --region "$AWS_REGION"
 
       - name: cleanup
-        if: ${{ always() }}
+        if: ${{ always() && steps.aws.outcome == 'success' }}
         run: python3 tools/e2e/ci_cleanup.py target/debug/lmv --image "$IMAGE"
