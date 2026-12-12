@@ -10,7 +10,7 @@
 | `LMV_BUILD_ROLE` | `image build --build-role` | The role the platform builds images with. |
 | `LMV_IMAGE_BUCKET` | `image build --bucket` | The bucket for build contexts. |
 | `LMV_INIT_BIN` | `image build --lmv-init` | The `lmv-init` binary to add to a build context. |
-| `LMV_EXECUTION_ROLE` | `agent run --execution-role` | The VM's execution role. |
+| `LMV_EXECUTION_ROLE` | `run --execution-role`, `agent run --execution-role` | The VM's execution role. |
 | `LMV_SESSION_ROLE` | `agent run --session-role` | The role the agent's AWS calls use. |
 | `LMV_GIT_VENDOR` | `agent run --git-vendor` | The GitHub token vendor function. |
 | `KIRO_API_KEY` | | The key for `agent run --agent kiro`. |

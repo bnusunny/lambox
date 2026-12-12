@@ -24,6 +24,7 @@ lmv terminate "$id"
 | `--no-auto-resume` | off | Do not resume a suspended VM when a request arrives. |
 | `--max-duration SECONDS` | 3600 | The most a VM may live. |
 | `--egress-connector ARN` | none | A network connector for outbound traffic. Repeatable. |
+| `--execution-role ARN` | none (`LMV_EXECUTION_ROLE`) | The IAM role the VM runs as. Without one the VM has no AWS access and no runtime logs. You need `iam:PassRole` on it. |
 | `--payload TEXT` | none | Delivered to your app's own `/run` hook. |
 | `--no-wait` | off | Return once the platform accepts the VM, without waiting for the daemon. |
 

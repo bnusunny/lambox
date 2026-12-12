@@ -506,6 +506,12 @@ class AsyncMicrovms:
     async def image_arn(self, image: str) -> str:
         return await _to_thread(self.sync.image_arn, image)
 
+    async def image_versions(self, image: str) -> List[str]:
+        return await _to_thread(self.sync.image_versions, image)
+
+    async def resolve_image_version(self, image: str, asked: str) -> str:
+        return await _to_thread(self.sync.resolve_image_version, image, asked)
+
     async def run(
         self,
         image: str,
@@ -517,6 +523,7 @@ class AsyncMicrovms:
         max_duration_seconds: int = 3600,
         egress_connectors: Sequence[str] = (),
         execution_role: Optional[str] = None,
+        image_version: Optional[str] = None,
         wait: bool = True,
         timeout: float = 300.0,
     ) -> Started:
@@ -526,7 +533,7 @@ class AsyncMicrovms:
             self.sync.run, image, app_payload=app_payload, max_idle_seconds=max_idle_seconds,
             suspended_seconds=suspended_seconds, auto_resume=auto_resume,
             max_duration_seconds=max_duration_seconds, egress_connectors=egress_connectors,
-            execution_role=execution_role, wait=False,
+            execution_role=execution_role, image_version=image_version, wait=False,
         ))
         if wait:
             await self.wait(started.microvm_id, ["RUNNING"], timeout)

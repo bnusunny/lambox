@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   GetMicrovmCommand,
   LambdaMicrovmsClient,
+  ListMicrovmImageVersionsCommand,
   ListMicrovmImagesCommand,
   ListMicrovmsCommand,
   ResumeMicrovmCommand,
@@ -48,6 +49,8 @@ export interface MicrovmRunOptions {
    * metadata service; without one the VM has no AWS access and no runtime logs. The caller
    * needs `iam:PassRole` on it. */
   executionRole?: string;
+  /** The image version to start (`2` means `2.0`). Default: the latest active version. */
+  imageVersion?: string;
   /** Resolve once the VM is running and its daemon is ready (default true). */
   wait?: boolean;
   timeoutMs?: number;
@@ -116,14 +119,38 @@ export class Microvms {
     if (image.startsWith("arn:")) return image;
     let nextToken: string | undefined;
     for (;;) {
-      const page = await this.call<{ items?: { name?: string; imageArn?: string }[]; nextToken?: string }>(
+      const page = await this.call<{ items?: { name?: string; imageArn?: string; state?: string }[]; nextToken?: string }>(
         new ListMicrovmImagesCommand(nextToken ? { nextToken } : {}),
       );
-      const hit = page.items?.find((i) => i.name === image);
+      // A deleted image stays listed for a while, and its name may already be reused.
+      const hit = page.items?.find((i) => i.name === image && i.state !== "DELETED");
       if (hit?.imageArn) return hit.imageArn;
       nextToken = page.nextToken;
       if (!nextToken) throw new InvalidError(`no MicroVM image named ${JSON.stringify(image)} in ${await this.region()}`);
     }
+  }
+
+  /** The image's version names, oldest first (`1.0`, `2.0`, ...). */
+  async imageVersions(image: string): Promise<string[]> {
+    const imageIdentifier = await this.imageArn(image);
+    const versions: string[] = [];
+    let nextToken: string | undefined;
+    for (;;) {
+      const page = await this.call<{ items?: { imageVersion?: string }[]; nextToken?: string }>(
+        new ListMicrovmImageVersionsCommand(nextToken ? { imageIdentifier, nextToken } : { imageIdentifier }),
+      );
+      for (const v of page.items ?? []) if (v.imageVersion) versions.push(v.imageVersion);
+      nextToken = page.nextToken;
+      if (!nextToken) return versions.sort(compareVersions);
+    }
+  }
+
+  /** The image's version that `asked` names: itself, or `N` for `N.0`. */
+  async resolveImageVersion(image: string, asked: string): Promise<string> {
+    const versions = await this.imageVersions(image);
+    const hit = [asked, `${asked}.0`].find((v) => versions.includes(v));
+    if (hit) return hit;
+    throw new InvalidError(`${image} has no version ${JSON.stringify(asked)}; it has ${versions.join(", ") || "none"}`);
   }
 
   /** Start a VM. With `wait` (the default), resolve once it is running and its daemon is ready. */
@@ -146,6 +173,9 @@ export class Microvms {
     if (payload !== undefined) input.runHookPayload = payload;
     if (options.egressConnectors?.length) input.egressNetworkConnectors = [...options.egressConnectors];
     if (options.executionRole !== undefined) input.executionRoleArn = options.executionRole;
+    if (options.imageVersion !== undefined) {
+      input.imageVersion = await this.resolveImageVersion(input.imageIdentifier ?? image, options.imageVersion);
+    }
     const out = await this.call<{ microvmId?: string; endpoint?: string }>(new RunMicrovmCommand(input));
     if (!out.microvmId || !out.endpoint) throw new InvalidError("RunMicrovm returned no microvmId or endpoint");
     const started: Started = { microvmId: out.microvmId, endpoint: out.endpoint, imageArn: input.imageIdentifier ?? "" };
@@ -202,6 +232,17 @@ export class Microvms {
     if (!vm.endpoint) throw new InvalidError(`${microvmId} has no endpoint (state ${vm.state})`);
     return Daemon.platform(this.client, microvmId, vm.endpoint);
   }
+}
+
+/** `10.0` sorts after `9.0`. */
+function compareVersions(a: string, b: string): number {
+  const pa = a.split(".").map((p) => (/^\d+$/.test(p) ? Number(p) : Number.MAX_SAFE_INTEGER));
+  const pb = b.split(".").map((p) => (/^\d+$/.test(p) ? Number(p) : Number.MAX_SAFE_INTEGER));
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? -1) - (pb[i] ?? -1);
+    if (d !== 0) return d;
+  }
+  return 0;
 }
 
 async function regionOf(client: CommandSender): Promise<string> {

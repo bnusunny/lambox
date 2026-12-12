@@ -31,6 +31,11 @@ class Started:
     image_arn: str
 
 
+def _version_key(version: str) -> List[int]:
+    """`10.0` sorts after `9.0`."""
+    return [int(p) if p.isdigit() else 1 << 62 for p in version.split(".")]
+
+
 def _info(item: dict) -> Info:
     return Info(
         microvm_id=item["microvmId"],
@@ -69,11 +74,34 @@ class Microvms:
         while True:
             page = self._call("list_microvm_images", **({"nextToken": token} if token else {}))
             for item in page.get("items", []):
-                if item.get("name") == image:
+                # A deleted image stays listed for a while, and its name may already be reused.
+                if item.get("name") == image and item.get("state") != "DELETED":
                     return item["imageArn"]
             token = page.get("nextToken")
             if not token:
                 raise InvalidError(f"no MicroVM image named {image!r} in {self.region}")
+
+    def image_versions(self, image: str) -> List[str]:
+        """The image's version names, oldest first (`1.0`, `2.0`, ...)."""
+        arn = self.image_arn(image)
+        versions: List[str] = []
+        token = None
+        while True:
+            page = self._call(
+                "list_microvm_image_versions", imageIdentifier=arn, **({"nextToken": token} if token else {})
+            )
+            versions.extend(str(v["imageVersion"]) for v in page.get("items", []))
+            token = page.get("nextToken")
+            if not token:
+                return sorted(versions, key=_version_key)
+
+    def resolve_image_version(self, image: str, asked: str) -> str:
+        """The image's version that `asked` names: itself, or `N` for `N.0`."""
+        versions = self.image_versions(image)
+        for name in (asked, f"{asked}.0"):
+            if name in versions:
+                return name
+        raise InvalidError(f"{image} has no version {asked!r}; it has {', '.join(versions) or 'none'}")
 
     def run(
         self,
@@ -86,14 +114,16 @@ class Microvms:
         max_duration_seconds: int = 3600,
         egress_connectors: Sequence[str] = (),
         execution_role: Optional[str] = None,
+        image_version: Optional[str] = None,
         wait: bool = True,
         timeout: float = 300.0,
     ) -> Started:
         """Start a VM. `app_payload` is the run-hook payload, delivered to the app unchanged.
         `execution_role` is the ARN of the IAM role the VM runs as; its credentials reach the
         guest through the metadata service, and without one the VM has no AWS access and no
-        runtime logs. The caller needs `iam:PassRole` on it. With `wait`, return once the VM is
-        running and its daemon is ready."""
+        runtime logs. The caller needs `iam:PassRole` on it. `image_version` picks a version
+        (`2` means `2.0`); by default the platform starts the latest active one. With `wait`,
+        return once the VM is running and its daemon is ready."""
         if app_payload is not None and len(app_payload.encode()) > RUN_HOOK_PAYLOAD_MAX:
             raise InvalidError(f"the run hook payload is {len(app_payload.encode())} bytes; the platform accepts {RUN_HOOK_PAYLOAD_MAX}")
         kwargs = {
@@ -114,6 +144,8 @@ class Microvms:
             kwargs["egressNetworkConnectors"] = list(egress_connectors)
         if execution_role is not None:
             kwargs["executionRoleArn"] = execution_role
+        if image_version is not None:
+            kwargs["imageVersion"] = self.resolve_image_version(kwargs["imageIdentifier"], image_version)
         out = self._call("run_microvm", **kwargs)
         started = Started(out["microvmId"], out["endpoint"], kwargs["imageIdentifier"])
         if wait:
