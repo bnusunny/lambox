@@ -63,8 +63,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      # Dispatch CI on the release PR's branch.
-      actions: write
     # One at a time per branch, so two pushes cannot race on the release PR.
     concurrency:
       group: release-plz-pr-${{ github.ref }}
@@ -80,17 +78,7 @@ jobs:
           command: release-pr
           version: 0.5.0
         env:
-          # RELEASE_PLZ_TOKEN, when set, is a token whose pushes trigger CI on their own.
+          # A PR opened with GITHUB_TOKEN runs no CI. Set the RELEASE_PLZ_TOKEN secret (a
+          # fine-grained token or GitHub App token with contents and pull-requests write)
+          # to have CI check the release PR.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
-      # A push made with GITHUB_TOKEN triggers no workflows, but it may dispatch them, and a
-      # dispatched run's checks land on the same commit. main requires these checks, so the
-      # release PR could not merge without them.
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          branch=$(gh pr list -R "$GITHUB_REPOSITORY" --state open --json headRefName \
-            -q '[.[] | select(.headRefName | startswith("release-plz-")) | .headRefName] | first // empty')
-          if [ -z "$branch" ]; then echo "no open release PR"; exit 0; fi
-          echo "running ci and docs on $branch"
-          gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$branch"
-          gh workflow run docs.yml -R "$GITHUB_REPOSITORY" --ref "$branch"
