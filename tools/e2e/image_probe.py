@@ -127,7 +127,8 @@ def main() -> int:
         check("retire marks version 1 INACTIVE", r.returncode == 0, r.stderr)
         retired = run_and_read("--image-version", "1")
         print(f"      run of an INACTIVE version: {retired}")
-        check("a VM cannot be started from an INACTIVE version", "No active version found" in retired, retired)
+        check("a VM cannot be started from an INACTIVE version, and lmv says it was retired",
+              "version 1.0 is INACTIVE and cannot be started: it was retired" in retired, retired)
         check("restore marks it ACTIVE again", lmv("image", "restore", GOOD, "1").returncode == 0)
 
         bad = work / "bad"
