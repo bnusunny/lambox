@@ -44,23 +44,23 @@ generated: ## Fail when a generated file differs from its source
 lmv-init:
 	cargo build -p lmv-init
 
-$(PY_VENV)/bin/python: sdks/python/pyproject.toml
+$(PY_VENV)/.installed: sdks/python/pyproject.toml
 	$(PYTHON) -m venv $(PY_VENV)
 	$(PY_VENV)/bin/pip install -q -e 'sdks/python[test]' $(PY_PINS)
 	@touch $@
 
-python: lmv-init $(PY_VENV)/bin/python ## The Python SDK's tests
+python: lmv-init $(PY_VENV)/.installed ## The Python SDK's tests
 	cd sdks/python && .venv/bin/python -m pytest -q -W error::DeprecationWarning
 
 node: lmv-init ## The Node.js SDK's tests
 	cd sdks/node && npm ci && npm test
 
-$(PROBE_VENV)/bin/python: tools/probe-driver/pyproject.toml
+$(PROBE_VENV)/.installed: tools/probe-driver/pyproject.toml
 	$(PYTHON) -m venv $(PROBE_VENV)
 	$(PROBE_VENV)/bin/pip install -q -e 'tools/probe-driver[test]'
 	@touch $@
 
-probe: $(PROBE_VENV)/bin/python ## The probe driver's tests, against lmv-probe
+probe: $(PROBE_VENV)/.installed ## The probe driver's tests, against lmv-probe
 	cargo build -p lmv-probe
 	cd tools/probe-driver && .venv/bin/python -m pytest -q
 
@@ -70,7 +70,7 @@ coverage-rust: ## Rust workspace coverage (needs cargo-llvm-cov and llvm-tools-p
 	cargo llvm-cov --workspace --summary-only \
 		--ignore-filename-regex '$(RUST_COVERAGE_IGNORE)' --fail-under-lines $(COVERAGE_MIN)
 
-coverage-python: lmv-init $(PY_VENV)/bin/python ## Python SDK coverage
+coverage-python: lmv-init $(PY_VENV)/.installed ## Python SDK coverage
 	cd sdks/python && .venv/bin/python -m pytest -q --cov=lambda_microvms \
 		--cov-report=term-missing --cov-fail-under=$(COVERAGE_MIN)
 
