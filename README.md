@@ -1,6 +1,6 @@
 # lmv
 
-CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, the Rust SDK and the daemon run end to end against the service (`tools/e2e/cli-e2e.sh`), and nothing is published yet.
+CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Pre-release: the CLI, the Rust SDK and the daemon run end to end against the service (`tools/e2e/cli-e2e.sh`). Releases publish the CLI binaries and the base image (below); the SDKs are not on crates.io, PyPI or npm yet.
 
 | Part | Name | State |
 |---|---|---|
