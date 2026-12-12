@@ -57,4 +57,4 @@ If you touched the docs, build them: `mdbook build docs/book` (mdBook 0.5.4).
 
 ## Live tests
 
-`tools/e2e/` holds tests against real MicroVMs. They need an AWS account with Lambda MicroVMs, cost money, and are not in CI. Do not run them unless you are asked to. When you do, record what they measured in `docs/design/PLATFORM-FINDINGS.md`, and terminate every VM you start.
+`tools/e2e/` holds tests against real MicroVMs. They need an AWS account with Lambda MicroVMs and cost money. `.github/workflows/e2e.yml` runs the CLI, SDK and image suites nightly in the test account; never make it run on pull requests. Do not run the suites yourself unless you are asked to. When you do, record what they measured in `docs/design/PLATFORM-FINDINGS.md`, and terminate every VM you start.
