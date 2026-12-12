@@ -213,3 +213,14 @@ jobs:
             gh release create "$TAG" --verify-tag --generate-notes $flag \
               --title "lmv ${{ needs.version.outputs.version }}" dist/*
           fi
+
+  # The lmv base image for the same tag, pushed to GHCR once the release is out.
+  image:
+    needs: [version, publish]
+    if: needs.version.outputs.tag != ''
+    uses: ./.github/workflows/image.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    permissions:
+      contents: read
+      packages: write

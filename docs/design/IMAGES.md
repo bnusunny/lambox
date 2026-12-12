@@ -106,7 +106,7 @@ The build role: trusted by `lambda.amazonaws.com`, with `s3:GetObject` on the ar
 
 ## 8. With a published base image
 
-Once the base image is published (`WORKSPACE-AND-RELEASE.md` §4, waiting on the registry decision), a Dockerfile starts `FROM <registry>/lmv-base:<version>` and gets `lmv-init` without a `COPY`. Then:
+Once the base image is published (`WORKSPACE-AND-RELEASE.md` §4), a Dockerfile starts `FROM <registry>/lmv-base:<version>` and gets `lmv-init` without a `COPY`. Each release now pushes `ghcr.io/bnusunny/lmv-base` (`image/base/Dockerfile`, `.github/workflows/image.yml`) for arm64 and amd64 with gzip layers. Not yet measured: whether a MicroVM image build can pull from GHCR, which needs the package to be public first. Until `lmv image build` detects the base, pass `--no-lmv-init` and ignore its warning. Then:
 - `lmv image init` writes that `FROM` line, pinned by digest, instead of the `COPY`.
 - `lmv image build` detects the base in the `FROM` line and skips step 2.
 - Step 2 stays for Dockerfiles with their own base (`COPY --from` the published image also works, test plan T14).

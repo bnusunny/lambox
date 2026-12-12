@@ -1,0 +1,149 @@
+name: image
+
+# The lmv base image (image/base/Dockerfile): the Lambda MicroVMs AL2023 base with lmv-init
+# as the entrypoint, for linux/arm64 and linux/amd64. A release pushes it to
+# ghcr.io/<owner>/lmv-base as X.Y.Z, X.Y and latest (and X from 1.0 on). release.yml calls
+# this workflow after publishing; running it by hand with a tag (re)pushes that release's
+# image, and without one builds both platforms and pushes nothing.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag, vX.Y.Z
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to push (vX.Y.Z); empty to build without pushing
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  IMAGE: ghcr.io/${{ github.repository_owner }}/lmv-base
+
+jobs:
+  lmv-init:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-unknown-linux-musl
+            platform: linux/arm64
+          - target: x86_64-unknown-linux-musl
+            platform: linux/amd64
+    name: lmv-init (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      # lmv-init from the release's source; the Dockerfile (job below) from this workflow's
+      # commit, which for a release is the tagged one.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      # The tag must name the workspace version, which lmv-init reports.
+      - id: v
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          if [ -n "$TAG" ] && [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match the workspace version $version (Cargo.toml)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - run: cargo install cargo-zigbuild --version 0.23.4 --locked
+      - run: cargo zigbuild --release --locked -p lmv-init --target ${{ matrix.target }}
+      # The guest runs it on any base, so it must be static.
+      - run: |
+          bin=target/${{ matrix.target }}/release/lmv-init
+          if readelf -l "$bin" | grep -q INTERP || readelf -d "$bin" | grep -q NEEDED; then
+            echo "::error::$bin is not statically linked"; exit 1
+          fi
+          mkdir -p ctx/${{ matrix.platform }}
+          cp "$bin" ctx/${{ matrix.platform }}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lmv-init-${{ matrix.target }}
+          path: ctx
+          if-no-files-found: error
+
+  image:
+    needs: lmv-init
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: ctx
+          pattern: lmv-init-*
+          merge-multiple: true
+      - id: v
+        run: |
+          echo "version=${{ needs.lmv-init.outputs.version }}" >> "$GITHUB_OUTPUT"
+          find ctx -type f | sort
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}},value=v${{ steps.v.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ steps.v.outputs.version }}
+            type=semver,pattern={{major}},value=v${{ steps.v.outputs.version }}
+          labels: |
+            org.opencontainers.image.title=lmv-base
+            org.opencontainers.image.description=Lambda MicroVMs AL2023 base with lmv-init as the entrypoint
+            org.opencontainers.image.licenses=Apache-2.0
+      # Each platform's image, loaded locally: lmv-init must run and report this version.
+      # The arm64 one runs under QEMU.
+      - run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform linux/$arch -f image/base/Dockerfile -t lmv-base-test:$arch --load ctx
+            out=$(docker run --rm --network none --platform linux/$arch --entrypoint /usr/local/bin/lmv-init lmv-base-test:$arch --version)
+            echo "$arch: $out"
+            case "$out" in "lmv-init ${{ steps.v.outputs.version }} "*) ;; *) echo "::error::$arch image reports '$out'"; exit 1 ;; esac
+          done
+      - if: env.TAG != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Lambda MicroVMs pulls gzip layers only (no zstd), so force gzip.
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ctx
+          file: image/base/Dockerfile
+          platforms: linux/arm64,linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          outputs: ${{ env.TAG != '' && 'type=image,push=true,compression=gzip,force-compression=true,oci-mediatypes=false' || 'type=cacheonly' }}
+      - if: env.TAG != ''
+        run: |
+          ref="$IMAGE:${{ steps.v.outputs.version }}"
+          docker buildx imagetools inspect "$ref"
+          # Every layer of every platform must be gzip.
+          for digest in $(docker buildx imagetools inspect "$ref" --raw | jq -r '.manifests[].digest'); do
+            types=$(docker buildx imagetools inspect "$IMAGE@$digest" --raw | jq -r '.layers[].mediaType' | sort -u)
+            echo "$digest: $types"
+            if echo "$types" | grep -qv 'gzip'; then echo "::error::non-gzip layer in $digest"; exit 1; fi
+          done
+          echo "pushed $ref (${{ steps.build.outputs.digest }})" >> "$GITHUB_STEP_SUMMARY"
