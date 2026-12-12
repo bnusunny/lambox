@@ -163,6 +163,13 @@ enum Command {
         /// The guest port sshd listens on, on 127.0.0.1.
         #[arg(long, default_value_t = ssh::DEFAULT_PORT)]
         port: u16,
+        /// Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH)
+        /// instead of connecting. Its key, in ~/.lmv/ssh/ID/, stays authorized until --revoke.
+        #[arg(long, conflicts_with_all = ["revoke", "ssh_args"])]
+        config: bool,
+        /// Remove the --config key from the VM and delete it here.
+        #[arg(long, conflicts_with = "ssh_args")]
+        revoke: bool,
         #[arg(last = true)]
         ssh_args: Vec<String>,
     },
@@ -616,6 +623,8 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             id,
             user,
             port,
+            config,
+            revoke,
             ssh_args,
         } => {
             let mut global = Vec::new();
@@ -625,14 +634,22 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             if let Some(p) = &s.profile {
                 global.extend(["--profile".to_string(), p.clone()]);
             }
-            let daemon = daemon_for(s, &id).await?;
             let args = ssh::SshArgs {
-                id,
+                id: id.clone(),
                 user,
                 port,
                 extra: ssh_args,
                 global,
             };
+            if revoke {
+                // A VM that has ended has no key to remove; the local one still goes.
+                let daemon = daemon_for(s, &id).await.ok();
+                return ssh::revoke(daemon.as_ref(), args).await;
+            }
+            let daemon = daemon_for(s, &id).await?;
+            if config {
+                return ssh::config(&daemon, args).await;
+            }
             return ssh::run(&daemon, args).await;
         }
         Command::TcpPipe { id, port } => {

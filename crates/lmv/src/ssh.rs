@@ -227,28 +227,32 @@ fn need(tool: &str) -> Result<()> {
     }
 }
 
-pub async fn run(daemon: &Daemon, a: SshArgs) -> Result<i32> {
-    if !valid_user(&a.user) {
-        return Err(Error::Invalid(format!("{:?} is not a user name", a.user)));
-    }
-    need("ssh")?;
-    need("ssh-keygen")?;
-    let dir = TempDir::new()?;
-    let keygen = std::process::Command::new("ssh-keygen")
-        .args(["-q", "-t", "ed25519", "-N", "", "-C"])
-        .arg(format!("lmv-ssh-{}", a.id))
-        .arg("-f")
-        .arg(dir.0.join("key"))
+/// Make an ed25519 key pair at `dir/key`, and return the public key line.
+fn keygen(dir: &Path, comment: &str) -> Result<String> {
+    let status = std::process::Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-C", comment, "-f"])
+        .arg(dir.join("key"))
+        .stdin(std::process::Stdio::null())
         .status()?;
-    if !keygen.success() {
+    if !status.success() {
         return Err(Error::Invalid("ssh-keygen failed".into()));
     }
-    let public = std::fs::read_to_string(dir.0.join("key.pub"))?
+    Ok(std::fs::read_to_string(dir.join("key.pub"))?
         .trim()
-        .to_string();
+        .to_string())
+}
 
+/// Start sshd in the VM, authorize `public` for the user, and write `dir/known_hosts` with
+/// the VM's host key under `alias`.
+async fn prepare(
+    daemon: &Daemon,
+    a: &SshArgs,
+    public: &str,
+    dir: &Path,
+    alias: &str,
+) -> Result<()> {
     let port = a.port.to_string();
-    let (code, out, err) = root(daemon, SETUP, &[&a.user, &port, &public]).await?;
+    let (code, out, err) = root(daemon, SETUP, &[&a.user, &port, public]).await?;
     if code != 0 {
         return Err(Error::Invalid(format!(
             "setting up sshd in the VM failed ({code}): {}",
@@ -258,12 +262,35 @@ pub async fn run(daemon: &Daemon, a: SshArgs) -> Result<i32> {
     for line in err.lines().filter(|l| l.starts_with("lmv:")) {
         eprintln!("{line}");
     }
-    let alias = format!("lmv-{}", a.id);
     std::fs::write(
-        dir.0.join("known_hosts"),
-        known_hosts_line(&alias, out.trim())?,
+        dir.join("known_hosts"),
+        known_hosts_line(alias, out.trim())?,
     )?;
+    Ok(())
+}
 
+fn check(a: &SshArgs) -> Result<()> {
+    if !valid_user(&a.user) {
+        return Err(Error::Invalid(format!("{:?} is not a user name", a.user)));
+    }
+    if !valid_id(&a.id) {
+        return Err(Error::Invalid(format!("{:?} is not a MicroVM id", a.id)));
+    }
+    Ok(())
+}
+
+pub fn valid_id(id: &str) -> bool {
+    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+pub async fn run(daemon: &Daemon, a: SshArgs) -> Result<i32> {
+    check(&a)?;
+    need("ssh")?;
+    need("ssh-keygen")?;
+    let dir = TempDir::new()?;
+    let public = keygen(&dir.0, &format!("lmv-ssh-{}", a.id))?;
+    let alias = format!("lmv-{}", a.id);
+    prepare(daemon, &a, &public, &dir.0, &alias).await?;
     let exe = std::env::current_exe()?;
     let proxy = proxy_command(&exe, &a.global, &a.id, a.port);
     let status = tokio::process::Command::new("ssh")
@@ -275,6 +302,110 @@ pub async fn run(daemon: &Daemon, a: SshArgs) -> Result<i32> {
         eprintln!("lmv: could not remove the session's key from the VM: {e}");
     }
     Ok(status.code().unwrap_or(255))
+}
+
+// ------------------------------------------------------------------------- --config
+
+/// Where `--config` keeps a VM's key and pinned host key: `~/.lmv/ssh/<id>/`.
+pub fn config_dir(home: &Path, id: &str) -> PathBuf {
+    home.join(".lmv").join("ssh").join(id)
+}
+
+fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| Error::Invalid("HOME is not set".into()))
+}
+
+/// A path in ssh_config: quoted when it has a space.
+fn config_path(p: &Path) -> String {
+    let s = p.display().to_string();
+    if s.contains(' ') {
+        format!("\"{s}\"")
+    } else {
+        s
+    }
+}
+
+/// The `Host` entry for `~/.ssh/config`.
+pub fn host_entry(alias: &str, user: &str, dir: &Path, proxy: &str) -> String {
+    format!(
+        "Host {alias}\n  HostName {alias}\n  HostKeyAlias {alias}\n  User {user}\n  IdentityFile {}\n  IdentitiesOnly yes\n  UserKnownHostsFile {}\n  StrictHostKeyChecking yes\n  ProxyCommand {}\n  ServerAliveInterval 30\n",
+        config_path(&dir.join("key")),
+        config_path(&dir.join("known_hosts")),
+        proxy.replace('%', "%%"),
+    )
+}
+
+/// `lmv ssh ID --config`: authorize a lasting key for the VM and print a `Host` entry that
+/// `ssh`, `scp` and editors (VS Code Remote-SSH) can use. The key stays authorized until
+/// `--revoke` or the VM ends.
+pub async fn config(daemon: &Daemon, a: SshArgs) -> Result<i32> {
+    check(&a)?;
+    need("ssh-keygen")?;
+    let dir = config_dir(&home()?, &a.id);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let public = match std::fs::read_to_string(dir.join("key.pub")) {
+        Ok(k) if dir.join("key").is_file() => k.trim().to_string(),
+        _ => {
+            let _ = std::fs::remove_file(dir.join("key"));
+            let _ = std::fs::remove_file(dir.join("key.pub"));
+            keygen(&dir, &format!("lmv-ssh-config-{}", a.id))?
+        }
+    };
+    let alias = format!("lmv-{}", a.id);
+    prepare(daemon, &a, &public, &dir, &alias).await?;
+    let exe = std::env::current_exe()?;
+    print!(
+        "{}",
+        host_entry(
+            &alias,
+            &a.user,
+            &dir,
+            &proxy_command(&exe, &a.global, &a.id, a.port)
+        )
+    );
+    eprintln!(
+        "lmv: add this to ~/.ssh/config, then `ssh {alias}` (or connect to {alias} in VS Code Remote-SSH). \
+         The key stays authorized until `lmv ssh {} --revoke` or the VM ends.",
+        a.id
+    );
+    Ok(0)
+}
+
+/// `lmv ssh ID --revoke`: remove the `--config` key from the VM (when it is still reachable)
+/// and delete it here.
+pub async fn revoke(daemon: Option<&Daemon>, a: SshArgs) -> Result<i32> {
+    check(&a)?;
+    let dir = config_dir(&home()?, &a.id);
+    let public = match std::fs::read_to_string(dir.join("key.pub")) {
+        Ok(k) => k.trim().to_string(),
+        Err(_) => {
+            eprintln!("lmv: no --config key for {}", a.id);
+            return Ok(0);
+        }
+    };
+    match daemon {
+        Some(d) => match root(d, REVOKE, &[&a.user, &public]).await {
+            Ok((0, _, _)) => eprintln!("lmv: removed the key from {} ({})", a.id, a.user),
+            Ok((code, _, err)) => eprintln!(
+                "lmv: removing the key in the VM failed ({code}): {}",
+                err.trim()
+            ),
+            Err(e) => eprintln!("lmv: could not reach {} to remove the key: {e}", a.id),
+        },
+        None => eprintln!(
+            "lmv: {} is not reachable; deleting the local key only",
+            a.id
+        ),
+    }
+    std::fs::remove_dir_all(&dir)?;
+    eprintln!("lmv: deleted {}", dir.display());
+    Ok(0)
 }
 
 /// `lmv tcp-pipe ID PORT`: stdin and stdout to a port in the VM, for ssh's `ProxyCommand`.
@@ -320,6 +451,42 @@ mod tests {
             .expect("the echo was held in the writer's buffer")
             .unwrap();
         assert_eq!(&got, b"SSH-2.0-test\r\n");
+    }
+
+    #[test]
+    fn the_config_entry_pins_the_host_and_uses_the_kept_key() {
+        let dir = config_dir(Path::new("/home/me"), "microvm-1");
+        assert_eq!(dir, Path::new("/home/me/.lmv/ssh/microvm-1"));
+        let e = host_entry(
+            "lmv-microvm-1",
+            "agent",
+            &dir,
+            "lmv --region us-west-2 tcp-pipe microvm-1 2222",
+        );
+        for line in [
+            "Host lmv-microvm-1",
+            "  HostKeyAlias lmv-microvm-1",
+            "  User agent",
+            "  IdentityFile /home/me/.lmv/ssh/microvm-1/key",
+            "  IdentitiesOnly yes",
+            "  UserKnownHostsFile /home/me/.lmv/ssh/microvm-1/known_hosts",
+            "  StrictHostKeyChecking yes",
+            "  ProxyCommand lmv --region us-west-2 tcp-pipe microvm-1 2222",
+        ] {
+            assert!(e.lines().any(|l| l == line), "{line}\n{e}");
+        }
+        let spaced = host_entry("a", "root", Path::new("/my home/.lmv/ssh/m"), "x 100%");
+        assert!(spaced.contains("IdentityFile \"/my home/.lmv/ssh/m/key\""));
+        assert!(
+            spaced.contains("ProxyCommand x 100%%"),
+            "ssh expands % tokens"
+        );
+        assert!(
+            valid_id("microvm-3db3e49a-152c")
+                && !valid_id("../x")
+                && !valid_id("a b")
+                && !valid_id("")
+        );
     }
 
     #[test]

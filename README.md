@@ -47,12 +47,15 @@ printf data | lmv exec -i "$id" -- cat  # -i forwards stdin
 lmv cp ./src "$id:/workspace"           # files or directories, either direction
 lmv port-forward "$id" 15432:5432       # 127.0.0.1:15432 here -> 5432 in the VM
 lmv ssh "$id"                           # an SSH session (-u USER; after -- go ssh options or a command)
+lmv ssh "$id" --config >> ~/.ssh/config # a Host entry for ssh, scp and VS Code Remote-SSH; --revoke ends it
 lmv terminate "$id"
 ```
 
 Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it: the CLI mints a token for the daemon's port (9100) through the platform endpoint, and the daemon has no token of its own. So the commands work on any VM whose image runs `lmv-init`, from any machine, whoever started it. Inside the VM the daemon serves root and refuses unprivileged processes (403 `E_FORBIDDEN_PEER`), so it is never a way to gain root there. `lmv exec` reconnects its output stream when a suspend and resume drops it, from the last byte it received. Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB (`docs/design/PLATFORM-FINDINGS.md`).
 
 `lmv ssh` needs OpenSSH on this machine. In the VM it starts an `sshd` that listens on `127.0.0.1:2222` only (`--port`), installing `openssh-server` with `dnf` the first time when the image lacks it, so the only way to it is the daemon's tunnel and the IAM permission behind it. Each session makes a throwaway key, authorizes it for the user (`/run/lmv/ssh/keys/<user>`), pins the VM's host key read through the same channel, and removes the key when `ssh` exits; `sshd` takes keys only. A user whose password field is locked (`!`) gets `*` instead, which still allows no password but lets the key in. The session ends when the VM suspends, like every tunnel.
+
+`lmv ssh ID --config` prints a `Host lmv-ID` entry instead of connecting, for `ssh`, `scp`, `rsync` and editors such as VS Code Remote-SSH. Its key and pinned host key live in `~/.lmv/ssh/ID/` (mode 0700), and the key stays authorized in the VM until `lmv ssh ID --revoke` (which also deletes the local copy, even when the VM has already ended) or the VM ends. Running `--config` again reuses the key. The entry's `ProxyCommand` repeats `--region` and `--profile`, so it works from any shell.
 
 ## Images: `lmv image`
 
