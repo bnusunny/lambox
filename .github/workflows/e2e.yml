@@ -1,0 +1,95 @@
+name: e2e
+
+# The end-to-end tests in tools/e2e, against real Lambda MicroVMs in the test account. They
+# cost money (a few 512 MiB VMs and three image builds per run), so they run nightly and by
+# hand, never on pull requests: the repository is public, and a fork's pull request must not
+# get AWS credentials. The job runs in the aws-e2e environment, which deploys from protected
+# branches only, and the role (image/probe/iam/create-ci-role.sh) trusts that environment
+# alone.
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  AWS_REGION: us-west-2
+  IMAGE: lmv-ci-e2e
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    environment: aws-e2e
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && rustup target add aarch64-unknown-linux-musl
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - run: cargo install cargo-zigbuild --version 0.23.4 --locked
+      # The guest side from this commit, so the tests cover the daemon as it is now.
+      - run: cargo zigbuild --release --locked -p lmv-init -p lmv-probe --target aarch64-unknown-linux-musl
+      - run: cargo build --locked -p lmv
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: |
+          python -m venv sdks/python/.venv
+          sdks/python/.venv/bin/pip install -q -e sdks/python
+      - run: npm ci && npm run build
+        working-directory: sdks/node
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.LMV_E2E_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 3600
+
+      # One image for the CLI and SDK tests: lmv-init as the entrypoint, lmv-probe as the app on 9101.
+      - id: image
+        env:
+          LMV_BUILD_ROLE: ${{ vars.LMV_E2E_BUILD_ROLE_ARN }}
+          LMV_IMAGE_BUCKET: ${{ vars.LMV_E2E_BUCKET }}
+        run: |
+          stage="$RUNNER_TEMP/image"
+          mkdir -p "$stage"
+          cp image/probe/variants/init/Dockerfile "$stage/"
+          cp target/aarch64-unknown-linux-musl/release/lmv-probe "$stage/"
+          target/debug/lmv image build "$stage" --name "$IMAGE" --prefix probe/lmv-images \
+            --lmv-init target/aarch64-unknown-linux-musl/release/lmv-init
+
+      # Each suite runs even when an earlier one failed; the job fails if any did.
+      - name: cli
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: tools/e2e/cli-e2e.sh "$IMAGE" target/debug/lmv
+      - name: python sdk
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: sdks/python/.venv/bin/python tools/e2e/python_sdk_e2e.py "$IMAGE"
+      - name: python sdk (asyncio)
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: sdks/python/.venv/bin/python tools/e2e/python_sdk_aio_e2e.py "$IMAGE"
+      - name: node sdk
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: node tools/e2e/node_sdk_e2e.mjs "$IMAGE"
+      # Builds, versions and deletes its own images (lmv-image-probe, lmv-image-probe-bad).
+      - name: lmv image
+        if: ${{ !cancelled() }}
+        run: python3 tools/e2e/image_probe.py --region "$AWS_REGION"
+
+      - name: cleanup
+        if: ${{ always() }}
+        run: python3 tools/e2e/ci_cleanup.py target/debug/lmv --image "$IMAGE"

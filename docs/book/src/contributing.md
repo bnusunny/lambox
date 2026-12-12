@@ -39,7 +39,14 @@ Do not edit these by hand; change the source and regenerate:
 
 ## Live tests
 
-Platform behaviour is tested against real MicroVMs with the scripts in `tools/e2e`, for example `tools/e2e/cli-e2e.sh IMAGE` and `tools/e2e/image_probe.py`. They need an AWS account with Lambda MicroVMs, cost money, and are not part of CI. Record what they measure in `docs/design/PLATFORM-FINDINGS.md`.
+Platform behaviour is tested against real MicroVMs with the scripts in `tools/e2e`, for example `tools/e2e/cli-e2e.sh IMAGE` and `tools/e2e/image_probe.py`. They need an AWS account with Lambda MicroVMs and cost money. Record what they measure in `docs/design/PLATFORM-FINDINGS.md`.
+
+`.github/workflows/e2e.yml` runs the CLI, Python, Node.js and `lmv image` suites nightly, and on demand from the Actions tab, in the project's test account:
+- It builds `lmv-init` and `lmv-probe` from the commit, builds an image from them (`lmv-ci-e2e`), and runs every suite against it. A failing suite does not stop the others.
+- A final step terminates every VM started from a test image and deletes `lmv-ci-e2e`, also when a test failed.
+- It never runs on pull requests. It runs in the `aws-e2e` environment, which deploys from protected branches only, and its AWS role trusts that environment alone (`image/probe/iam/create-ci-role.sh`), so a fork's pull request never gets AWS credentials.
+
+To change what a suite checks, change the script in `tools/e2e` and run the workflow by hand.
 
 ## The docs site
 
