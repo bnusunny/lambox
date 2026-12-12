@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # release-plz dispatches it on the release PR's branch (release-plz.yml).
+  workflow_dispatch:
 
 permissions:
   contents: read
