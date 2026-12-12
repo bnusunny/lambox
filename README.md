@@ -36,6 +36,16 @@ cargo test --workspace
 
 The toolchain is pinned in `rust-toolchain.toml`.
 
+## Install
+
+```sh
+curl -sSfL https://github.com/bnusunny/lmv/releases/latest/download/install.sh | sh
+```
+
+The installer picks the build for your OS and CPU (Linux, macOS or Windows under Git Bash; x86_64 or arm64), checks it against the release's `SHA256SUMS`, and installs `lmv` to `~/.local/bin` without root. `LMV_VERSION=v0.1.0` pins a release and `LMV_INSTALL_DIR` changes the directory. Or download an archive from the [releases page](https://github.com/bnusunny/lmv/releases). Each release also carries `lmv-init-aarch64-unknown-linux-musl.tar.gz`, the guest daemon for `lmv image build --lmv-init`.
+
+Releasing: set `version` in `[workspace.package]` in `Cargo.toml`, merge, and push the tag `v<version>`. `.github/workflows/release.yml` builds the six targets, tests the installer against them, and publishes the release. Running that workflow by hand builds and tests without publishing.
+
 ## Using the CLI
 
 The image must have `lmv-init` as its entrypoint (`ENTRYPOINT ["/usr/local/bin/lmv-init", "--"]`, the app as `CMD`). AWS credentials and the region come from the usual AWS configuration, or `--profile` and `--region`.

@@ -1,0 +1,186 @@
+name: release
+
+# A tag `vX.Y.Z` builds the CLI for six targets and publishes a GitHub release with the
+# archives, SHA256SUMS and install.sh. Running the workflow by hand builds and smoke-tests
+# everything and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      # The binaries report the workspace version, so a tag must name the same one.
+      - id: v
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "workspace version: $version"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match the workspace version $version (Cargo.toml)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux: static musl binaries, cross-compiled with zig (aws-lc-rs builds C).
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+            zig: true
+            smoke: true
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-latest
+            zig: true
+            # lmv-init runs in the guest; `lmv image build --lmv-init` takes this build.
+            lmv-init: true
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            smoke: true
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            smoke: true
+          - target: aarch64-pc-windows-msvc
+            os: windows-latest
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # Installs the toolchain pinned in rust-toolchain.toml, then the target.
+      - run: rustup toolchain install && rustup target add ${{ matrix.target }}
+      - if: matrix.zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - if: matrix.zig
+        run: cargo install cargo-zigbuild --version 0.23.4 --locked
+      - name: build lmv
+        run: |
+          if [ "${{ matrix.zig }}" = true ]; then
+            cargo zigbuild --release --locked -p lmv --target ${{ matrix.target }}
+          else
+            cargo build --release --locked -p lmv --target ${{ matrix.target }}
+          fi
+      - if: matrix.lmv-init
+        name: build lmv-init
+        run: cargo zigbuild --release --locked -p lmv-init --target ${{ matrix.target }}
+      # A Linux binary must be static: the installer puts it on any distribution.
+      - if: matrix.zig
+        run: |
+          for bin in target/${{ matrix.target }}/release/lmv target/${{ matrix.target }}/release/lmv-init; do
+            [ -f "$bin" ] || continue
+            if readelf -l "$bin" | grep -q INTERP || readelf -d "$bin" | grep -q NEEDED; then
+              echo "::error::$bin is not statically linked"; exit 1
+            fi
+            echo "$bin is static"
+          done
+      - if: matrix.smoke
+        run: target/${{ matrix.target }}/release/lmv --version
+      - name: package
+        run: |
+          mkdir -p dist stage
+          cp LICENSE README.md stage/
+          name=lmv-${{ matrix.target }}
+          if [[ "${{ matrix.target }}" == *windows* ]]; then
+            cp target/${{ matrix.target }}/release/lmv.exe stage/
+            (cd stage && 7z a -tzip "../dist/$name.zip" lmv.exe LICENSE README.md > /dev/null)
+          else
+            cp target/${{ matrix.target }}/release/lmv stage/
+            tar -C stage -czf "dist/$name.tar.gz" lmv LICENSE README.md
+          fi
+          if [ "${{ matrix.lmv-init }}" = true ]; then
+            tar -C target/${{ matrix.target }}/release -czf "dist/lmv-init-${{ matrix.target }}.tar.gz" lmv-init
+          fi
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  # The installer against the archives just built, before anything is published.
+  install-test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - run: |
+          cp install.sh dist/
+          (cd dist && shasum -a 256 *.tar.gz *.zip > SHA256SUMS)
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > /dev/null 2>&1 &
+          sleep 1
+          LMV_BASE_URL=http://127.0.0.1:8765 LMV_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/lmv" --version
+          # A corrupted archive must be refused.
+          printf x >> dist/lmv-x86_64-unknown-linux-musl.tar.gz
+          printf x >> dist/lmv-aarch64-apple-darwin.tar.gz
+          if LMV_BASE_URL=http://127.0.0.1:8765 LMV_INSTALL_DIR="$RUNNER_TEMP/bin2" sh install.sh; then
+            echo "::error::the installer accepted an archive whose checksum does not match"; exit 1
+          fi
+          [ ! -e "$RUNNER_TEMP/bin2/lmv" ]
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [version, build, install-test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: dist-*
+          merge-multiple: true
+      - run: |
+          cp install.sh dist/
+          cd dist && sha256sum *.tar.gz *.zip > SHA256SUMS && cat SHA256SUMS
+      # Sigstore-signed build provenance. GitHub offers it for public repositories (and
+      # private ones on Enterprise Cloud).
+      - if: ${{ !github.event.repository.private }}
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=""
+          case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "${GITHUB_REF_NAME}" --verify-tag --generate-notes $prerelease \
+            --title "lmv ${{ needs.version.outputs.version }}" dist/*
