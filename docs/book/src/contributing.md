@@ -42,7 +42,7 @@ Do not edit these by hand; change the source and regenerate:
 Platform behaviour is tested against real MicroVMs with the scripts in `tools/e2e`, for example `tools/e2e/cli-e2e.sh IMAGE` and `tools/e2e/image_probe.py`. They need an AWS account with Lambda MicroVMs and cost money. Record what they measure in `docs/design/PLATFORM-FINDINGS.md`.
 
 `.github/workflows/e2e.yml` runs the CLI, Python, Node.js and `lmv image` suites nightly, and on demand from the Actions tab, in the project's test account:
-- It builds `lmv-init`, `lmv-probe` and `lmv` from the commit, builds an image from them (`lmv-ci-e2e`), and runs the CLI, Python, Python asyncio and Node.js suites against it as parallel jobs. The `lmv image` suite, which builds its own images, runs beside them. A failing suite does not stop the others.
+- It builds `lmv-init`, `lmv-probe` and `lmv` from the commit, builds an image from them (`lmv-ci-e2e`), and runs the CLI, Python, Python asyncio and Node.js suites against it, one job after another. The `lmv image` suite, which builds its own images, runs beside them, and the two builds run side by side. A failing suite does not stop the others.
 - A final job, after all the others, terminates every VM started from a test image and deletes `lmv-ci-e2e`, also when a test failed.
 - It never runs on pull requests. It runs in the `aws-e2e` environment, which deploys from protected branches only, and its AWS role trusts that environment alone (`image/probe/iam/create-ci-role.sh`), so a fork's pull request never gets AWS credentials.
 
