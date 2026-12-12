@@ -26,6 +26,8 @@ If you touched an SDK, also run its tests, which need a real daemon (`cargo buil
 (cd sdks/node && npm ci && npm test)
 ```
 
+New code needs tests: CI's `coverage` job requires 94% line coverage from the Rust workspace, the Python SDK and the Node.js SDK each. The contributing guide has the commands to check it locally.
+
 If you touched the docs, build them: `mdbook build docs/book` (mdBook 0.5.4).
 
 ## Generated files: change the source, then regenerate

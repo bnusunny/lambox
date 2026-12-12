@@ -82,3 +82,40 @@ jobs:
       - run: tools/probe-driver/.venv/bin/pip install -e 'tools/probe-driver[test]'
       - run: .venv/bin/python -m pytest -q
         working-directory: tools/probe-driver
+
+  # Line coverage of the code that ships, at least 94% for each of the Rust workspace, the
+  # Python SDK and the Node.js SDK; any one under fails the job. The Rust figure leaves out
+  # crates that never ship (lmv-probe, lmv-testkit, xtask), whose tests still run.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && rustup component add llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: rust
+        run: |
+          cargo llvm-cov --workspace --summary-only \
+            --ignore-filename-regex '(crates/lmv-probe|crates/lmv-testkit|xtask)/' \
+            --fail-under-lines 94
+      # The SDK tests run against a real lmv-init.
+      - if: ${{ !cancelled() }}
+        run: cargo build -p lmv-init
+      - name: python
+        if: ${{ !cancelled() }}
+        run: |
+          python -m venv sdks/python/.venv
+          sdks/python/.venv/bin/pip install -q -e 'sdks/python[test]'
+          cd sdks/python
+          .venv/bin/python -m pytest -q --cov=lambda_microvms --cov-report=term-missing --cov-fail-under=94
+      - name: node
+        if: ${{ !cancelled() }}
+        run: npm ci && npm run coverage
+        working-directory: sdks/node

@@ -15,6 +15,20 @@ cargo xtask types --check           # the SDKs' generated types match the schema
 python3 docs/book/cli_reference.py --check   # the CLI reference matches lmv --help
 ```
 
+## Coverage
+
+CI's `coverage` job requires at least 94% line coverage from each of the Rust workspace, the Python SDK and the Node.js SDK. The Rust figure leaves out the crates that never ship (`lmv-probe`, `lmv-testkit`, `xtask`). To check locally:
+
+```sh
+cargo llvm-cov --workspace --summary-only --ignore-filename-regex '(crates/lmv-probe|crates/lmv-testkit|xtask)/' --fail-under-lines 94
+(cd sdks/python && .venv/bin/python -m pytest -q --cov=lambda_microvms --cov-report=term-missing --cov-fail-under=94)
+(cd sdks/node && npm run coverage)
+```
+
+`cargo llvm-cov` needs `cargo install cargo-llvm-cov` and `rustup component add llvm-tools-preview`.
+
+## SDK and probe tests
+
 SDK and probe tests run against a real `lmv-init` (or `lmv-probe`) built from the workspace:
 
 ```sh
