@@ -273,6 +273,13 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - Claude Code wrote `docs/PR_DEMO.md` in 4 turns (12 s, $0.11). `lmv` pushed the branch, then opened [bnusunny/lmv#1](https://github.com/bnusunny/lmv/pull/1) from inside the session with that token: author `app/lmv-test-vendor-bnusunny`, base `main`, one file, with the task and the agent's summary as its description.
 - The first run, minutes after the App's permission changed, failed at the clone: the vendor's token request got GitHub's 422 "The permissions requested are not granted to this installation." A few minutes later the installation showed `pull_requests: write` and the same command passed. `lmv` now adds a hint naming the permission to grant when a clone fails that way.
 
+## `lmv ssh`: 2026-12-11. Pass.
+One VM from `lmv-agents-arm64`, which had no `sshd`. The first `lmv ssh` installed `openssh-server` with `dnf` (dnf5 on AL2023 minimal rejects `-q`, so the install logs to a file instead), generated a host key, and started `sshd` on `127.0.0.1:2222`; `ss` showed it listening on loopback only.
+
+- **Sessions:** a remote command as root (0.7 s for a later session), as `agent` (whose `!` password field was changed to `*`), an exit status (7) passed through, 20 MiB from the VM, and an interactive login with a real terminal (`/dev/pts/0`). The host key matched the one pinned through the daemon (`is known and matches the ED25519 host key`). After each session the key file was empty again. A user the VM does not have was refused before `ssh` started.
+- **A bug found live:** the first sessions stopped right after key exchange (`Connection reset without closing handshake`). `lmv port-forward` carried the same login fine, which placed the fault in the stdin/stdout pipe: the tunnel relay never flushed its writer, and tokio's `stdout` buffers, so ssh never received the server's encrypted reply. The relay now flushes after each write; a regression test fails without it.
+- `sshd` logs "'UsePAM no' is not supported in this build" on AL2023, and logins with keys work regardless.
+
 ## `lmv image`: 2026-12-11. Pass.
 `tools/e2e/image_probe.py`, driving the `lmv` CLI with the probe build role and a static aarch64 `lmv-init`: 21 of 21 checks on the sixth run. The earlier runs found bugs in `lmv` and facts about the platform, all recorded in `IMAGES.md` §11:
 

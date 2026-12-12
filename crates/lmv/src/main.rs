@@ -16,6 +16,7 @@ mod forward;
 mod image;
 mod progress;
 mod signals;
+mod ssh;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -151,6 +152,23 @@ enum Command {
     /// Build and manage MicroVM images.
     #[command(subcommand)]
     Image(image::ImageCommand),
+    /// Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the
+    /// daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a
+    /// remote command).
+    Ssh {
+        id: String,
+        /// The user to log in as.
+        #[arg(short, long, default_value = "root")]
+        user: String,
+        /// The guest port sshd listens on, on 127.0.0.1.
+        #[arg(long, default_value_t = ssh::DEFAULT_PORT)]
+        port: u16,
+        #[arg(last = true)]
+        ssh_args: Vec<String>,
+    },
+    /// Carry stdin and stdout to a port in the VM (ssh's ProxyCommand for `lmv ssh`).
+    #[command(hide = true)]
+    TcpPipe { id: String, port: u16 },
     /// Print the plugin manifest SAM CLI reads before it launches this binary.
     PluginManifest,
 }
@@ -594,6 +612,32 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             return Ok(if outcome.ok { 0 } else { 1 });
         }
         Command::Image(cmd) => return image::dispatch(&control(s).await?, cmd, s.json).await,
+        Command::Ssh {
+            id,
+            user,
+            port,
+            ssh_args,
+        } => {
+            let mut global = Vec::new();
+            if let Some(r) = &s.region {
+                global.extend(["--region".to_string(), r.clone()]);
+            }
+            if let Some(p) = &s.profile {
+                global.extend(["--profile".to_string(), p.clone()]);
+            }
+            let daemon = daemon_for(s, &id).await?;
+            let args = ssh::SshArgs {
+                id,
+                user,
+                port,
+                extra: ssh_args,
+                global,
+            };
+            return ssh::run(&daemon, args).await;
+        }
+        Command::TcpPipe { id, port } => {
+            return ssh::pipe(&daemon_for(s, &id).await?, port).await;
+        }
         Command::PortForward { id, ports } => {
             let (local, remote) = forward::parse(&ports)?;
             forward::run(daemon_for(s, &id).await?, local, remote).await?;

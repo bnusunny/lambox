@@ -753,8 +753,18 @@ impl Tunnel {
     /// and received. A guest-side failure (close 1011) is an error, so the caller can reset
     /// its local connection rather than report a clean end.
     pub async fn relay(self, local: TcpStream) -> Result<(u64, u64)> {
+        let (rx, tx) = local.into_split();
+        self.relay_io(rx, tx).await
+    }
+
+    /// [`Tunnel::relay`] for any reader and writer, for example stdin and stdout when the
+    /// tunnel is an ssh `ProxyCommand`.
+    pub async fn relay_io<R, W>(self, mut rx: R, mut tx: W) -> Result<(u64, u64)>
+    where
+        R: tokio::io::AsyncRead + Unpin,
+        W: tokio::io::AsyncWrite + Unpin,
+    {
         let (mut ws_tx, mut ws_rx) = self.ws.split();
-        let (mut rx, mut tx) = local.into_split();
         let mut buf = vec![0u8; 64 * 1024];
         let (mut local_done, mut remote_done) = (false, false);
         let (mut sent, mut received) = (0u64, 0u64);
@@ -774,6 +784,8 @@ impl Tunnel {
                     Some(Ok(Message::Binary(data))) => {
                         received += data.len() as u64;
                         tx.write_all(&data).await?;
+                        // A buffered writer (stdout) would otherwise hold the bytes back.
+                        tx.flush().await?;
                     }
                     Some(Ok(Message::Text(text))) => {
                         if serde_json::from_str::<serde_json::Value>(text.as_str()).is_ok_and(|v| v["op"] == "eof") && !remote_done {
