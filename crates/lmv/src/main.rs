@@ -77,6 +77,11 @@ struct RunArgs {
     /// the connectors the template's image declares.
     #[arg(long = "egress-connector", value_name = "ARN")]
     egress_connector: Vec<String>,
+    /// The IAM role the VM runs as. Its credentials reach the guest through the metadata
+    /// service; without one the VM has no AWS access and no runtime logs. You need
+    /// iam:PassRole on it.
+    #[arg(long, env = "LMV_EXECUTION_ROLE", value_name = "ARN")]
+    execution_role: Option<String>,
     /// Return once the platform accepts the VM, without waiting for the daemon.
     #[arg(long)]
     no_wait: bool,
@@ -307,6 +312,21 @@ fn resolve_run(
     Ok((run, choice))
 }
 
+/// The SDK's options for `lmv run`'s flags.
+fn run_options(run: RunArgs, image: String) -> RunOptions {
+    RunOptions {
+        app_payload: run.payload,
+        max_idle_seconds: run.idle_timeout,
+        suspended_seconds: run.suspended_for,
+        auto_resume: !run.no_auto_resume,
+        max_duration_seconds: run.max_duration,
+        egress_connectors: run.egress_connector,
+        execution_role: run.execution_role,
+        image_version: run.image_version,
+        ..RunOptions::new(image)
+    }
+}
+
 fn print_info(info: &Info, json: bool) {
     if json {
         let value = serde_json::json!({
@@ -443,19 +463,11 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 eprintln!("Image: {id} ({})", choice.identifier);
             }
             let microvms = control(s).await?;
-            let options = RunOptions {
-                app_payload: run.payload,
-                max_idle_seconds: run.idle_timeout,
-                suspended_seconds: run.suspended_for,
-                auto_resume: !run.no_auto_resume,
-                max_duration_seconds: run.max_duration,
-                egress_connectors: run.egress_connector,
-                image_version: run.image_version,
-                ..RunOptions::new(choice.identifier.clone())
-            };
+            let no_wait = run.no_wait;
+            let options = run_options(run, choice.identifier.clone());
             let started = microvms.run(&options).await?;
             let mut event = "started";
-            if !run.no_wait {
+            if !no_wait {
                 eprintln!("Waiting for {} ...", started.microvm_id);
                 match wait_ready(&microvms, &started.microvm_id, &started.endpoint).await? {
                     Some(ready) => {
@@ -870,6 +882,35 @@ mod tests {
             }
             other => panic!("parsed as {other:?}"),
         }
+    }
+
+    #[test]
+    fn run_passes_every_flag_to_the_sdk() {
+        let (run, choice) = run_from(
+            &[
+                "lmv",
+                "run",
+                "my-image",
+                "--execution-role",
+                "arn:aws:iam::1:role/r",
+                "--image-version",
+                "2",
+                "--egress-connector",
+                "arn:c",
+                "--payload",
+                "p",
+                "--no-auto-resume",
+            ],
+            None,
+        )
+        .unwrap();
+        let o = run_options(run, choice.identifier);
+        assert_eq!(o.image, "my-image");
+        assert_eq!(o.execution_role.as_deref(), Some("arn:aws:iam::1:role/r"));
+        assert_eq!(o.image_version.as_deref(), Some("2"));
+        assert_eq!(o.egress_connectors, ["arn:c"]);
+        assert_eq!(o.app_payload.as_deref(), Some("p"));
+        assert!(!o.auto_resume);
     }
 
     #[test]

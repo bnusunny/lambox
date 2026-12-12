@@ -56,6 +56,7 @@ Options:
       --no-auto-resume                 Do not resume a suspended VM when a request arrives
       --max-duration <MAX_DURATION>    Most seconds the VM may live [default: 3600]
       --egress-connector <ARN>         A network connector ARN for outbound traffic. Repeatable. In plugin mode, defaults to the connectors the template's image declares
+      --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LMV_EXECUTION_ROLE=]
       --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
       --image-version <VERSION>        The image version to start. Default: the image's latest active version
   -h, --help                           Print help
