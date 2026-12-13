@@ -490,3 +490,184 @@ async fn a_port_outside_the_allow_list_is_refused_at_once_and_is_not_retryable()
     assert!(started.elapsed() < Duration::from_secs(5), "retried");
     assert!(d.tcp_open(allowed_port).await.is_ok());
 }
+
+// ------------------------------------------------------------------ keepalive and forward
+
+/// A stand-in for a daemon that counts its health requests. The first `refuse` answers are
+/// 404s; the rest are healthy.
+async fn health_counter(refuse: usize) -> (Daemon, Arc<std::sync::atomic::AtomicUsize>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 4096];
+                let n = conn.read(&mut buf).await.unwrap_or(0);
+                if !buf[..n].starts_with(b"GET /v1/health") {
+                    return;
+                }
+                let nth = seen.fetch_add(1, Ordering::SeqCst);
+                let (status, body) = if nth < refuse {
+                    ("404 Not Found", "{}")
+                } else {
+                    ("200 OK", r#"{"proto":1,"daemon":"0","state":"ready"}"#)
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = conn.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    (Daemon::direct(&format!("http://127.0.0.1:{port}")), count)
+}
+
+#[tokio::test]
+async fn keepalive_asks_for_health_every_interval_and_survives_failures() {
+    use std::sync::atomic::Ordering;
+    let (d, count) = health_counter(2).await;
+    let d = d.keepalive(Duration::from_millis(150)).unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        0,
+        "no request before the first interval"
+    );
+    // Two refused requests, then healthy ones: the task goes on after a failure.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(
+        count.load(Ordering::SeqCst) >= 4,
+        "{}",
+        count.load(Ordering::SeqCst)
+    );
+    drop(d);
+}
+
+#[tokio::test]
+async fn keepalive_ends_with_the_last_handle() {
+    use std::sync::atomic::Ordering;
+    let (d, count) = health_counter(0).await;
+    let d = d.keepalive(Duration::from_millis(40)).unwrap();
+    let clone = d.clone();
+    drop(d);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let while_held = count.load(Ordering::SeqCst);
+    assert!(while_held >= 2, "a clone keeps it going: {while_held}");
+    drop(clone);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let at_drop = count.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        count.load(Ordering::SeqCst),
+        at_drop,
+        "no request after the last handle is gone"
+    );
+}
+
+#[tokio::test]
+async fn keepalive_refuses_a_zero_interval() {
+    let d = Daemon::direct("http://127.0.0.1:1");
+    assert!(d.keepalive(Duration::ZERO).is_err());
+}
+
+/// A TCP relay in front of a daemon that can cut every connection through it without a close
+/// frame, as a suspend does to a tunnel.
+struct CutProxy {
+    port: u16,
+    connections: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>,
+}
+
+impl CutProxy {
+    async fn to(target: u16) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let connections: Arc<std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>> = Arc::default();
+        let held = connections.clone();
+        tokio::spawn(async move {
+            while let Ok((mut front, _)) = listener.accept().await {
+                let handle = tokio::spawn(async move {
+                    if let Ok(mut back) = TcpStream::connect(("127.0.0.1", target)).await {
+                        let _ = tokio::io::copy_bidirectional(&mut front, &mut back).await;
+                    }
+                });
+                held.lock().unwrap().push(handle);
+            }
+        });
+        Self { port, connections }
+    }
+
+    fn cut(&self) {
+        for handle in self.connections.lock().unwrap().drain(..) {
+            handle.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_forward_resets_connections_cut_by_a_suspend_and_serves_the_next_one() {
+    let (_, daemon_port) = unstarted().await;
+    start(daemon_port).await;
+    let proxy = CutProxy::to(daemon_port).await;
+    let d = Daemon::direct(&format!("http://127.0.0.1:{}", proxy.port));
+    // The guest service: upper-cases each chunk it reads, on any number of connections.
+    let service = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let service_port = service.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = service.accept().await {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                while let Ok(n) = s.read(&mut buf).await {
+                    if n == 0 || s.write_all(&buf[..n].to_ascii_uppercase()).await.is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    async fn round_trip(c: &mut TcpStream, text: &str) -> std::io::Result<String> {
+        c.write_all(text.as_bytes()).await?;
+        let mut got = vec![0u8; text.len()];
+        c.read_exact(&mut got).await?;
+        Ok(String::from_utf8(got).unwrap())
+    }
+
+    let fwd = d.forward(service_port, 0).await.unwrap();
+    let mut before = TcpStream::connect(("127.0.0.1", fwd.port())).await.unwrap();
+    assert_eq!(round_trip(&mut before, "one").await.unwrap(), "ONE");
+
+    proxy.cut();
+
+    // The connection in flight fails with a reset, not a clean end.
+    let err = tokio::time::timeout(Duration::from_secs(10), round_trip(&mut before, "two"))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset, "{err}");
+    // The same listener serves the next connection.
+    let mut after = TcpStream::connect(("127.0.0.1", fwd.port())).await.unwrap();
+    assert_eq!(round_trip(&mut after, "three").await.unwrap(), "THREE");
+    assert_eq!(fwd.errors().len(), 1, "{:?}", fwd.errors());
+    assert!(fwd.remote_port() == service_port);
+    fwd.close();
+}
+
+#[tokio::test]
+async fn a_forward_resets_a_connection_it_cannot_open_a_tunnel_for() {
+    let d = daemon().await;
+    let fwd = d.forward(1, 0).await.unwrap(); // nothing listens on guest port 1
+    let mut c = TcpStream::connect(("127.0.0.1", fwd.port())).await.unwrap();
+    c.write_all(b"hello").await.unwrap();
+    let mut buf = [0u8; 8];
+    let err = tokio::time::timeout(Duration::from_secs(20), c.read(&mut buf))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
+    assert!(d.forward(0, 0).await.is_err(), "port 0 is not a VM port");
+}

@@ -37,16 +37,24 @@ pub async fn run(daemon: Daemon, local: u16, remote: u16) -> Result<()> {
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let (conn, peer) = accepted?;
+                let (mut conn, peer) = accepted?;
                 let daemon = daemon.clone();
+                // Each connection opens its own tunnel, so the forward outlives a suspend of the
+                // VM. A connection that fails is reset, so the client sees the failure and not a
+                // clean, short end.
                 tokio::spawn(async move {
                     match daemon.tcp_open(remote).await {
                         Ok(tunnel) => {
-                            if let Err(e) = tunnel.relay(conn).await {
+                            let (rx, tx) = conn.split();
+                            if let Err(e) = tunnel.relay_io(rx, tx).await {
                                 eprintln!("lbx: {peer}: {e}");
+                                let _ = conn.set_zero_linger();
                             }
                         }
-                        Err(e) => eprintln!("lbx: {peer}: cannot reach port {remote} in the VM: {e}"),
+                        Err(e) => {
+                            eprintln!("lbx: {peer}: cannot reach port {remote} in the VM: {e}");
+                            let _ = conn.set_zero_linger();
+                        }
                     }
                 });
             }

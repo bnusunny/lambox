@@ -160,6 +160,18 @@ pub struct Daemon {
     /// Whether the daemon serves the one-request exec (`exec-start-stream` in its health
     /// features). Learned from the first health answer and shared by clones of this handle.
     start_stream: Arc<std::sync::Mutex<Option<bool>>>,
+    /// The background health requests of [`Daemon::keepalive`], stopped when the last clone of
+    /// this handle is dropped.
+    keepalive: Option<Arc<KeepaliveTask>>,
+}
+
+/// Aborts the keepalive task with the last handle that holds it.
+struct KeepaliveTask(tokio::task::JoinHandle<()>);
+
+impl Drop for KeepaliveTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 /// The health feature of a daemon that starts and streams an exec on one socket.
@@ -208,6 +220,7 @@ impl Daemon {
             access: Access::Direct,
             port: DAEMON_PORT,
             start_stream: Arc::default(),
+            keepalive: None,
         }
     }
 
@@ -239,7 +252,38 @@ impl Daemon {
             })),
             port: DAEMON_PORT,
             start_stream: Arc::default(),
+            keepalive: None,
         }
+    }
+
+    /// Keep the VM from an idle suspend while this handle, or a clone of it, is alive: every
+    /// `interval` a background task asks the daemon for its health. The platform counts a
+    /// request from outside as activity (`PLATFORM-FINDINGS.md`, T24), and an open tunnel or
+    /// exec stream with no traffic is not. Choose an interval well under the VM's idle limit
+    /// (half is safe). A failed request is skipped and the next tick tries again. A request to
+    /// a suspended VM resumes it (with auto-resume on), so drop the handle before suspending a
+    /// VM on purpose. Needs a running tokio runtime.
+    pub fn keepalive(mut self, interval: Duration) -> Result<Self> {
+        if interval.is_zero() {
+            return Err(Error::Invalid(
+                "the keepalive interval must be above 0".into(),
+            ));
+        }
+        // The task holds a handle without the guard, or it would keep itself alive.
+        let probe = Self {
+            keepalive: None,
+            ..self.clone()
+        };
+        self.keepalive = Some(Arc::new(KeepaliveTask(tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            ticker.tick().await; // the first tick is immediate; the caller has just used the VM
+            loop {
+                ticker.tick().await;
+                let _ = probe.health().await;
+            }
+        }))));
+        Ok(self)
     }
 
     async fn proxy_token(&self, fresh: bool) -> Result<Option<String>> {

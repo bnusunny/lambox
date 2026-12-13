@@ -352,12 +352,16 @@ class AsyncDaemon:
         self.sync = sync
 
     @classmethod
-    def direct(cls, base_url: str) -> "AsyncDaemon":
-        return cls(Daemon.direct(base_url))
+    def direct(cls, base_url: str, keepalive: Optional[float] = None) -> "AsyncDaemon":
+        return cls(Daemon.direct(base_url, keepalive=keepalive))
 
     @classmethod
-    def platform(cls, client, microvm_id: str, endpoint: str) -> "AsyncDaemon":
-        return cls(Daemon.platform(client, microvm_id, endpoint))
+    def platform(cls, client, microvm_id: str, endpoint: str, keepalive: Optional[float] = None) -> "AsyncDaemon":
+        return cls(Daemon.platform(client, microvm_id, endpoint, keepalive=keepalive))
+
+    def close(self) -> None:
+        """Stop the keepalive, if any (it runs in a thread). The daemon stays usable."""
+        self.sync.close()
 
     @property
     def retry_for(self) -> float:
@@ -655,6 +659,7 @@ class AsyncMicrovms:
                 raise InvalidError(f"{microvm_id} is still {info.state} after {timeout:.0f}s")
             await asyncio.sleep(1)
 
-    async def daemon(self, microvm_id: str) -> AsyncDaemon:
-        """The daemon of VM `microvm_id`, through its platform endpoint."""
-        return AsyncDaemon(await _to_thread(self.sync.daemon, microvm_id))
+    async def daemon(self, microvm_id: str, *, keepalive: Optional[float] = None) -> AsyncDaemon:
+        """The daemon of VM `microvm_id`, through its platform endpoint. `keepalive` (seconds)
+        keeps the VM from an idle suspend while the handle lives; see `Daemon.close`."""
+        return AsyncDaemon(await _to_thread(self.sync.daemon, microvm_id, keepalive=keepalive))
