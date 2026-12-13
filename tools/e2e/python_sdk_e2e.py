@@ -43,7 +43,7 @@ def main() -> int:
     try:
         d = vms.daemon(vm.microvm_id)
         health = d.health()
-        check("health reports ready with exec, fs, tcp", health.state == types.DaemonState.READY and health.features == ["exec", "fs", "tcp"])
+        check("health reports ready with exec, fs, tcp", health.state == types.DaemonState.READY and {"exec", "fs", "tcp"} <= set(health.features))
 
         r = d.run(["uname", "-m"])
         check("run prints the guest architecture", r.stdout.strip() == b"aarch64", repr(r.stdout))

@@ -1,6 +1,6 @@
 # One request per command: start and stream an exec on one WebSocket
 
-Status: design for review, 2026-12-12. Nothing here is built. Its one open question about the platform, whether WebSocket frames count against the request rate, is answered: they do not (§5).
+Status: built, 2026-12-12. `lmv-init` serves it and the Rust, Python and Node.js SDKs use it when the daemon lists `exec-start-stream`. The wire contract is in `PROTOCOL-DRAFT.md` §6, "Start and stream on one socket". Its one open question about the platform, whether WebSocket frames count against the request rate, is answered: they do not (§5).
 
 Related: `PROTOCOL-DRAFT.md` §6 (exec), §5 ("Client retries"); `PLATFORM-FINDINGS.md`, "The endpoint's request rate".
 
@@ -38,10 +38,10 @@ GET /v1/exec/{id}/stream?start=1&stdout=0&stderr=0     (WebSocket upgrade)
 **Errors** that `POST /v1/exec` returns as an HTTP status now arrive after the upgrade, as a new event on channel 0x03, followed by close 1000:
 
 ```json
-{"event":"error","error":{"code":"E_EXEC_LIMIT","message":"...","retryable":true}}
+{"event":"error","status":429,"error":{"code":"E_EXEC_LIMIT","message":"...","retryable":true}}
 ```
 
-The SDKs turn it into the same `ApiError` the POST would have raised, retryable or not, so callers see no difference.
+`status` is the HTTP status the POST would have returned. The SDKs turn the event into the same `ApiError` the POST would have raised, retryable or not, so callers see no difference.
 
 **Reconnect.** A dropped connection, before or after the exit, is handled by opening the same URL again with the offsets consumed so far and sending the same start frame. The `id` rule makes that an attach to the running or finished exec, not a second start. So a client never needs to know whether its first start frame arrived. That is the same property `POST /v1/exec` gives today.
 
@@ -74,12 +74,19 @@ Signals and kills on a running exec can already go over its socket (`{"op":"sign
 ## 6. Plan
 
 0. **Measure whether frames count. Done:** they do not (§5). No frame batching is needed first.
-1. **Protocol.** Add `start=1`, the `start` and `ack` control ops, the `error` event and the `exec-start-stream` feature to `PROTOCOL-DRAFT.md` §6, the types to `lambda-microvm-proto`, then regenerate the schemas and SDK types, and add vectors.
-2. **Daemon.** `lmv-init` serves it, sharing the start path with `POST /v1/exec` so the two cannot drift. Tests: an identical start frame attaches, a different one conflicts, a missing one closes at 10 s, ack releases, an error event matches the POST's error.
-3. **SDKs.** Rust, Python and Node.js use it when the feature is listed, and fall back otherwise. Each SDK's existing run tests then run against both a current daemon and one with the feature turned off.
-4. **Verify.** Rerun the concurrency probe and the e2e ten-command check. Expect three times as many commands per second before the first 429, and no slowdown at 10 at once on 512 MiB.
+1. **Protocol. Done.** `start=1`, the `start` and `ack` control ops, the `error` event and the `exec-start-stream` feature are in `PROTOCOL-DRAFT.md` §6. The frames are not schema types, like the stream's other frames (`exit`, `gap`, `signal`); the start frame's `request` is the existing `ExecStartRequest`, and the error event's `error` is the existing `ApiError`. Each SDK's tests check that the error event raises the same error as the POST.
+2. **Daemon. Done.** `lmv-init` serves it, sharing the start path with `POST /v1/exec` so the two cannot drift. Tests: an identical start frame attaches, a different one conflicts, a first frame that is not a start closes with 1008, ack releases (also an early ack, and an ack followed at once by a close), no ack keeps the exec, an error event matches the POST's error, and a suspending VM refuses.
+3. **SDKs. Done.** Rust (`Daemon::exec_run`, and the CLI's `exec`, `agent run` and `ssh` setup), Python (sync and asyncio) and Node.js use it when the feature is listed, and fall back otherwise. A reconnect sends the start frame again until a frame shows the exec started, then only attaches. A retryable error event (`E_EXEC_LIMIT`, `E_NOT_READY`) is retried as the POST is. Each SDK's run tests run on both paths, the fallback by overriding the feature the handle learned from health.
+4. **Verify. Done for the probe**, 2026-12-12, on two 512 MiB VMs at once, three rounds each of `sleep 2` run N at once through the Python asyncio SDK's `run`. One VM had a daemon built from this change, the other the released 0.0.1 daemon, which lacks the feature, so its runs took the fallback path:
+
+   | At once | One request: median, slowest (s) | Fallback: median, slowest (s) |
+   |---|---|---|
+   | 10 | 2.15 to 2.16, 2.59 | 2.19 to 4.58, 23.41 |
+   | 20 | 2.24 to 2.26, 8.16 | 2.07 to 7.68, 23.11 |
+
+   Every run succeeded on both. Ten at once no longer slows down; at twenty, the slowest run of a round still waits a few seconds on retried upgrades. The e2e suites run the new path on their next run.
 
 ## 7. Open points
 
-- Whether `ack` should also be allowed before the exit, as "release when done", so a client can close early and still have the buffers freed.
+- An `ack` sent before the exit is allowed and applies at the exit, but only while the socket stays open: a client that closes early leaves the exec retained, as without an ack.
 - Whether the CLI should warn when a VM's memory gives it a request rate below what a command such as `agent run --parallel` needs.

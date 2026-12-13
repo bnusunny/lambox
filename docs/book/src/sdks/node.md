@@ -31,6 +31,10 @@ try {
 }
 ```
 
+## Commands
+
+`run` starts a command and streams its output over one WebSocket when the daemon lists `exec-start-stream` in its health, so each command costs one request against the VM endpoint's request rate. With older daemons it uses three requests (start, stream, ack). `execRun(request)` does the same and returns the follower; call its `ack()` after the exit.
+
 ## Images and versions
 
 `run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(image, { imageVersion: "2" })` starts version `2.0` instead of the latest active one; an inactive version (a failed build, or one retired) is refused with the reason before anything starts. `imageVersions(image)` lists the versions oldest first. `executionRole` sets the IAM role the VM runs as, and `get(id).executionRoleArn` reports it.

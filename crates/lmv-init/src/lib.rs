@@ -38,7 +38,7 @@ use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
 use crate::state::Shared;
 
-pub const FEATURES: &[&str] = &["exec", "fs", "tcp"];
+pub const FEATURES: &[&str] = &["exec", "fs", "tcp", "exec-start-stream"];
 
 pub fn version_line() -> String {
     format!(

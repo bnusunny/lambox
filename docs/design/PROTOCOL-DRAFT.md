@@ -51,7 +51,7 @@ Hook routes are reachable from inside the guest and by anyone with a token for t
 
 ## 4. Versioning
 
-- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp"]}`. It exposes no secrets. When the app has exited and the daemon keeps running (`LMV_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
+- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LMV_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
 - `GET /v1/ping` (authenticated) returns `{"ok":true}`. Clients use it to check the token after a start or a resume.
 - Every authorized request carries `X-Lmv-Proto: 1`. The daemon returns 426 with the supported range if it does not speak that major version.
 - Within a major version, only additive changes: new optional fields, new routes, new feature names. The CLI ignores unknown response fields and the daemon ignores unknown request fields except where a route says otherwise.
@@ -126,12 +126,22 @@ All three SDKs apply the same rules, within 60 seconds from the first attempt, w
 | 0x02 | daemon to client | stderr bytes, in order |
 | 0x03 | daemon to client | JSON event: `{"event":"exit","result":{...}}` or `{"event":"gap","channel":1,"from":N,"to":M}` |
 | 0x04 | client to daemon | stdin bytes |
-| 0x05 | client to daemon | JSON control: `{"op":"stdin_close"}`, `{"op":"signal","sig":"TERM"}` |
+| 0x05 | client to daemon | JSON control: `{"op":"stdin_close"}`, `{"op":"signal","sig":"TERM"}`, and on a `start=1` socket `{"op":"start",...}` and `{"op":"ack"}` |
 
 - Output is buffered in a per-exec ring (default 8 MiB per channel, a daemon option). A reconnecting client passes the last byte offset it consumed on each channel. If the ring has overwritten that offset, the daemon sends a `gap` event first. Output past the ring is reported as truncated, never silently dropped.
 - Offsets count bytes since exec start, per channel.
 - The stream ends after the `exit` event, then close 1000.
 - The CLI forwards the remote exit code. A signaled exit maps to `128 + signal`. A timeout maps to 124 and a daemon-side kill to 137, documented, not inferred from the signal.
+
+### Start and stream on one socket
+`GET /v1/exec/{id}/stream?start=1&stdout=0&stderr=0` starts an exec and streams it over one WebSocket, so a command costs one request against the endpoint's rate instead of three (`EXEC-ONE-REQUEST.md`). Daemons that serve it list `exec-start-stream` in `features`. Clients use the three-request path otherwise.
+
+- With `start=1` the daemon upgrades even when no exec has this `id`. The client's first frame must be a control frame `{"op":"start","request":{...}}`, where `request` is the `POST /v1/exec` body. A first frame of any other kind, or none within 10 s, closes the socket with 1008.
+- The start follows the `POST /v1/exec` rules, through the same code: an identical request for an existing `id` attaches to it, a different one is `E_EXEC_CONFLICT`, a suspending VM is `E_NOT_READY`, and admission and start failures are as for the POST. `request.id` must equal the path's `id`, else `E_BAD_REQUEST`.
+- A start that fails sends one event on 0x03 and closes with 1000: `{"event":"error","status":409,"error":{"code":"E_EXEC_CONFLICT","message":"...","retryable":false}}`. `status` and `error` are the status and body the POST would have returned, so clients raise the same error on both paths.
+- After a successful start the socket is a stream as above, from the query's offsets.
+- After the `exit` event, the daemon waits up to 10 s for `{"op":"ack"}`. An ack releases the exec as `POST /v1/exec/{id}/ack` does, and the daemon then closes with 1000. An ack sent before the exit applies at the exit, as long as the socket stays open until then. A socket that closes without an ack leaves the exec in the retention window.
+- A client that loses the socket reconnects with the same URL, its consumed offsets and the same start frame: the `id` rule makes that an attach, so it never needs to know whether its first start frame arrived.
 
 ### Ack and retention
 `POST /v1/exec/{id}/ack` releases the buffers and returns 204. Acking a running exec returns 409 `E_EXEC_CONFLICT`. Un-acked finished execs are kept for a retention window (default 10 minutes, at most 64 execs), then evicted, oldest first. `GET` on an evicted id returns 404 `E_EXEC_EVICTED`, and on an acked or unknown id 404 `E_EXEC_NOT_FOUND`.

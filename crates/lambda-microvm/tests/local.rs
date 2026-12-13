@@ -60,6 +60,7 @@ fn exec(id: &str, argv: &[&str]) -> ExecStartRequest {
     }
 }
 
+#[derive(Debug)]
 struct Collected {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
@@ -106,7 +107,7 @@ async fn wait_ready_waits_for_the_run_hook() {
     assert!(!waiter.is_finished(), "ready before the run hook");
     start(port).await;
     let health = waiter.await.unwrap().unwrap();
-    assert_eq!(health.features, ["exec", "fs", "tcp"]);
+    assert_eq!(health.features, ["exec", "fs", "tcp", "exec-start-stream"]);
 }
 
 #[tokio::test]
@@ -294,4 +295,175 @@ async fn a_tunnel_relays_a_local_connection_to_a_guest_port() {
     let err = d.tcp_open(1).await.err().unwrap();
     assert_eq!(err.code(), Some(ErrorCode::TcpConnect));
     assert!(err.retryable());
+}
+
+// ------------------------------------------------------------------------- exec_run
+
+/// Run to the exit through `exec_run`, then ack.
+async fn run_and_ack(d: &Daemon, request: &ExecStartRequest) -> lambda_microvm::Result<Collected> {
+    let mut follower = d.exec_run(request).await?;
+    let mut c = Collected {
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        code: None,
+        kind: None,
+    };
+    while let Some(event) = tokio::time::timeout(Duration::from_secs(20), follower.next())
+        .await
+        .unwrap()?
+    {
+        match event {
+            ExecEvent::Stdout(b) => c.stdout.extend_from_slice(&b),
+            ExecEvent::Stderr(b) => c.stderr.extend_from_slice(&b),
+            ExecEvent::Exit(r) => {
+                c.code = r.code;
+                c.kind = Some(r.kind);
+                break;
+            }
+            ExecEvent::Gap { .. } => {}
+        }
+    }
+    assert!(follower.next().await?.is_none(), "nothing after the exit");
+    follower.ack().await?;
+    Ok(c)
+}
+
+/// The same checks on both paths: the one-request exec and the three-request fallback.
+async fn exec_run_on(serves: bool) {
+    let d = daemon().await;
+    assert!(d.serves_exec_start_stream().await.unwrap());
+    d.set_exec_start_stream(Some(serves));
+
+    let c = run_and_ack(
+        &d,
+        &exec(
+            "r",
+            &["/bin/sh", "-c", "printf out; printf err >&2; exit 5"],
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (c.stdout.as_slice(), c.stderr.as_slice()),
+        (&b"out"[..], &b"err"[..])
+    );
+    assert_eq!(c.code, Some(5));
+    assert_eq!(
+        d.exec_get("r").await.unwrap_err().code(),
+        Some(ErrorCode::ExecNotFound),
+        "the ack released it"
+    );
+
+    // A start failure is the same error on both paths.
+    let failure = run_and_ack(&d, &exec("bad", &["/does/not/exist"]))
+        .await
+        .unwrap_err();
+    match failure {
+        lambda_microvm::Error::Api { status, error } => {
+            assert_eq!((status, error.code), (400, ErrorCode::ExecStart));
+        }
+        other => panic!("not an API error: {other}"),
+    }
+
+    // A different request for a running id conflicts on both paths.
+    d.exec_start(&exec("busy", &["sleep", "5"])).await.unwrap();
+    let conflict = run_and_ack(&d, &exec("busy", &["sleep", "6"]))
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code(), Some(ErrorCode::ExecConflict));
+    d.exec_kill("busy").await.unwrap();
+
+    // stdin goes through the follower's stream.
+    let mut request = exec("in", &["cat"]);
+    request.stdin = true;
+    let mut follower = d.exec_run(&request).await.unwrap();
+    let stream = follower.stream().await.unwrap();
+    stream.send_stdin(b"typed").await.unwrap();
+    stream.close_stdin().await.unwrap();
+    let mut out = Vec::new();
+    while let Some(event) = follower.next().await.unwrap() {
+        match event {
+            ExecEvent::Stdout(b) => out.extend_from_slice(&b),
+            ExecEvent::Exit(r) => {
+                assert_eq!(r.code, Some(0));
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(out, b"typed");
+    follower.ack().await.unwrap();
+    assert_eq!(
+        d.exec_get("in").await.unwrap_err().code(),
+        Some(ErrorCode::ExecNotFound)
+    );
+}
+
+#[tokio::test]
+async fn exec_run_starts_on_the_stream_socket() {
+    exec_run_on(true).await;
+}
+
+#[tokio::test]
+async fn exec_run_falls_back_to_three_requests() {
+    exec_run_on(false).await;
+}
+
+#[tokio::test]
+async fn a_new_handle_learns_the_feature_from_health() {
+    let d = daemon().await;
+    let c = run_and_ack(&d, &exec("h", &["true"])).await.unwrap();
+    assert_eq!(c.code, Some(0));
+    assert!(d.serves_exec_start_stream().await.unwrap());
+}
+
+#[tokio::test]
+async fn a_start_over_the_exec_limit_is_retried_on_both_paths() {
+    for serves in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let config = Config {
+            port,
+            exec_max: 1,
+            ..Config::default()
+        };
+        tokio::spawn(lmv_init::serve(Arc::new(Shared::new(config)), listener));
+        start(port).await;
+        let d = Daemon::direct(&format!("http://127.0.0.1:{port}"));
+        d.set_exec_start_stream(Some(serves));
+        d.exec_start(&exec("first", &["sleep", "1"])).await.unwrap();
+        let started = std::time::Instant::now();
+        let c = run_and_ack(&d, &exec("second", &["true"])).await.unwrap();
+        assert_eq!(c.code, Some(0), "serves={serves}");
+        assert!(
+            started.elapsed() >= Duration::from_millis(500),
+            "serves={serves}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_failed_start_is_still_reported_after_stdin_hits_the_closed_socket() {
+    let d = daemon().await;
+    let mut request = exec("nostart", &["/does/not/exist"]);
+    request.stdin = true;
+    let mut follower = d.exec_run(&request).await.unwrap();
+    // The daemon sends the error event and closes; keep writing until a send fails.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while follower
+        .stream()
+        .await
+        .unwrap()
+        .send_stdin(b"x")
+        .await
+        .is_ok()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the socket never closed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let error = follower.next().await.unwrap_err();
+    assert_eq!(error.code(), Some(ErrorCode::ExecStart), "{error}");
 }

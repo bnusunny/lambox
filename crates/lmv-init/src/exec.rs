@@ -731,6 +731,22 @@ fn find(shared: &Shared, id: &str) -> Result<Arc<Exec>, Failure> {
 
 // -------------------------------------------------------------------------------- routes
 
+/// Start an exec from a request: what both `POST /v1/exec` and a start frame do.
+fn start_request(
+    shared: &Shared,
+    request: ExecStartRequest,
+) -> Result<(StatusCode, ExecInfo), Failure> {
+    if shared.lifecycle.lock().expect("lifecycle lock").suspended {
+        return Err(Failure(
+            StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::NotReady,
+            "the VM is suspending".into(),
+            true,
+        ));
+    }
+    shared.execs.start(shared, request)
+}
+
 pub async fn start(State(shared): State<Arc<Shared>>, body: Bytes) -> Response {
     let request: ExecStartRequest = match serde_json::from_slice(&body) {
         Ok(r) => r,
@@ -738,16 +754,7 @@ pub async fn start(State(shared): State<Arc<Shared>>, body: Bytes) -> Response {
             return bad(ErrorCode::BadRequest, format!("not an exec request: {e}")).into_response();
         }
     };
-    if shared.lifecycle.lock().expect("lifecycle lock").suspended {
-        return Failure(
-            StatusCode::SERVICE_UNAVAILABLE,
-            ErrorCode::NotReady,
-            "the VM is suspending".into(),
-            true,
-        )
-        .into_response();
-    }
-    match shared.execs.start(&shared, request) {
+    match start_request(&shared, request) {
         Ok((status, info)) => (status, Json(info)).into_response(),
         Err(f) => f.into_response(),
     }
@@ -825,15 +832,95 @@ pub struct Offsets {
     stderr: u64,
 }
 
+#[derive(Deserialize, Default)]
+pub struct StreamQuery {
+    #[serde(default)]
+    stdout: u64,
+    #[serde(default)]
+    stderr: u64,
+    /// `start=1`: the socket starts the exec from its first frame (`EXEC-ONE-REQUEST.md`).
+    #[serde(default)]
+    start: Option<String>,
+}
+
+/// How long a `start=1` socket waits for its start frame.
+const START_FRAME_WAIT: Duration = Duration::from_secs(10);
+/// How long a `start=1` socket waits for the client's ack after the exit event.
+const ACK_WAIT: Duration = Duration::from_secs(10);
+
+#[derive(Deserialize)]
+struct StartFrame {
+    op: String,
+    request: ExecStartRequest,
+}
+
 pub async fn stream(
     State(shared): State<Arc<Shared>>,
     Path(id): Path<String>,
-    Query(offsets): Query<Offsets>,
+    Query(query): Query<StreamQuery>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
+    let offsets = Offsets {
+        stdout: query.stdout,
+        stderr: query.stderr,
+    };
+    if matches!(query.start.as_deref(), Some("1" | "true")) {
+        return upgrade.on_upgrade(move |socket| start_stream(shared, id, socket, offsets));
+    }
     match find(&shared, &id) {
-        Ok(exec) => upgrade.on_upgrade(move |socket| run_stream(exec, socket, offsets)),
+        Ok(exec) => upgrade.on_upgrade(move |socket| run_stream(exec, socket, offsets, None)),
         Err(f) => f.into_response(),
+    }
+}
+
+/// A `start=1` socket: read the start frame, start (or attach to) the exec under the same
+/// rules as `POST /v1/exec`, then stream it and release it on the client's ack.
+async fn start_stream(shared: Arc<Shared>, id: String, mut socket: WebSocket, offsets: Offsets) {
+    let first = tokio::time::timeout(START_FRAME_WAIT, socket.recv()).await;
+    let start = match first {
+        Ok(Some(Ok(Message::Binary(b)))) if b.first() == Some(&CH_CONTROL) => {
+            serde_json::from_slice::<StartFrame>(&b[1..])
+                .ok()
+                .filter(|s| s.op == "start")
+        }
+        _ => None,
+    };
+    let Some(start) = start else {
+        let _ = socket
+            .send(Message::Close(Some(CloseFrame {
+                code: 1008,
+                reason: "the first frame must be {\"op\":\"start\",\"request\":{...}}".into(),
+            })))
+            .await;
+        return;
+    };
+    let started = if start.request.id == id {
+        start_request(&shared, start.request).map(|_| ())
+    } else {
+        Err(bad(
+            ErrorCode::BadRequest,
+            "the start frame's id is not the path's id",
+        ))
+    };
+    let exec = started.and_then(|()| find(&shared, &id));
+    match exec {
+        Ok(exec) => run_stream(exec, socket, offsets, Some(shared)).await,
+        Err(Failure(status, code, message, retryable)) => {
+            let event = serde_json::json!({
+                "event": "error",
+                "status": status.as_u16(),
+                "error": {"code": code, "message": message, "retryable": retryable},
+            });
+            let _ = socket
+                .send(frame(CH_EVENT, event.to_string().as_bytes()))
+                .await;
+            let _ = socket
+                .send(Message::Close(Some(CloseFrame {
+                    code: 1000,
+                    reason: "".into(),
+                })))
+                .await;
+        }
     }
 }
 
@@ -875,10 +962,20 @@ struct Control {
     sig: Option<String>,
 }
 
-async fn run_stream(exec: Arc<Exec>, socket: WebSocket, mut offsets: Offsets) {
+/// Stream an exec's output from `offsets`. With `release` (a `start=1` socket), the client acks
+/// over the socket: after the exit event the daemon waits up to `ACK_WAIT` for `{"op":"ack"}`,
+/// releases the exec if it came, then closes. An ack sent before the exit applies at the exit.
+async fn run_stream(
+    exec: Arc<Exec>,
+    socket: WebSocket,
+    mut offsets: Offsets,
+    release: Option<Arc<Shared>>,
+) {
     let (mut tx, mut rx) = socket.split();
     let input_exec = exec.clone();
+    let (ack_tx, mut ack_rx) = oneshot::channel::<()>();
     let mut input = tokio::spawn(async move {
+        let mut ack_tx = Some(ack_tx);
         while let Some(Ok(message)) = rx.next().await {
             match message {
                 Message::Binary(bytes) if !bytes.is_empty() => match bytes[0] {
@@ -888,6 +985,11 @@ async fn run_stream(exec: Arc<Exec>, socket: WebSocket, mut offsets: Offsets) {
                         Ok(c) if c.op == "signal" => {
                             if let Some(sig) = c.sig.as_deref().and_then(parse_signal) {
                                 input_exec.signal(sig);
+                            }
+                        }
+                        Ok(c) if c.op == "ack" => {
+                            if let Some(tx) = ack_tx.take() {
+                                let _ = tx.send(());
                             }
                         }
                         _ => {}
@@ -917,6 +1019,19 @@ async fn run_stream(exec: Arc<Exec>, socket: WebSocket, mut offsets: Offsets) {
         if let Some(result) = result {
             let event = serde_json::json!({"event": "exit", "result": result});
             let _ = tx.send(frame(CH_EVENT, event.to_string().as_bytes())).await;
+            if let Some(shared) = &release {
+                // Biased: a client that acks and closes at once ends `input` right after the
+                // ack is sent, and the ack must win that race.
+                let acked = tokio::select! {
+                    biased;
+                    got = &mut ack_rx => got.is_ok(),
+                    _ = &mut input => false,
+                    _ = tokio::time::sleep(ACK_WAIT) => false,
+                };
+                if acked {
+                    let _ = shared.execs.ack(&exec.id);
+                }
+            }
             let _ = tx
                 .send(Message::Close(Some(CloseFrame {
                     code: 1000,

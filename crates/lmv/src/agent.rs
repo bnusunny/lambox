@@ -506,8 +506,7 @@ async fn capture(
         kill_grace_sec: None,
         session: session.map(String::from),
     };
-    daemon.exec_start(&request).await?;
-    let mut follower = daemon.exec_follow(&id);
+    let mut follower = daemon.exec_run(&request).await?;
     let (mut out, mut err) = (Vec::new(), Vec::new());
     loop {
         match follower.next().await? {
@@ -515,7 +514,7 @@ async fn capture(
             Some(ExecEvent::Stderr(b)) => err.extend_from_slice(&b),
             Some(ExecEvent::Gap { .. }) => {}
             Some(ExecEvent::Exit(result)) => {
-                let _ = daemon.exec_ack(&id).await;
+                let _ = follower.ack().await;
                 return Ok((
                     crate::exec::exit_status(&result),
                     out,
@@ -572,8 +571,7 @@ async fn run_agent(
     out: &Out,
 ) -> Result<(bool, Option<String>)> {
     let id = request.id.clone();
-    daemon.exec_start(&request).await?;
-    let mut follower = daemon.exec_follow(&id);
+    let mut follower = daemon.exec_run(&request).await?;
     let (mut pending, mut ok) = (Vec::<u8>::new(), false);
     let mut summary = None;
     let mut errors = Vec::<u8>::new();
@@ -615,7 +613,7 @@ async fn run_agent(
                 }
                 Some(ExecEvent::Gap { .. }) => {}
                 Some(ExecEvent::Exit(result)) => {
-                    let _ = daemon.exec_ack(&id).await;
+                    let _ = follower.ack().await;
                     if !pending.is_empty() {
                         out.line(&String::from_utf8_lossy(&pending));
                     }

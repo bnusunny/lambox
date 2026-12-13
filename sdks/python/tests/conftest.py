@@ -68,3 +68,14 @@ def daemon(daemon_process) -> Daemon:
 @pytest.fixture
 def scratch(tmp_path) -> Path:
     return tmp_path
+
+
+@pytest.fixture(params=[True, False], ids=["start-stream", "three-request"])
+def daemon_both(request, daemon_process) -> Daemon:
+    """A started daemon, once on the one-request exec and once on the three-request fallback
+    (as against a daemon that does not list `exec-start-stream`)."""
+    start_vm(daemon_process)
+    d = Daemon.direct(daemon_process)
+    assert d.serves_exec_start_stream()
+    d.start_stream_feature = request.param
+    return d

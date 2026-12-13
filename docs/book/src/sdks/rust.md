@@ -35,4 +35,5 @@ cargo run -p lambda-microvm --example quickstart -- my-image
 - `Microvms::daemon` returns a client for the VM's platform endpoint, which authenticates with platform auth tokens for port 9100 (`CreateMicrovmAuthToken`). `Daemon::wait_ready` waits until the daemon reports `ready`.
 - Exec ids are chosen by the client. Repeating an identical start request returns the existing exec, so a retry after a dropped connection is safe.
 - `Daemon::exec_follow` yields `Stdout`, `Stderr`, `Gap` (bytes the daemon's buffer dropped) and `Exit` events, and reconnects from the last byte it received.
+- `Daemon::exec_run` starts an exec and returns its follower. On a daemon that lists `exec-start-stream` in its health, the start and the output share one WebSocket, so a command costs one request against the VM endpoint's request rate instead of three. On older daemons it falls back to `exec_start` plus `exec_follow`. Call `ExecFollower::ack` after the exit to release the exec.
 - The API docs: `cargo doc -p lambda-microvm --open`.

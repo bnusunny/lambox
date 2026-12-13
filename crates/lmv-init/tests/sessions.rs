@@ -68,7 +68,10 @@ async fn a_daemon_that_cannot_fence_creates_no_session() {
     let (status, body) = call(port, "GET", "/v1/sessions", "").await;
     assert_eq!((status, body), (200, serde_json::json!({ "sessions": [] })));
     let (_, health) = call(port, "GET", "/v1/health", "").await;
-    assert_eq!(health["features"], serde_json::json!(["exec", "fs", "tcp"]));
+    assert_eq!(
+        health["features"],
+        serde_json::json!(["exec", "fs", "tcp", "exec-start-stream"])
+    );
 }
 
 #[tokio::test]
