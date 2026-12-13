@@ -114,8 +114,8 @@ jobs:
       # The arm64 one runs under QEMU.
       - run: |
           for arch in amd64 arm64; do
-            docker buildx build --platform linux/$arch -f image/base/Dockerfile -t lmv-base-test:$arch --load ctx
-            out=$(docker run --rm --network none --platform linux/$arch --entrypoint /usr/local/bin/lambox-init lmv-base-test:$arch --version)
+            docker buildx build --platform linux/$arch -f image/base/Dockerfile -t lambox-base-test:$arch --load ctx
+            out=$(docker run --rm --network none --platform linux/$arch --entrypoint /usr/local/bin/lambox-init lambox-base-test:$arch --version)
             echo "$arch: $out"
             case "$out" in "lambox-init ${{ steps.v.outputs.version }} "*) ;; *) echo "::error::$arch image reports '$out'"; exit 1 ;; esac
           done
