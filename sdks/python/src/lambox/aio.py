@@ -49,6 +49,7 @@ from .daemon import (
     _control_frame,
     _decode,
     _quote,
+    _reset,
     _start_frame,
     _start_stream_path,
     _stdin_frame,
@@ -313,6 +314,10 @@ class AsyncPortForward:
             await tunnel.relay(reader, writer)
         except (LamboxError, OSError) as e:
             self.errors.append(str(e))
+            # Reset, so the local client sees the failure rather than a clean (short) end.
+            sock = writer.get_extra_info("socket")
+            if sock is not None:
+                _reset(sock)
         finally:
             if task is not None:
                 self._connections.discard(task)

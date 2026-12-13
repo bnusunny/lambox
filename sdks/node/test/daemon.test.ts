@@ -238,6 +238,29 @@ describe("Daemon against lambox-init", { skip }, () => {
       await assert.rejects(d.tcpOpen(1), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_TCP_CONNECT && e.retryable);
     });
 
+    test("a port forward resets the local connection when the guest side fails", async () => {
+      // A reply cut short by a reset: a clean end would pass it off as the whole of it.
+      const cut = net.createServer((conn) => {
+        conn.write("HTTP/1.0 200 OK\r\n");
+        setTimeout(() => conn.resetAndDestroy(), 200);
+      });
+      await new Promise<void>((resolve) => cut.listen(0, "127.0.0.1", () => resolve()));
+      const fwd = await d.forward((cut.address() as net.AddressInfo).port);
+      try {
+        const ended = await new Promise<string>((resolve) => {
+          const c = net.connect(fwd.port, "127.0.0.1", () => c.write("GET / HTTP/1.0\r\n\r\n"));
+          c.on("data", () => {});
+          c.on("end", () => resolve("end"));
+          c.on("error", (e: NodeJS.ErrnoException) => resolve(e.code ?? e.message));
+        });
+        assert.equal(ended, "ECONNRESET");
+        assert.ok(fwd.errors.some((e) => e.includes("guest connection failed")), fwd.errors.join("; "));
+      } finally {
+        await fwd.close();
+        cut.close();
+      }
+    });
+
     test("the follower reconnects when its stream drops", async () => {
       await d.execStart({ id: "r", argv: ["/bin/sh", "-c", "for i in 1 2 3 4 5; do echo $i; sleep 0.2; done"] });
       const follower = d.execFollow("r");

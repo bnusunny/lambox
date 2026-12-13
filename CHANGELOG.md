@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `lbx image build --arch x86_64` builds an x86_64 image (default `arm64`). The `lambox-init` check is per architecture and names both when they differ. The Rust SDK's `ImageSpec` has an `arch` field.
 
+### Fixed
+
+- `lbx image build` prints each build's state change once, so a failed build's reason is no longer repeated when the builds fail a few seconds apart.
+- The Python (sync and asyncio) and Node.js port forwards reset the local connection when the tunnel fails, instead of ending it cleanly, so a cut-short reply is no longer passed off as a whole one.
+
 ## [0.1.0](https://github.com/bnusunny/lambox/releases/tag/v0.1.0) - 2026-12-13
 
 > **Breaking: renamed lmv to lambox, CLI `lbx`.** The project, crates and SDK packages are now

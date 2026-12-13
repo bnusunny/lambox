@@ -11,6 +11,7 @@ import pytest
 
 from conftest import start_vm
 from lambox import ApiError, Daemon, Exit, Offsets, Stdout, TransportError, types
+from lambox.daemon import _reset
 
 
 def req(exec_id, argv, **kw):
@@ -159,6 +160,31 @@ def test_a_port_forward_carries_a_connection_both_ways(daemon):
     with pytest.raises(ApiError) as e:
         daemon.tcp_open(1)
     assert e.value.code == types.ErrorCode.E_TCP_CONNECT and e.value.retryable
+
+
+def test_a_port_forward_resets_the_local_connection_when_the_guest_side_fails(daemon):
+    srv = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        conn, _ = srv.accept()
+        srv.close()
+        conn.sendall(b"HTTP/1.0 200 OK\r\n")  # a reply cut short
+        time.sleep(0.2)
+        _reset(conn)
+        conn.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    with daemon.forward(srv.getsockname()[1]) as fwd:
+        with socket.create_connection(("127.0.0.1", fwd.port)) as c:
+            c.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            # A clean end here would pass the cut reply off as the whole of it.
+            with pytest.raises(ConnectionResetError):
+                while c.recv(65536):
+                    pass
+        deadline = time.monotonic() + 5
+        while not fwd.errors and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert [e for e in fwd.errors if "guest connection failed" in e], fwd.errors
 
 
 def test_sessions_fail_closed_on_a_daemon_that_cannot_fence(daemon):

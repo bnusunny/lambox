@@ -14,6 +14,7 @@ import pytest
 from conftest import start_vm
 from lambox import ApiError, Exit, InvalidError, Offsets, Stdout, types
 from lambox.aio import AsyncDaemon, AsyncMicrovms
+from lambox.daemon import _reset
 
 
 def run(coro):
@@ -191,6 +192,32 @@ def test_a_port_forward_carries_connections_both_ways(adaemon):
         return got
 
     assert run(go()) == [f"TUNNEL {i} ".encode() * 1000 for i in range(4)]
+
+
+def test_a_port_forward_resets_the_local_connection_when_the_guest_side_fails(adaemon):
+    async def go():
+        async def partial_then_reset(reader, writer):
+            writer.write(b"HTTP/1.0 200 OK\r\n")  # a reply cut short
+            await writer.drain()
+            await asyncio.sleep(0.2)
+            _reset(writer.get_extra_info("socket"))
+            writer.transport.abort()
+
+        server = await asyncio.start_server(partial_then_reset, "127.0.0.1", 0)
+        remote = server.sockets[0].getsockname()[1]
+        async with adaemon.forward(remote) as fwd:
+            reader, writer = await asyncio.open_connection("127.0.0.1", fwd.port)
+            writer.write(b"GET / HTTP/1.0\r\n\r\n")
+            # A clean end here would pass the cut reply off as the whole of it.
+            with pytest.raises(ConnectionResetError):
+                while await reader.read(65536):
+                    pass
+            writer.close()
+            assert [e for e in fwd.errors if "guest connection failed" in e], fwd.errors
+        server.close()
+        await server.wait_closed()
+
+    run(go())
 
 
 class StubClient:

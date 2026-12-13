@@ -37,12 +37,18 @@ function ustar(name, data) {
 }
 
 function httpGet(port, path) {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const c = net.connect(port, "127.0.0.1", () => c.write(`GET ${path} HTTP/1.0\r\nHost: localhost\r\n\r\n`));
     const parts = [];
     c.on("data", (b) => parts.push(b));
-    c.on("end", () => resolve(Buffer.concat(parts).toString().split("\r\n\r\n")[1]));
-    c.on("error", reject);
+    // A reply without a whole header, or a reset (the forward's tunnel failed), resolves as
+    // what was received, for the check.
+    c.on("end", () => {
+      const text = Buffer.concat(parts).toString();
+      const at = text.indexOf("\r\n\r\n");
+      resolve(at < 0 ? `<no header end in ${JSON.stringify(text)}>` : text.slice(at + 4));
+    });
+    c.on("error", (e) => resolve(`<${e.code ?? e.message} after ${JSON.stringify(Buffer.concat(parts).toString())}>`));
   });
 }
 
@@ -115,7 +121,7 @@ try {
   const fwd = await d.forward(9101);
   try {
     const bodies = await Promise.all([...Array(5)].map(() => httpGet(fwd.port, "/healthz")));
-    check("forward carries 5 connections at once to the app", bodies.every((b) => b === "ok"), JSON.stringify(bodies));
+    check("forward carries 5 connections at once to the app", bodies.every((b) => b === "ok"), `${JSON.stringify(bodies)} errors=${JSON.stringify(fwd.errors)}`);
     check("forward listens on loopback only", fwd.address === "127.0.0.1");
     check("forward recorded no errors", fwd.errors.length === 0, JSON.stringify(fwd.errors));
   } finally {
