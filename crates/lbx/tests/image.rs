@@ -109,6 +109,11 @@ fn service(w: World) -> Stub {
 
 /// A build context: a Dockerfile, a file, and a fake `lambox-init`.
 fn context(dockerfile: &str) -> (std::path::PathBuf, String) {
+    context_for(dockerfile, 183)
+}
+
+/// Like [`context`], with a `lambox-init` of ELF machine `machine` (183 aarch64, 62 x86_64).
+fn context_for(dockerfile: &str, machine: u16) -> (std::path::PathBuf, String) {
     let dir = scratch("image-context");
     std::fs::write(dir.join("Dockerfile"), dockerfile).unwrap();
     std::fs::write(dir.join("app.txt"), "app").unwrap();
@@ -118,7 +123,7 @@ fn context(dockerfile: &str) -> (std::path::PathBuf, String) {
     elf[..4].copy_from_slice(b"\x7fELF");
     elf[4] = 2;
     elf[5] = 1;
-    elf[18..20].copy_from_slice(&183u16.to_le_bytes());
+    elf[18..20].copy_from_slice(&machine.to_le_bytes());
     elf[54..56].copy_from_slice(&56u16.to_le_bytes());
     std::fs::write(&init, elf).unwrap();
     (dir, init.display().to_string())
@@ -221,6 +226,89 @@ async fn build_packages_uploads_creates_the_image_and_waits() {
             .as_str()
             .unwrap()
             .starts_with("s3://bucket/p/demo/")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_for_x86_64_takes_an_x86_64_lambox_init_and_asks_for_x86_64() {
+    let cp = service(World {
+        exists: false,
+        ..World::default()
+    });
+    let (dir, init) = context_for("FROM base\nCOPY lambox-init /x\n", 62);
+    let dir = dir.display().to_string();
+    let mut args = build_args(&dir, &init);
+    args.extend(["--arch", "x86_64"]);
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let created = cp
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "POST")
+        .unwrap()
+        .json();
+    assert_eq!(created["cpuConfigurations"][0]["architecture"], "X86_64");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_refuses_a_lambox_init_of_the_other_architecture_before_calling_aws() {
+    let cp = service(World::default());
+    let dir = |d: &std::path::Path| d.display().to_string();
+    // x86_64 binary, default arm64 image.
+    let (d, init) = context_for("FROM base\n", 62);
+    let d = dir(&d);
+    let out = lbx(&cp, &build_args(&d, &init)).run().await;
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("built for x86_64") && out.stderr.contains("image is arm64"),
+        "{}",
+        out.stderr
+    );
+    // aarch64 binary, x86_64 image.
+    let (d, init) = context_for("FROM base\n", 183);
+    let d = dir(&d);
+    let mut args = build_args(&d, &init);
+    args.extend(["--arch", "x86_64"]);
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("built for aarch64") && out.stderr.contains("image is x86_64"),
+        "{}",
+        out.stderr
+    );
+    assert!(cp.requests().is_empty(), "nothing reached AWS");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_lambox_init_is_asked_for_in_the_images_architecture() {
+    let cp = service(World::default());
+    let (d, _) = context("FROM base\nCOPY lambox-init /x\n");
+    let d = d.display().to_string();
+    let base = [
+        "image",
+        "build",
+        d.as_str(),
+        "--name",
+        "demo",
+        "--build-role",
+        "arn:r",
+        "--bucket",
+        "b",
+    ];
+    let out = lbx(&cp, &base).run().await;
+    assert!(
+        out.stderr.contains("static aarch64 lambox-init"),
+        "{}",
+        out.stderr
+    );
+    let mut x86 = base.to_vec();
+    x86.extend(["--arch", "x86_64"]);
+    let out = lbx(&cp, &x86).run().await;
+    assert!(
+        out.stderr.contains("static x86_64 lambox-init")
+            && out.stderr.contains("--target x86_64-unknown-linux-musl"),
+        "{}",
+        out.stderr
     );
 }
 

@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use lambox::image::ImageSpec;
+use lambox::package::Arch;
 use serde_json::{Value, json};
 use support::*;
 
@@ -208,6 +209,7 @@ async fn build_creates_a_new_image_with_the_whole_spec() {
     assert_eq!(sent["codeArtifact"]["uri"], "s3://bucket/ctx.zip");
     assert_eq!(sent["resources"][0]["minimumMemoryInMiB"], 2048);
     assert_eq!(sent["cpuConfigurations"][0]["architecture"], "ARM_64");
+    assert_eq!(sent["cpuConfigurations"].as_array().unwrap().len(), 1);
     assert_eq!(sent["additionalOsCapabilities"][0], "ALL");
     assert_eq!(sent["environmentVariables"]["K"], "V");
     assert_eq!(sent["tags"]["team"], "x");
@@ -234,6 +236,25 @@ async fn build_makes_a_new_version_of_an_existing_image() {
     );
     assert!(put.json().get("additionalOsCapabilities").is_none());
     assert!(put.json().get("tags").is_none());
+}
+
+#[tokio::test]
+async fn an_x86_64_spec_asks_for_x86_64_on_create_and_on_a_new_version() {
+    for existing in [vec![], vec![("demo", "CREATED")]] {
+        let create = existing.is_empty();
+        let stub = building(existing);
+        let mut s = spec();
+        s.arch = Arch::X86_64;
+        microvms(&stub).build_image(&s).await.unwrap();
+        let sent = stub
+            .requests()
+            .into_iter()
+            .find(|r| r.method == if create { "POST" } else { "PUT" })
+            .unwrap()
+            .json();
+        assert_eq!(sent["cpuConfigurations"][0]["architecture"], "X86_64");
+        assert_eq!(sent["cpuConfigurations"].as_array().unwrap().len(), 1);
+    }
 }
 
 #[tokio::test]
