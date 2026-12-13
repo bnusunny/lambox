@@ -173,6 +173,19 @@ pub struct UploadOptions {
     pub user: Option<String>,
 }
 
+/// Whether `host_port` (`127.0.0.1:9100`, `localhost`, `[::1]:80`) names this machine.
+fn is_loopback_host(host_port: &str) -> bool {
+    let host = host_port.split('/').next().unwrap_or_default();
+    let host = match host.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => host.split(':').next().unwrap_or_default(),
+    };
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
@@ -206,9 +219,17 @@ impl Daemon {
         let host = endpoint
             .trim_start_matches("https://")
             .trim_end_matches('/');
+        // The platform's endpoints are always `https`. A loopback `http://` endpoint is taken
+        // as given, so a local stand-in for the platform can be reached.
+        let base = match endpoint.strip_prefix("http://") {
+            Some(rest) if is_loopback_host(rest) => {
+                format!("http://{}", rest.trim_end_matches('/'))
+            }
+            _ => format!("https://{host}"),
+        };
         Self {
             http: http_client(),
-            base: format!("https://{host}"),
+            base,
             access: Access::Platform(Arc::new(PlatformAccess {
                 client,
                 microvm_id: microvm_id.to_string(),
@@ -1075,6 +1096,40 @@ mod tests {
             rustls::crypto::CryptoProvider::get_default().is_none(),
             "the SDK installed no global provider"
         );
+    }
+
+    #[test]
+    fn only_loopback_endpoints_may_use_plain_http() {
+        for host in [
+            "127.0.0.1:9100",
+            "localhost",
+            "localhost:1/",
+            "[::1]:80",
+            "127.0.0.1",
+        ] {
+            assert!(is_loopback_host(host), "{host}");
+        }
+        for host in [
+            "example.com",
+            "127.0.0.1.example.com:80",
+            "evil.test/127.0.0.1",
+            "10.0.0.1:9100",
+            "[2001:db8::1]:80",
+            "",
+        ] {
+            assert!(!is_loopback_host(host), "{host}");
+        }
+        let client = aws_sdk_lambdamicrovms::Client::from_conf(
+            aws_sdk_lambdamicrovms::Config::builder()
+                .behavior_version_latest()
+                .region(aws_sdk_lambdamicrovms::config::Region::new("us-west-2"))
+                .build(),
+        );
+        let base = |endpoint: &str| Daemon::platform(client.clone(), "m", endpoint).base;
+        assert_eq!(base("http://127.0.0.1:9100/"), "http://127.0.0.1:9100");
+        assert_eq!(base("https://m.example/"), "https://m.example");
+        assert_eq!(base("m.example"), "https://m.example");
+        assert_eq!(base("http://example.com"), "https://http://example.com");
     }
 
     #[test]

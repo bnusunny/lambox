@@ -97,7 +97,12 @@ impl Microvms {
         if let Some(region) = region {
             loader = loader.region(aws_config::Region::new(region.to_string()));
         }
-        let config = loader.load().await;
+        Self::from_config(loader.load().await)
+    }
+
+    /// Use an AWS configuration that is already loaded (for example one with a custom
+    /// endpoint). It must name a region.
+    pub fn from_config(config: aws_config::SdkConfig) -> Result<Self> {
         let region = config.region().map(|r| r.to_string()).ok_or_else(|| {
             Error::Invalid("no AWS region: pass --region or set AWS_REGION".into())
         })?;

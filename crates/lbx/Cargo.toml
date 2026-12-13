@@ -21,6 +21,7 @@ tar.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+axum.workspace = true
 lambox-init = { path = "../lambox-init" }
 
 [lints]

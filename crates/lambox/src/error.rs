@@ -127,3 +127,132 @@ where
         _ => Error::Aws(aws_sdk_lambdamicrovms::error::DisplayErrorContext(&e).to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio_tungstenite::tungstenite::{Error as W, http};
+
+    fn api(retryable: bool) -> Error {
+        Error::Api {
+            status: 409,
+            error: ApiError {
+                code: ErrorCode::TcpConnect,
+                message: "nothing listens".into(),
+                retryable,
+            },
+        }
+    }
+
+    #[test]
+    fn errors_say_what_happened() {
+        assert_eq!(
+            api(false).to_string(),
+            "E_TCP_CONNECT (409): nothing listens"
+        );
+        let long = Error::Http {
+            status: 502,
+            body: "x".repeat(400),
+        };
+        assert_eq!(long.to_string(), format!("HTTP 502: {}", "x".repeat(300)));
+        assert_eq!(
+            Error::Transport("reset".into()).to_string(),
+            "connection failed: reset"
+        );
+        assert_eq!(Error::Aws("Denied: no".into()).to_string(), "Denied: no");
+        assert_eq!(Error::Invalid("bad".into()).to_string(), "bad");
+        let io: Error = std::io::Error::other("disk").into();
+        assert_eq!(io.to_string(), "disk");
+        assert!(matches!(io, Error::Io(_)));
+        let proto = Error::Proto(ProtoMismatch {
+            daemon: 9,
+            supported: 1..=1,
+        });
+        assert!(proto.to_string().contains("speaks protocol 9"), "{proto}");
+    }
+
+    #[test]
+    fn only_some_errors_are_worth_repeating() {
+        assert!(api(true).retryable() && !api(false).retryable());
+        for status in [429, 502, 503, 504] {
+            assert!(
+                Error::Http {
+                    status,
+                    body: String::new()
+                }
+                .retryable(),
+                "{status}"
+            );
+        }
+        for status in [400, 403, 404, 500, 501] {
+            assert!(
+                !Error::Http {
+                    status,
+                    body: String::new()
+                }
+                .retryable(),
+                "{status}"
+            );
+        }
+        assert!(Error::Transport(String::new()).retryable());
+        for e in [Error::Aws(String::new()), Error::Invalid(String::new())] {
+            assert!(!e.retryable());
+        }
+    }
+
+    #[test]
+    fn only_a_daemon_answer_has_a_code() {
+        assert_eq!(api(false).code(), Some(ErrorCode::TcpConnect));
+        assert_eq!(Error::Invalid(String::new()).code(), None);
+    }
+
+    fn refused(status: u16, body: &str) -> Error {
+        let response = http::Response::builder()
+            .status(status)
+            .body(Some(body.as_bytes().to_vec()))
+            .unwrap();
+        W::Http(Box::new(response)).into()
+    }
+
+    #[test]
+    fn a_refused_websocket_open_carries_the_daemons_error_or_the_raw_answer() {
+        let e = refused(
+            502,
+            r#"{"code":"E_TCP_CONNECT","message":"no listener","retryable":true}"#,
+        );
+        assert_eq!(e.code(), Some(ErrorCode::TcpConnect));
+        assert!(matches!(e, Error::Api { status: 502, .. }), "{e}");
+        let e = refused(503, "Service Unavailable");
+        assert!(matches!(&e, Error::Http { status: 503, body } if body == "Service Unavailable"));
+        let empty: Error = W::Http(Box::new(
+            http::Response::builder().status(403).body(None).unwrap(),
+        ))
+        .into();
+        assert!(matches!(&empty, Error::Http { status: 403, body } if body.is_empty()));
+        let other: Error = W::ConnectionClosed.into();
+        assert!(matches!(other, Error::Transport(_)), "{other}");
+    }
+
+    #[test]
+    fn an_sdk_failure_without_a_service_answer_is_described_in_full() {
+        use aws_sdk_lambdamicrovms::error::SdkError;
+        use aws_sdk_lambdamicrovms::operation::get_microvm::GetMicrovmError;
+        let e: SdkError<GetMicrovmError, ()> = SdkError::construction_failure("no identifier");
+        let e = aws(e);
+        assert!(
+            matches!(&e, Error::Aws(m) if m.contains("no identifier")),
+            "{e}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_is_a_transport_error() {
+        let e: Error = reqwest::Client::new()
+            .get("http://127.0.0.1:1/")
+            .send()
+            .await
+            .unwrap_err()
+            .into();
+        assert!(matches!(e, Error::Transport(_)) && e.retryable(), "{e}");
+    }
+}
