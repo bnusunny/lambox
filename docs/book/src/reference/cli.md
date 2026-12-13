@@ -241,7 +241,7 @@ Run a coding agent on a task in a fresh MicroVM
 Usage: lbx agent [OPTIONS] <COMMAND>
 
 Commands:
-  run   Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
+  run   Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
   help  Print this message or the help of the given subcommand(s)
 
 Options:
@@ -255,7 +255,7 @@ Options:
 #### `lbx agent run`
 
 ```text
-Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
+Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
 
 Usage: lbx agent run [OPTIONS] --execution-role <ARN> <IMAGE>
 

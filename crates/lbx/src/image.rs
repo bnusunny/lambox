@@ -197,6 +197,8 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
     }
     let lambox_init = match (&a.lambox_init, a.no_lambox_init) {
         (_, true) => None,
+        // lambox-base has lambox-init already.
+        (None, false) if package::from_lambox_base(&ctx.dockerfile) => None,
         (Some(path), false) => Some(
             std::fs::read(path)
                 .map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?,
@@ -361,10 +363,7 @@ fn confirm(question: &str) -> bool {
 
 pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Result<i32> {
     match cmd {
-        ImageCommand::Init { dir } => {
-            init(&dir)?;
-            eprintln!("lbx: wrote {}", dir.join("Dockerfile").display());
-        }
+        ImageCommand::Init { dir } => write_starter(&dir)?,
         ImageCommand::Build(a) => return build(microvms, *a, json).await,
         ImageCommand::List { managed: true } => {
             for arn in microvms.list_managed_images().await? {
@@ -491,6 +490,14 @@ pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Res
         }
     }
     Ok(0)
+}
+
+/// `lbx image init`: writes a file, so it needs no AWS region or credentials; `main` runs it
+/// before it builds the API client.
+pub fn write_starter(dir: &Path) -> Result<()> {
+    init(dir)?;
+    eprintln!("lbx: wrote {}", dir.join("Dockerfile").display());
+    Ok(())
 }
 
 /// Write the starter Dockerfile into `dir`, which may not exist yet. Never overwrites one.

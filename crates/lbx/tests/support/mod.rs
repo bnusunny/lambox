@@ -121,6 +121,7 @@ impl Output {
 pub struct Lbx {
     args: Vec<String>,
     env: Vec<(String, String)>,
+    unset: Vec<String>,
     stdin: Option<Vec<u8>>,
     url: String,
     cwd: Option<PathBuf>,
@@ -130,6 +131,7 @@ pub fn lbx(stub: &Stub, args: &[&str]) -> Lbx {
     Lbx {
         args: args.iter().map(|s| s.to_string()).collect(),
         env: Vec::new(),
+        unset: Vec::new(),
         stdin: None,
         url: stub.url.clone(),
         cwd: None,
@@ -139,6 +141,12 @@ pub fn lbx(stub: &Stub, args: &[&str]) -> Lbx {
 impl Lbx {
     pub fn env(mut self, k: &str, v: impl AsRef<str>) -> Self {
         self.env.push((k.into(), v.as_ref().into()));
+        self
+    }
+
+    /// Run without environment variable `k`.
+    pub fn without(mut self, k: &str) -> Self {
+        self.unset.push(k.into());
         self
     }
 
@@ -186,6 +194,9 @@ impl Lbx {
             .env("NO_COLOR", "1");
         for (k, v) in &self.env {
             c.env(k, v);
+        }
+        for k in &self.unset {
+            c.env_remove(k);
         }
         if let Some(d) = &self.cwd {
             c.current_dir(d);

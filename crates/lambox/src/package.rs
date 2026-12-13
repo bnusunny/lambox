@@ -349,13 +349,35 @@ fn is_executable(_meta: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Whether the Dockerfile gets `lambox-init`: it names it (a `COPY` of it, or the `ENTRYPOINT`).
+/// Whether the Dockerfile gets `lambox-init`: it names it (a `COPY` of it, or the `ENTRYPOINT`),
+/// or its image is `lambox-base`, which has it.
 pub fn mentions_lambox_init(dockerfile: &str) -> bool {
+    from_lambox_base(dockerfile)
+        || dockerfile
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.starts_with('#'))
+            .any(|l| l.contains("lambox-init"))
+}
+
+/// Whether the Dockerfile's final stage starts `FROM` a `lambox-base` image, of any registry
+/// and tag, which already has `lambox-init` as its entrypoint.
+pub fn from_lambox_base(dockerfile: &str) -> bool {
     dockerfile
         .lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .any(|l| l.contains("lambox-init"))
+        .filter_map(|l| {
+            let mut words = l.split_whitespace();
+            words
+                .next()
+                .filter(|w| w.eq_ignore_ascii_case("FROM"))
+                .and_then(|_| words.find(|w| !w.starts_with("--")))
+        })
+        .next_back()
+        .is_some_and(|image| {
+            let name = image.rsplit('/').next().unwrap_or(image);
+            let name = name.split(['@', ':']).next().unwrap_or(name);
+            name == "lambox-base"
+        })
 }
 
 /// Package `ctx`, with `lambox_init` added as `./lambox-init` when given (checked first). A file
@@ -570,6 +592,21 @@ mod tests {
         assert!(!mentions_lambox_init(
             "FROM x\n# lambox-init later\nCMD [\"app\"]\n"
         ));
+        for base in [
+            "FROM ghcr.io/bnusunny/lambox-base:0\nCOPY app.py /app/\n",
+            "from --platform=linux/arm64 lambox-base@sha256:ab AS final\n",
+            "FROM x AS build\nFROM lambox-base:0.1.0\n",
+        ] {
+            assert!(from_lambox_base(base), "{base}");
+            assert!(mentions_lambox_init(base), "{base}");
+        }
+        for other in [
+            "FROM lambox-base:0 AS build\nFROM x\n",
+            "FROM ghcr.io/x/not-lambox-base:0\n",
+            "FROM x\n# FROM lambox-base\nCOPY lambox-base /x\n",
+        ] {
+            assert!(!from_lambox_base(other), "{other}");
+        }
         std::os::unix::fs::symlink(d.join("app.py"), d.join("link.py")).unwrap();
         assert!(
             read_context(&d)

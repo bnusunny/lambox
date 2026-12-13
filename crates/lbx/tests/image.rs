@@ -367,6 +367,47 @@ async fn build_checks_its_arguments_before_calling_aws() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn init_needs_no_region() {
+    let cp = service(World::default());
+    let dir = scratch("image-init-no-region").join("new");
+    let arg = dir.display().to_string();
+    let out = lbx(&cp, &["image", "init", &arg])
+        .without("AWS_REGION")
+        .run()
+        .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(dir.join("Dockerfile").exists());
+    assert!(cp.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lambox_base_dockerfile_needs_neither_a_flag_nor_a_warning() {
+    let cp = service(World::default());
+    let (dir, _) = context("FROM ghcr.io/bnusunny/lambox-base:0\nCOPY app.py /app/app.py\n");
+    let dir = dir.display().to_string();
+    let out = lbx(
+        &cp,
+        &[
+            "image",
+            "build",
+            dir.as_str(),
+            "--name",
+            "demo",
+            "--build-role",
+            "arn:r",
+            "--bucket",
+            "bucket",
+            "--no-wait",
+        ],
+    )
+    .run()
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(!out.stderr.contains("warning"), "{}", out.stderr);
+    assert!(out.stderr.contains("packaged 2 files"), "{}", out.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn build_needs_lambox_init_unless_the_dockerfile_brings_it() {
     let cp = service(World::default());
     let (dir, _) = context("FROM base\nRUN something\n");
