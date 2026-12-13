@@ -124,6 +124,21 @@ test("a WebSocket refused with 429 is opened on the next attempt", async () => {
   }
 });
 
+test("a port-denied answer to a WebSocket open is returned at once and is not retryable", async () => {
+  const body = '{"code":"E_TCP_PORT_DENIED","message":"port 1 is not allowed","retryable":false}';
+  const s = await scripted([answer(403, body), upgrade]);
+  try {
+    await assert.rejects(
+      Daemon.direct(s.base).tcpOpen(1),
+      (e: unknown) => e instanceof ApiError && e.code === "E_TCP_PORT_DENIED" && !e.retryable,
+    );
+    await sleep(300);
+    assert.equal(s.seen(), 1);
+  } finally {
+    s.close();
+  }
+});
+
 test("a daemon answer to a WebSocket open is returned at once", async () => {
   const body = '{"code":"E_TCP_CONNECT","message":"nothing listens on 1","retryable":true}';
   const s = await scripted([answer(502, body), upgrade]);

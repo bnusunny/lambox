@@ -68,12 +68,23 @@ pub async fn open(
             );
         }
     };
-    if port == shared.config.port {
+    if port == shared.config.port || port == shared.config.creds_port {
         // The daemon's own port, hooks included, is reached directly, never through itself.
+        // The credentials port answers a session's own processes only.
         return fail(
             StatusCode::BAD_REQUEST,
             ErrorCode::BadRequest,
-            "cannot tunnel to the daemon's own port",
+            "cannot tunnel to the daemon's own ports",
+            false,
+        );
+    }
+    if !shared.config.tcp_port_allowed(port) {
+        return fail(
+            StatusCode::FORBIDDEN,
+            ErrorCode::TcpPortDenied,
+            format!(
+                "port {port} is not in this image's LAMBOX_INIT_TCP_ALLOWED_PORTS; tunnels may reach only those ports"
+            ),
             false,
         );
     }

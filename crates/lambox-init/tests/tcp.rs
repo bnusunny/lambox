@@ -242,6 +242,83 @@ async fn bad_ports_are_refused() {
     }
 }
 
+/// A daemon that lets tunnels reach only `ranges`.
+async fn allow_only(ranges: Vec<(u16, u16)>) -> u16 {
+    daemon_with(Config {
+        tcp_allowed_ports: Some(ranges),
+        ..Config::default()
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_port_in_the_allow_list_is_reached_and_any_other_is_refused_with_403() {
+    let echo = echo_server().await;
+    let other = echo_server().await;
+    let d = allow_only(vec![(echo, echo)]).await;
+    let mut ws = tunnel(d, &format!("?port={echo}")).await.unwrap();
+    ws.send(Message::Binary(b"hi".to_vec().into()))
+        .await
+        .unwrap();
+    ws.send(eof()).await.unwrap();
+    assert_eq!(drain(&mut ws).await.data, b"hi");
+
+    // The refused port has a live listener, so only the allow-list can be the reason.
+    let (status, body) = tunnel(d, &format!("?port={other}")).await.err().unwrap();
+    assert_eq!(status, 403, "{body}");
+    let error: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(error["code"], "E_TCP_PORT_DENIED", "{body}");
+    assert_eq!(error["retryable"], false, "{body}");
+    assert!(body.contains("LAMBOX_INIT_TCP_ALLOWED_PORTS"), "{body}");
+}
+
+#[tokio::test]
+async fn ranges_in_the_allow_list_include_both_ends() {
+    let echo = echo_server().await;
+    let d = allow_only(vec![(echo.saturating_sub(1), echo)]).await;
+    assert!(tunnel(d, &format!("?port={echo}")).await.is_ok());
+    // The range's lower end is allowed (the connect then fails: nothing listens there).
+    let (status, body) = tunnel(d, &format!("?port={}", echo - 1))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        (status, body.contains("E_TCP_CONNECT")),
+        (502, true),
+        "{body}"
+    );
+    let (status, _) = tunnel(d, &format!("?port={}", echo - 2))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(status, 403);
+    if echo < u16::MAX {
+        let (status, _) = tunnel(d, &format!("?port={}", echo + 1))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(status, 403);
+    }
+}
+
+#[tokio::test]
+async fn the_daemons_own_ports_are_refused_even_when_listed() {
+    let creds = Config::default().creds_port;
+    let d = allow_only(vec![(1, 65535)]).await;
+    for port in [d, creds] {
+        let (status, body) = tunnel(d, &format!("?port={port}")).await.err().unwrap();
+        assert_eq!(status, 400, "{port}: {body}");
+        assert!(body.contains("E_BAD_REQUEST"), "{port}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn without_an_allow_list_every_port_is_reachable() {
+    let echo = echo_server().await;
+    let d = daemon().await;
+    assert!(tunnel(d, &format!("?port={echo}")).await.is_ok());
+}
+
 #[tokio::test]
 async fn the_tunnel_limit_is_enforced_and_released() {
     let config = Config {

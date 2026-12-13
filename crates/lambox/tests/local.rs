@@ -467,3 +467,26 @@ async fn a_failed_start_is_still_reported_after_stdin_hits_the_closed_socket() {
     let error = follower.next().await.unwrap_err();
     assert_eq!(error.code(), Some(ErrorCode::ExecStart), "{error}");
 }
+
+#[tokio::test]
+async fn a_port_outside_the_allow_list_is_refused_at_once_and_is_not_retryable() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let allowed = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let allowed_port = allowed.local_addr().unwrap().port();
+    let config = Config {
+        port,
+        tcp_allowed_ports: Some(vec![(allowed_port, allowed_port)]),
+        ..Config::default()
+    };
+    tokio::spawn(lambox_init::serve(Arc::new(Shared::new(config)), listener));
+    start(port).await;
+    let d = Daemon::direct(&format!("http://127.0.0.1:{port}"));
+
+    let started = std::time::Instant::now();
+    let err = d.tcp_open(1).await.err().unwrap();
+    assert_eq!(err.code(), Some(ErrorCode::TcpPortDenied), "{err}");
+    assert!(!err.retryable());
+    assert!(started.elapsed() < Duration::from_secs(5), "retried");
+    assert!(d.tcp_open(allowed_port).await.is_ok());
+}

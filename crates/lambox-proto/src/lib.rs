@@ -97,6 +97,10 @@ pub enum ErrorCode {
     /// Too many tunnels are open. HTTP 429, retryable.
     #[serde(rename = "E_TCP_LIMIT")]
     TcpLimit,
+    /// The port is not in the image's `LAMBOX_INIT_TCP_ALLOWED_PORTS`. HTTP 403, not
+    /// retryable: the image's setting decides, not the VM's state.
+    #[serde(rename = "E_TCP_PORT_DENIED")]
+    TcpPortDenied,
     /// No session with that id. HTTP 404.
     #[serde(rename = "E_SESSION_NOT_FOUND")]
     SessionNotFound,

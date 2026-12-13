@@ -42,6 +42,7 @@ Set these in the image (`ENV` in the Dockerfile, or `image build --env`). lambox
 | `LAMBOX_INIT_EXEC_MAX` | `16` | Commands running at once. |
 | `LAMBOX_INIT_EXEC_RING_BYTES` | `8388608` | Output kept per command and stream, for reconnects. |
 | `LAMBOX_INIT_TCP_MAX_TUNNELS` | `64` | TCP tunnels open at once. |
+| `LAMBOX_INIT_TCP_ALLOWED_PORTS` | unset (every port) | The guest ports TCP tunnels (`port-forward`, `ssh`, the SDKs' `forward`) may reach: ports and inclusive ranges separated by commas, such as `8081,9000-9010`. Any other port is refused with 403 `E_TCP_PORT_DENIED`. A malformed value stops lambox-init at start with status 2. The daemon's own ports (`LAMBOX_INIT_PORT`, `LAMBOX_INIT_CREDS_PORT`) are always refused. `lbx ssh` needs `2222` in the list. |
 | `LAMBOX_INIT_FS_MAX_MEMBERS` | `1000000` | Most entries in one tar transfer. |
 | `LAMBOX_INIT_FS_MAX_BYTES` | `8589934592` | Most file bytes in one transfer. |
 | `LAMBOX_INIT_CREDS_PORT` | `9180` | The loopback port of sessions' AWS credentials endpoint. |
