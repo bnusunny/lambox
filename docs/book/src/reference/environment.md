@@ -1,47 +1,47 @@
 # Environment variables
 
-## lmv
+## lbx
 
 | Variable | Stands in for | Meaning |
 |---|---|---|
 | `AWS_PROFILE`, `AWS_REGION` and the rest of the AWS configuration | `--profile`, `--region` | Credentials and Region, read the usual way. |
-| `LMV_OUTPUT_MODE=json` | `--json` | Machine-readable output. |
-| `LMV_CONTEXT_FILE` | `--context` | A SAM CLI plugin context file. |
-| `LMV_BUILD_ROLE` | `image build --build-role` | The role the platform builds images with. |
-| `LMV_IMAGE_BUCKET` | `image build --bucket` | The bucket for build contexts. |
-| `LMV_INIT_BIN` | `image build --lmv-init` | The `lmv-init` binary to add to a build context. |
-| `LMV_EXECUTION_ROLE` | `run --execution-role`, `agent run --execution-role` | The VM's execution role. |
-| `LMV_SESSION_ROLE` | `agent run --session-role` | The role the agent's AWS calls use. |
-| `LMV_GIT_VENDOR` | `agent run --git-vendor` | The GitHub token vendor function. |
+| `LAMBOX_OUTPUT_MODE=json` | `--json` | Machine-readable output. |
+| `LAMBOX_CONTEXT_FILE` | `--context` | A SAM CLI plugin context file. |
+| `LAMBOX_BUILD_ROLE` | `image build --build-role` | The role the platform builds images with. |
+| `LAMBOX_IMAGE_BUCKET` | `image build --bucket` | The bucket for build contexts. |
+| `LAMBOX_INIT_BIN` | `image build --lambox-init` | The `lambox-init` binary to add to a build context. |
+| `LAMBOX_EXECUTION_ROLE` | `run --execution-role`, `agent run --execution-role` | The VM's execution role. |
+| `LAMBOX_SESSION_ROLE` | `agent run --session-role` | The role the agent's AWS calls use. |
+| `LAMBOX_GIT_VENDOR` | `agent run --git-vendor` | The GitHub token vendor function. |
 | `KIRO_API_KEY` | | The key for `agent run --agent kiro`. |
 
-When SAM CLI launches lmv as a plugin it sets `SAM_CONTEXT_FILE`, `SAM_OUTPUT_MODE`, `SAM_PLUGIN_API` and related variables; see [SAM CLI plugin](../guides/sam-plugin.md).
+When SAM CLI launches lbx as a plugin it sets `SAM_CONTEXT_FILE`, `SAM_OUTPUT_MODE`, `SAM_PLUGIN_API` and related variables; see [SAM CLI plugin](../guides/sam-plugin.md).
 
 ## The installer
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LMV_VERSION` | the latest release | The release to install, for example `v0.0.1`. |
-| `LMV_INSTALL_DIR` | `~/.local/bin` | Where to install `lmv`. |
-| `LMV_BASE_URL` | the GitHub release | Where to download from, for a mirror or a local test. |
+| `LAMBOX_VERSION` | the latest release | The release to install, for example `v0.0.1`. |
+| `LAMBOX_INSTALL_DIR` | `~/.local/bin` | Where to install `lbx`. |
+| `LAMBOX_BASE_URL` | the GitHub release | Where to download from, for a mirror or a local test. |
 
-## lmv-init
+## lambox-init
 
-Set these in the image (`ENV` in the Dockerfile, or `image build --env`). lmv-init removes every `LMV_INIT_*` variable from the app's environment.
+Set these in the image (`ENV` in the Dockerfile, or `image build --env`). lambox-init removes every `LAMBOX_INIT_*` variable from the app's environment.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LMV_INIT_PORT` | `9100` | The port lmv-init serves hooks and clients on. |
-| `LMV_INIT_BIND` | `127.0.0.1` | The address it listens on. The platform's proxy reaches it on loopback. |
-| `LMV_INIT_APP_HOOK_PORT` | unset | The port your app serves its own lifecycle hooks on. Set it to have hooks forwarded. |
-| `LMV_INIT_READY_TCP_PORT` | unset | A port the app accepts connections on once it is ready. |
-| `LMV_INIT_READY_MODE` | `auto` | How readiness is decided: `hook` (the app's own `/ready`), `tcp` (the ready port accepts), `all` (both), `none` (once the app has started), or `auto` (`hook` with an app hook port, else `tcp` with a ready port, else `none`). |
-| `LMV_INIT_ON_CHILD_EXIT` | `exit` | `exit` ends lmv-init, and so the VM, with the app's status; `keep` keeps serving and reports the app's exit in health. |
-| `LMV_INIT_HOOK_TIMEOUT_SEC` | `50` | Time allowed for the app to answer a forwarded hook. Keep it under the platform's 60 s. |
-| `LMV_INIT_DEFAULT_USER` | lmv-init's user (root) | The user commands run as when they name none. |
-| `LMV_INIT_EXEC_MAX` | `16` | Commands running at once. |
-| `LMV_INIT_EXEC_RING_BYTES` | `8388608` | Output kept per command and stream, for reconnects. |
-| `LMV_INIT_TCP_MAX_TUNNELS` | `64` | TCP tunnels open at once. |
-| `LMV_INIT_FS_MAX_MEMBERS` | `1000000` | Most entries in one tar transfer. |
-| `LMV_INIT_FS_MAX_BYTES` | `8589934592` | Most file bytes in one transfer. |
-| `LMV_INIT_CREDS_PORT` | `9180` | The loopback port of sessions' AWS credentials endpoint. |
+| `LAMBOX_INIT_PORT` | `9100` | The port lambox-init serves hooks and clients on. |
+| `LAMBOX_INIT_BIND` | `127.0.0.1` | The address it listens on. The platform's proxy reaches it on loopback. |
+| `LAMBOX_INIT_APP_HOOK_PORT` | unset | The port your app serves its own lifecycle hooks on. Set it to have hooks forwarded. |
+| `LAMBOX_INIT_READY_TCP_PORT` | unset | A port the app accepts connections on once it is ready. |
+| `LAMBOX_INIT_READY_MODE` | `auto` | How readiness is decided: `hook` (the app's own `/ready`), `tcp` (the ready port accepts), `all` (both), `none` (once the app has started), or `auto` (`hook` with an app hook port, else `tcp` with a ready port, else `none`). |
+| `LAMBOX_INIT_ON_CHILD_EXIT` | `exit` | `exit` ends lambox-init, and so the VM, with the app's status; `keep` keeps serving and reports the app's exit in health. |
+| `LAMBOX_INIT_HOOK_TIMEOUT_SEC` | `50` | Time allowed for the app to answer a forwarded hook. Keep it under the platform's 60 s. |
+| `LAMBOX_INIT_DEFAULT_USER` | lambox-init's user (root) | The user commands run as when they name none. |
+| `LAMBOX_INIT_EXEC_MAX` | `16` | Commands running at once. |
+| `LAMBOX_INIT_EXEC_RING_BYTES` | `8388608` | Output kept per command and stream, for reconnects. |
+| `LAMBOX_INIT_TCP_MAX_TUNNELS` | `64` | TCP tunnels open at once. |
+| `LAMBOX_INIT_FS_MAX_MEMBERS` | `1000000` | Most entries in one tar transfer. |
+| `LAMBOX_INIT_FS_MAX_BYTES` | `8589934592` | Most file bytes in one transfer. |
+| `LAMBOX_INIT_CREDS_PORT` | `9180` | The loopback port of sessions' AWS credentials endpoint. |

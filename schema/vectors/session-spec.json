@@ -14,7 +14,7 @@
                "policy": "{\"Version\":\"2012-10-17\",\"Statement\":[]}", "duration_seconds": 900}}},
     {"name": "with-git", "valid": true,
      "value": {"user": "agent", "git": [{"host": "github.com", "repositories": ["org/app", "org/lib"],
-               "permissions": {"contents": "write"}, "vendor": "lmv-git-vendor"}]}},
+               "permissions": {"contents": "write"}, "vendor": "lambox-git-vendor"}]}},
     {"name": "git-without-vendor", "valid": false,
      "value": {"user": "agent", "git": [{"host": "github.com", "repositories": ["org/app"]}]}},
     {"name": "git-as-an-object", "valid": false,

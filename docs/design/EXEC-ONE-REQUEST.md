@@ -1,6 +1,6 @@
 # One request per command: start and stream an exec on one WebSocket
 
-Status: built, 2026-12-12. `lmv-init` serves it and the Rust, Python and Node.js SDKs use it when the daemon lists `exec-start-stream`. The wire contract is in `PROTOCOL-DRAFT.md` §6, "Start and stream on one socket". Its one open question about the platform, whether WebSocket frames count against the request rate, is answered: they do not (§5).
+Status: built, 2026-12-12. `lambox-init` serves it and the Rust, Python and Node.js SDKs use it when the daemon lists `exec-start-stream`. The wire contract is in `PROTOCOL-DRAFT.md` §6, "Start and stream on one socket". Its one open question about the platform, whether WebSocket frames count against the request rate, is answered: they do not (§5).
 
 Related: `PROTOCOL-DRAFT.md` §6 (exec), §5 ("Client retries"); `PLATFORM-FINDINGS.md`, "The endpoint's request rate".
 
@@ -54,7 +54,7 @@ GET /v1/exec/{id}/stream?start=1&stdout=0&stderr=0     (WebSocket upgrade)
 | Today | 3 | about 3 |
 | One request | 1 | about 10 |
 
-Everything that starts a command gains: the SDKs' `run()`, and in the CLI `lmv exec`, `lmv agent run` and `lmv ssh`'s setup commands, which call `exec_start` and `exec_follow` and would call the new combined start instead. The rate of other requests (file transfers, tunnels, health) is unchanged.
+Everything that starts a command gains: the SDKs' `run()`, and in the CLI `lbx exec`, `lbx agent run` and `lbx ssh`'s setup commands, which call `exec_start` and `exec_follow` and would call the new combined start instead. The rate of other requests (file transfers, tunnels, health) is unchanged.
 
 Signals and kills on a running exec can already go over its socket (`{"op":"signal"}`), so a client holding the socket needs no extra request for them. `POST /v1/exec/{id}/kill` stays for clients that do not hold one.
 
@@ -75,7 +75,7 @@ Signals and kills on a running exec can already go over its socket (`{"op":"sign
 
 0. **Measure whether frames count. Done:** they do not (§5). No frame batching is needed first.
 1. **Protocol. Done.** `start=1`, the `start` and `ack` control ops, the `error` event and the `exec-start-stream` feature are in `PROTOCOL-DRAFT.md` §6. The frames are not schema types, like the stream's other frames (`exit`, `gap`, `signal`); the start frame's `request` is the existing `ExecStartRequest`, and the error event's `error` is the existing `ApiError`. Each SDK's tests check that the error event raises the same error as the POST.
-2. **Daemon. Done.** `lmv-init` serves it, sharing the start path with `POST /v1/exec` so the two cannot drift. Tests: an identical start frame attaches, a different one conflicts, a first frame that is not a start closes with 1008, ack releases (also an early ack, and an ack followed at once by a close), no ack keeps the exec, an error event matches the POST's error, and a suspending VM refuses.
+2. **Daemon. Done.** `lambox-init` serves it, sharing the start path with `POST /v1/exec` so the two cannot drift. Tests: an identical start frame attaches, a different one conflicts, a first frame that is not a start closes with 1008, ack releases (also an early ack, and an ack followed at once by a close), no ack keeps the exec, an error event matches the POST's error, and a suspending VM refuses.
 3. **SDKs. Done.** Rust (`Daemon::exec_run`, and the CLI's `exec`, `agent run` and `ssh` setup), Python (sync and asyncio) and Node.js use it when the feature is listed, and fall back otherwise. A reconnect sends the start frame again until a frame shows the exec started, then only attaches. A retryable error event (`E_EXEC_LIMIT`, `E_NOT_READY`) is retried as the POST is. Each SDK's run tests run on both paths, the fallback by overriding the feature the handle learned from health.
 4. **Verify. Done for the probe**, 2026-12-12, on two 512 MiB VMs at once, three rounds each of `sleep 2` run N at once through the Python asyncio SDK's `run`. One VM had a daemon built from this change, the other the released 0.0.1 daemon, which lacks the feature, so its runs took the fallback path:
 

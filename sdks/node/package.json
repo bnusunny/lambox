@@ -1,7 +1,7 @@
 {
-  "name": "lambda-microvms",
+  "name": "lambox",
   "version": "0.0.1",
-  "description": "Node.js SDK for AWS Lambda MicroVMs: control plane and the lmv-init daemon client",
+  "description": "Node.js SDK for AWS Lambda MicroVMs: control plane and the lambox-init daemon client",
   "license": "Apache-2.0",
   "type": "module",
   "engines": {

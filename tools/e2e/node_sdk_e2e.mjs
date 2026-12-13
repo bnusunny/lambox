@@ -1,5 +1,5 @@
 // The Node.js SDK (sdks/node) end to end against a real MicroVM. Costs money: one 512 MiB VM
-// for a few minutes. The image must run lmv-init with lmv-probe as the app on 9101, like the
+// for a few minutes. The image must run lambox-init with lambox-probe as the app on 9101, like the
 // images from image/probe/build-init.sh. Build the SDK first (cd sdks/node && npm run build).
 //
 //     node tools/e2e/node_sdk_e2e.mjs <image> [--region R] [--profile P]

@@ -2,7 +2,7 @@
 //! `cargo xtask types [--check]`: write or verify the SDKs' generated types (`types.rs`), for
 //! Python and TypeScript.
 //!
-//! The schemas are generated from the types in `lambda-microvm-proto` and committed.
+//! The schemas are generated from the types in `lambox-proto` and committed.
 //! `--check` fails when a committed file differs from what the types produce, so a type
 //! change without a regenerated schema cannot merge.
 
@@ -11,7 +11,7 @@ mod types;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use lambda_microvm_proto as proto;
+use lambox_proto as proto;
 use schemars::schema_for;
 
 /// Every protocol type that has a schema, in a fixed order.
@@ -81,7 +81,7 @@ fn write() -> ExitCode {
 
 /// The SDKs' generated type files, from the same schemas `schema` writes, relative to the repo.
 const TYPE_FILES: [(&str, Generator); 2] = [
-    ("sdks/python/src/lambda_microvms/_types.py", types::python),
+    ("sdks/python/src/lambox/_types.py", types::python),
     ("sdks/node/src/types.ts", types::typescript),
 ];
 

@@ -1,0 +1,52 @@
+{
+ "schema": 1,
+ "command": {"path": ["microvm", "run"]},
+ "project_root": "/work/app",
+ "template": "/work/app/template.yaml",
+ "region": "us-west-2",
+ "profile": null,
+ "stack_name": "app",
+ "host": {"executable": ["/usr/bin/sam"], "version": "1.169.0", "container_runtime": null},
+ "samconfig": {"idle_timeout": 120},
+ "functions": [],
+ "microvm_images": [
+  {
+   "logical_id": "Sandbox",
+   "resource_type": "AWS::Serverless::MicrovmImage",
+   "name": "my-sandbox",
+   "physical_id": "my-sandbox",
+   "image_arn": "arn:aws:lambda:us-west-2:123456789012:microvm-image:my-sandbox",
+   "latest_active_version": "3",
+   "code_uri": "/work/app/sandbox",
+   "code_artifact": null,
+   "dockerfile": "/work/app/sandbox/Dockerfile",
+   "base_container_image": "public.ecr.aws/example/lambox-base:1",
+   "base_image_arn": "arn:aws:lambda:us-west-2:aws:microvm-image:al2023-1",
+   "base_image_version": "0",
+   "architectures": ["arm64"],
+   "memory_mib": 512,
+   "additional_os_capabilities": [],
+   "egress_network_connectors": ["arn:aws:lambda:us-west-2:123456789012:network-connector:nc-1"],
+   "hook_port": 9100
+  },
+  {
+   "logical_id": "Undeployed",
+   "resource_type": "AWS::Lambda::MicrovmImage",
+   "name": null,
+   "physical_id": null,
+   "image_arn": null,
+   "latest_active_version": null,
+   "code_uri": null,
+   "code_artifact": {"bucket": "b", "key": "k.zip"},
+   "dockerfile": null,
+   "base_container_image": null,
+   "base_image_arn": null,
+   "base_image_version": null,
+   "architectures": ["x86_64"],
+   "memory_mib": null,
+   "additional_os_capabilities": [],
+   "egress_network_connectors": [],
+   "hook_port": null
+  }
+ ]
+}

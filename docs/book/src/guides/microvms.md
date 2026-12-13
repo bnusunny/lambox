@@ -5,17 +5,17 @@ Every command takes `--region` and `--profile`, and `--json` for machine-readabl
 ## Start, inspect and end
 
 ```sh
-id=$(lmv run my-image)                    # prints the id once lmv-init is ready
-lmv run my-image --image-version 2        # a pinned version (2 means 2.0); it must be ACTIVE
-lmv list
-lmv get "$id"                             # includes the execution role
-lmv health "$id"                          # the daemon's version, protocol and features
-lmv suspend "$id"
-lmv resume "$id"
-lmv terminate "$id"
+id=$(lbx run my-image)                    # prints the id once lambox-init is ready
+lbx run my-image --image-version 2        # a pinned version (2 means 2.0); it must be ACTIVE
+lbx list
+lbx get "$id"                             # includes the execution role
+lbx health "$id"                          # the daemon's version, protocol and features
+lbx suspend "$id"
+lbx resume "$id"
+lbx terminate "$id"
 ```
 
-`lmv run` options that shape the VM's life:
+`lbx run` options that shape the VM's life:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -24,29 +24,29 @@ lmv terminate "$id"
 | `--no-auto-resume` | off | Do not resume a suspended VM when a request arrives. |
 | `--max-duration SECONDS` | 3600 | The most a VM may live. |
 | `--egress-connector ARN` | none | A network connector for outbound traffic. Repeatable. |
-| `--execution-role ARN` | none (`LMV_EXECUTION_ROLE`) | The IAM role the VM runs as. Without one the VM has no AWS access and no runtime logs. You need `iam:PassRole` on it. |
+| `--execution-role ARN` | none (`LAMBOX_EXECUTION_ROLE`) | The IAM role the VM runs as. Without one the VM has no AWS access and no runtime logs. You need `iam:PassRole` on it. |
 | `--payload TEXT` | none | Delivered to your app's own `/run` hook. |
 | `--no-wait` | off | Return once the platform accepts the VM, without waiting for the daemon. |
 
 ## Run commands
 
 ```sh
-lmv exec "$id" -- uname -a                       # lmv exits with the command's status
-printf 'data' | lmv exec -i "$id" -- cat         # -i forwards stdin
-lmv exec "$id" -e GREETING=hi -- sh -c 'echo $GREETING'
-lmv exec "$id" --cwd /workspace -u nobody --timeout 60 -- ls
+lbx exec "$id" -- uname -a                       # lbx exits with the command's status
+printf 'data' | lbx exec -i "$id" -- cat         # -i forwards stdin
+lbx exec "$id" -e GREETING=hi -- sh -c 'echo $GREETING'
+lbx exec "$id" --cwd /workspace -u nobody --timeout 60 -- ls
 ```
 
 - The daemon runs the program directly, never through a shell, so use `sh -c` for pipes and variables.
 - A command starts with an empty environment plus `-e` values. `--inherit-env` starts from the image's environment instead.
 - `--timeout` is enforced inside the VM, so a dropped connection never leaves a command running forever. A timed-out command exits 124.
-- If the VM suspends and resumes while a command runs, `lmv exec` reconnects and carries on from the last byte it received.
+- If the VM suspends and resumes while a command runs, `lbx exec` reconnects and carries on from the last byte it received.
 
 ## Copy files
 
 ```sh
-lmv cp ./src "$id:/workspace"        # a file or a directory, into the VM
-lmv cp "$id:/workspace/out" ./out    # and back
+lbx cp ./src "$id:/workspace"        # a file or a directory, into the VM
+lbx cp "$id:/workspace/out" ./out    # and back
 ```
 
 Directories travel as tar streams. The daemon confines extraction to the target directory: it never follows a symbolic link on the way, and it refuses a link that would point out of the target. Files keep their permission bits on Linux and macOS.
@@ -56,9 +56,9 @@ Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the fi
 ## Forward a port
 
 ```sh
-lmv port-forward "$id" 5432          # 127.0.0.1:5432 here -> 5432 in the VM
-lmv port-forward "$id" 15432:5432    # a different local port
-lmv port-forward "$id" 0:8080        # any free local port; lmv prints it
+lbx port-forward "$id" 5432          # 127.0.0.1:5432 here -> 5432 in the VM
+lbx port-forward "$id" 15432:5432    # a different local port
+lbx port-forward "$id" 0:8080        # any free local port; lbx prints it
 ```
 
 The local end listens on loopback only. The tunnel ends when the VM suspends; run the command again after a resume.

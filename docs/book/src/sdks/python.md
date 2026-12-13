@@ -1,20 +1,20 @@
 # Python SDK
 
-The `lambda-microvms` package has the same operations as the Rust SDK, in two APIs:
+The `lambox` package has the same operations as the Rust SDK, in two APIs:
 
-- `lambda_microvms`: synchronous. `Microvms` for the control plane, `Daemon` for `lmv-init` in a VM.
-- `lambda_microvms.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP tunnels run on the event loop; the short calls (boto3, the daemon's HTTP requests) run in a worker thread through the sync client.
+- `lambox`: synchronous. `Microvms` for the control plane, `Daemon` for `lambox-init` in a VM.
+- `lambox.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP tunnels run on the event loop; the short calls (boto3, the daemon's HTTP requests) run in a worker thread through the sync client.
 
 Requires Python 3.10 or later, `boto3>=1.43.35` (the first release with the Lambda MicroVMs model) and `websockets>=14.2`. It is not on PyPI yet:
 
 ```sh
-pip install 'git+https://github.com/bnusunny/lmv@v0.0.1#subdirectory=sdks/python'
+pip install 'git+https://github.com/bnusunny/lambox@v0.0.1#subdirectory=sdks/python'
 ```
 
 ## Sync
 
 ```python
-from lambda_microvms import Microvms
+from lambox import Microvms
 
 vms = Microvms(region="us-west-2")
 vm = vms.run("my-image")                 # waits until the daemon is ready
@@ -34,7 +34,7 @@ finally:
 
 ```python
 import asyncio
-from lambda_microvms.aio import AsyncMicrovms
+from lambox.aio import AsyncMicrovms
 
 async def main():
     vms = AsyncMicrovms(region="us-west-2")
@@ -63,4 +63,4 @@ Downloads and an exec's events are async iterators (`async for`).
 
 ## Types
 
-The protocol types in `lambda_microvms._types` are generated from `schema/` by `cargo xtask types`. Do not edit them by hand.
+The protocol types in `lambox._types` are generated from `schema/` by `cargo xtask types`. Do not edit them by hand.

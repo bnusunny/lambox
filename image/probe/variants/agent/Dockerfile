@@ -1,7 +1,7 @@
 # Coding-agent image: Claude Code and Codex CLI (from npm, on AL2023's Node 22) and Kiro CLI,
-# run by `lmv agent run` as the unprivileged user `agent` in a fenced session. Create it with
-# additionalOsCapabilities ["ALL"] so lmv-init's root can fence sessions. Built by
-# LMV_INIT_VARIANT=agent build-init.sh. Never shipped.
+# run by `lbx agent run` as the unprivileged user `agent` in a fenced session. Create it with
+# additionalOsCapabilities ["ALL"] so lambox-init's root can fence sessions. Built by
+# LAMBOX_INIT_VARIANT=agent build-init.sh. Never shipped.
 FROM public.ecr.aws/lambda/microvms:al2023-minimal
 
 RUN dnf install -y nodejs22 nodejs22-npm git iproute util-linux shadow-utils procps-ng \
@@ -21,11 +21,11 @@ RUN curl -fsSL https://cli.kiro.dev/install -o /tmp/kiro-install.sh \
     && kiro-cli --version
 RUN useradd -m -u 1000 agent
 
-COPY broker-shim.mjs /opt/lmv/broker-shim.mjs
-COPY lmv-init /usr/local/bin/lmv-init
-COPY lmv-probe /usr/local/bin/lmv-probe
+COPY broker-shim.mjs /opt/lambox/broker-shim.mjs
+COPY lambox-init /usr/local/bin/lambox-init
+COPY lambox-probe /usr/local/bin/lambox-probe
 
-ENV LMV_INIT_APP_HOOK_PORT=9101
+ENV LAMBOX_INIT_APP_HOOK_PORT=9101
 
-ENTRYPOINT ["/usr/local/bin/lmv-init", "--"]
-CMD ["/usr/local/bin/lmv-probe", "--port", "9101"]
+ENTRYPOINT ["/usr/local/bin/lambox-init", "--"]
+CMD ["/usr/local/bin/lambox-probe", "--port", "9101"]

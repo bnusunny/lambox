@@ -1,0 +1,38 @@
+[package]
+name = "lambox-init"
+description = "The in-guest daemon: container entrypoint, app supervisor and control API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+name = "lambox_init"
+path = "src/lib.rs"
+
+[[bin]]
+name = "lambox-init"
+path = "src/main.rs"
+
+[dependencies]
+aws-config.workspace = true
+aws-sdk-lambda.workspace = true
+aws-sdk-sts.workspace = true
+axum.workspace = true
+bytes = "1"
+futures-util.workspace = true
+lambox-proto.workspace = true
+lambox-bpf = { path = "../lambox-bpf" }
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio-tungstenite = "0.29"
+
+[lints]
+workspace = true

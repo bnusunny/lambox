@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# End-to-end check of the lmv CLI against a real MicroVM. Costs money: one 512 MiB VM for a
-# few minutes. Needs AWS credentials for the account and an image built on lmv-init (for
-# example the smoke image from image/probe/build-init.sh, whose app is lmv-probe on 9101).
+# End-to-end check of the lbx CLI against a real MicroVM. Costs money: one 512 MiB VM for a
+# few minutes. Needs AWS credentials for the account and an image built on lambox-init (for
+# example the smoke image from image/probe/build-init.sh, whose app is lambox-probe on 9101).
 #
-#   tools/e2e/cli-e2e.sh <image-name> [lmv-binary]
+#   tools/e2e/cli-e2e.sh <image-name> [lbx-binary]
 #
 # Prints one line per check and exits non-zero if any fails. The VM is terminated at the end,
 # also on failure.
 set -uo pipefail
 
-image=${1:?usage: cli-e2e.sh <image-name> [lmv-binary]}
-lmv=${2:-target/release/lmv}
+image=${1:?usage: cli-e2e.sh <image-name> [lbx-binary]}
+lbx=${2:-target/release/lbx}
 work=$(mktemp -d)
 failures=0
 id=""
@@ -25,45 +25,45 @@ cleanup() {
   [ -n "${pf_pid:-}" ] && kill "$pf_pid" 2>/dev/null
   [ -n "${pf2_pid:-}" ] && kill "$pf2_pid" 2>/dev/null
   [ -n "${exec_pid:-}" ] && kill "$exec_pid" 2>/dev/null
-  if [ -n "$id" ]; then "$lmv" terminate "$id" >/dev/null 2>&1 || true; fi
+  if [ -n "$id" ]; then "$lbx" terminate "$id" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 
 started=$(date +%s)
-id=$("$lmv" run "$image" 2>"$work/run.err")
+id=$("$lbx" run "$image" 2>"$work/run.err")
 echo "run: ${id:-none} in $(($(date +%s) - started)) s ($(tail -1 "$work/run.err"))"
 [ -n "$id" ] || { cat "$work/run.err"; exit 1; }
 
-check "get reports RUNNING" sh -c "'$lmv' get '$id' | grep -q RUNNING"
-check "health lists exec fs tcp" sh -c "'$lmv' health '$id' | grep -q 'features exec,fs,tcp'"
+check "get reports RUNNING" sh -c "'$lbx' get '$id' | grep -q RUNNING"
+check "health lists exec fs tcp" sh -c "'$lbx' health '$id' | grep -q 'features exec,fs,tcp'"
 
-out=$("$lmv" exec "$id" -- uname -m)
+out=$("$lbx" exec "$id" -- uname -m)
 check "exec prints the guest architecture" test "$out" = aarch64
-"$lmv" exec "$id" -- /bin/sh -c 'echo to-stderr >&2; exit 7' 2>"$work/err.txt"
+"$lbx" exec "$id" -- /bin/sh -c 'echo to-stderr >&2; exit 7' 2>"$work/err.txt"
 status=$?
 check "exec exits with the remote status" test "$status" = 7
 check "exec keeps stderr separate" grep -q to-stderr "$work/err.txt"
-out=$(printf 'piped input' | "$lmv" exec -i "$id" -- cat)
+out=$(printf 'piped input' | "$lbx" exec -i "$id" -- cat)
 check "exec -i forwards stdin" test "$out" = "piped input"
-out=$("$lmv" exec "$id" -e GREETING=hello -- /bin/sh -c 'echo "$GREETING"')
+out=$("$lbx" exec "$id" -e GREETING=hello -- /bin/sh -c 'echo "$GREETING"')
 check "exec -e sets the environment" test "$out" = hello
-"$lmv" exec "$id" --timeout 1 -- sleep 30
+"$lbx" exec "$id" --timeout 1 -- sleep 30
 check "exec --timeout exits 124" test $? = 124
 
 mkdir -p "$work/tree/src/deep"
 echo readme >"$work/tree/README"
 head -c 1048576 /dev/urandom >"$work/tree/src/deep/blob.bin"
 ln -s src/deep/blob.bin "$work/tree/link"
-"$lmv" cp "$work/tree" "$id:/workspace" 2>"$work/cp-up.err"
+"$lbx" cp "$work/tree" "$id:/workspace" 2>"$work/cp-up.err"
 check "cp uploads a tree" grep -q "members into /workspace" "$work/cp-up.err"
-out=$("$lmv" exec "$id" -- /bin/sh -c 'readlink /workspace/link; wc -c </workspace/src/deep/blob.bin')
+out=$("$lbx" exec "$id" -- /bin/sh -c 'readlink /workspace/link; wc -c </workspace/src/deep/blob.bin')
 check "the tree is in the VM" test "$out" = "$(printf 'src/deep/blob.bin\n1048576')"
-"$lmv" cp "$id:/workspace" "$work/back" 2>"$work/cp-down.err"
+"$lbx" cp "$id:/workspace" "$work/back" 2>"$work/cp-down.err"
 check "cp downloads it identically" diff -r "$work/tree" "$work/back"
 echo "cp: $(tail -1 "$work/cp-up.err") / $(tail -1 "$work/cp-down.err")"
 
-"$lmv" port-forward "$id" 0:9101 2>"$work/pf.err" &
+"$lbx" port-forward "$id" 0:9101 2>"$work/pf.err" &
 pf_pid=$!
 for _ in $(seq 1 50); do grep -q Forwarding "$work/pf.err" && break; sleep 0.2; done
 local_addr=$(sed -n 's/^Forwarding \([0-9.:]*\) .*/\1/p' "$work/pf.err")
@@ -74,10 +74,10 @@ kill "$pf_pid" 2>/dev/null
 pf_pid=""
 
 # An exec that outlives a suspend and resume: its output arrives complete.
-"$lmv" exec "$id" -- /bin/sh -c 'i=1; while [ $i -le 30 ]; do echo $i; i=$((i+1)); sleep 1; done' >"$work/long.out" 2>"$work/long.err" &
+"$lbx" exec "$id" -- /bin/sh -c 'i=1; while [ $i -le 30 ]; do echo $i; i=$((i+1)); sleep 1; done' >"$work/long.out" 2>"$work/long.err" &
 exec_pid=$!
 sleep 6
-"$lmv" suspend "$id" --wait && "$lmv" resume "$id" --wait
+"$lbx" suspend "$id" --wait && "$lbx" resume "$id" --wait
 wait "$exec_pid"
 status=$?
 exec_pid=""
@@ -87,11 +87,11 @@ echo "long exec: $(cat "$work/long.err")"
 
 # The daemon serves no unprivileged process in the guest. A second probe runs as nobody on
 # 9200 and calls the daemon from inside; the app (root, on 9101) makes the same call.
-"$lmv" exec "$id" --user nobody -- /usr/local/bin/lmv-probe --port 9200 >/dev/null 2>&1 &
+"$lbx" exec "$id" --user nobody -- /usr/local/bin/lambox-probe --port 9200 >/dev/null 2>&1 &
 exec_pid=$!
-"$lmv" port-forward "$id" 0:9200 2>"$work/pf2.err" &
+"$lbx" port-forward "$id" 0:9200 2>"$work/pf2.err" &
 pf_pid=$!
-"$lmv" port-forward "$id" 0:9101 2>"$work/pf3.err" &
+"$lbx" port-forward "$id" 0:9101 2>"$work/pf3.err" &
 pf2_pid=$!
 for _ in $(seq 1 50); do grep -q Forwarding "$work/pf2.err" && grep -q Forwarding "$work/pf3.err" && break; sleep 0.2; done
 nobody_addr=$(sed -n 's/^Forwarding \([0-9.:]*\) .*/\1/p' "$work/pf2.err")
@@ -111,11 +111,11 @@ pf2_pid=""
 kill "$exec_pid" 2>/dev/null
 exec_pid=""
 
-"$lmv" terminate "$id"
-check "terminate ends the VM" sh -c "sleep 3; '$lmv' get '$id' | grep -Eq 'TERMINAT'"
+"$lbx" terminate "$id"
+check "terminate ends the VM" sh -c "sleep 3; '$lbx' get '$id' | grep -Eq 'TERMINAT'"
 id=""
 
-# A VM started without lmv (the AWS CLI, no run hook payload) is just as usable.
+# A VM started without lbx (the AWS CLI, no run hook payload) is just as usable.
 region=${AWS_REGION:-us-west-2}
 account=$(aws sts get-caller-identity --query Account --output text)
 other=$(aws lambda-microvms run-microvm --region "$region" \
@@ -123,11 +123,11 @@ other=$(aws lambda-microvms run-microvm --region "$region" \
   --ingress-network-connectors "arn:aws:lambda:$region:aws:network-connector:aws-network-connector:HTTP_INGRESS" \
   --maximum-duration-in-seconds 600 --query microvmId --output text)
 id=$other
-# RUNNING is the platform's state; lmv-init may still be starting, so wait for its health.
-for _ in $(seq 1 90); do "$lmv" health "$id" >/dev/null 2>&1 && break; sleep 1; done
-out=$("$lmv" exec "$id" -- echo started-elsewhere 2>&1)
-check "lmv exec works on a VM the AWS CLI started" test "$out" = started-elsewhere
-"$lmv" terminate "$id"
+# RUNNING is the platform's state; lambox-init may still be starting, so wait for its health.
+for _ in $(seq 1 90); do "$lbx" health "$id" >/dev/null 2>&1 && break; sleep 1; done
+out=$("$lbx" exec "$id" -- echo started-elsewhere 2>&1)
+check "lbx exec works on a VM the AWS CLI started" test "$out" = started-elsewhere
+"$lbx" terminate "$id"
 id=""
 echo "failures: $failures"
 exit "$failures"

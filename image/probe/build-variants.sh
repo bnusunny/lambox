@@ -13,14 +13,14 @@ for dockerfile in "$here"/variants/Dockerfile.*; do
   for pair in arm64:aarch64-unknown-linux-musl x86_64:x86_64-unknown-linux-musl; do
     arch=${pair%%:*}
     target=${pair##*:}
-    binary="$root/target/$target/release/lmv-probe"
+    binary="$root/target/$target/release/lambox-probe"
     [ -f "$binary" ] || { echo "error: $binary is missing, run build.sh first" >&2; exit 1; }
     stage=$(mktemp -d)
     cp "$dockerfile" "$stage/Dockerfile"
-    cp "$binary" "$stage/lmv-probe"
-    chmod 755 "$stage/lmv-probe"
+    cp "$binary" "$stage/lambox-probe"
+    chmod 755 "$stage/lambox-probe"
     rm -f "$here/dist/$variant-$arch.zip"
-    (cd "$stage" && zip -q -X "$here/dist/$variant-$arch.zip" Dockerfile lmv-probe)
+    (cd "$stage" && zip -q -X "$here/dist/$variant-$arch.zip" Dockerfile lambox-probe)
     rm -rf "$stage"
     echo "built $here/dist/$variant-$arch.zip"
   done

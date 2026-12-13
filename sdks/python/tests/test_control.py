@@ -4,9 +4,9 @@ import asyncio
 
 import pytest
 
-from lambda_microvms import Microvms
-from lambda_microvms.aio import AsyncMicrovms
-from lambda_microvms.errors import InvalidError
+from lambox import Microvms
+from lambox.aio import AsyncMicrovms
+from lambox.errors import InvalidError
 
 ARN = "arn:aws:lambda:us-west-2:1:microvm-image:"
 

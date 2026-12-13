@@ -25,7 +25,7 @@ import time
 
 import boto3
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 MD = "http://169.254.169.254"
 TOKEN = f"t=$(curl -s -m 3 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 300' {MD}/latest/api/token)"
@@ -68,8 +68,8 @@ def sh(d: Daemon, cmd: str, user: str | None = None, label: str = "") -> str:
 
 
 def marker(d: Daemon, name: str) -> str:
-    """Write a line to lmv-init's stdout, which the platform ships as runtime logs."""
-    text = f"lmv-role-probe-{name}-{os.urandom(4).hex()}"
+    """Write a line to lambox-init's stdout, which the platform ships as runtime logs."""
+    text = f"lambox-role-probe-{name}-{os.urandom(4).hex()}"
     sh(d, f"echo {text} > /proc/1/fd/1", label=f"log marker {name}")
     return text
 
@@ -97,7 +97,7 @@ def main() -> int:
         sh(d, "/opt/role/whoami", label="root: GetCallerIdentity with them")
         sh(d, "/opt/role/creds", user="nobody", label="nobody, no fence")
         sh(d, "tr '\\0' '\\n' </proc/1/environ | sed 's/=.*//' | grep -i -E 'aws|cred' || echo none",
-           label="lmv-init environment: credential-like names (values hidden)")
+           label="lambox-init environment: credential-like names (values hidden)")
 
         print("\n## 5. IPv6 metadata address")
         sh(d, "curl -s -m 3 -o /dev/null -w '%{http_code}' -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "
@@ -108,16 +108,16 @@ def main() -> int:
         markers.append(marker(d, "nofence"))
 
         print("\n## 3. fences with real credentials")
-        sh(d, "nft add table ip lmvfence && nft add chain ip lmvfence out '{ type filter hook output priority 0; policy accept; }' "
-              "&& nft add rule ip lmvfence out ip daddr 169.254.169.254 meta skuid != 0 counter drop && echo NFT=ok",
+        sh(d, "nft add table ip lamboxfence && nft add chain ip lamboxfence out '{ type filter hook output priority 0; policy accept; }' "
+              "&& nft add rule ip lamboxfence out ip daddr 169.254.169.254 meta skuid != 0 counter drop && echo NFT=ok",
            label="nft fence on")
         sh(d, "/opt/role/creds", label="root, nft fence on")
         sh(d, "/opt/role/creds", user="nobody", label="nobody, nft fence on")
         markers.append(marker(d, "nft"))
-        sh(d, "mkdir -p /sys/fs/cgroup/lmvfence && bpf-fence attach /sys/fs/cgroup/lmvfence", label="BPF fence on a child cgroup")
-        sh(d, "sh -c 'echo $$ > /sys/fs/cgroup/lmvfence/cgroup.procs && exec /opt/role/creds'",
+        sh(d, "mkdir -p /sys/fs/cgroup/lamboxfence && bpf-fence attach /sys/fs/cgroup/lamboxfence", label="BPF fence on a child cgroup")
+        sh(d, "sh -c 'echo $$ > /sys/fs/cgroup/lamboxfence/cgroup.procs && exec /opt/role/creds'",
            label="root inside the fenced cgroup")
-        sh(d, "nft delete table ip lmvfence && ip route add prohibit 169.254.169.254/32 table 100 && "
+        sh(d, "nft delete table ip lamboxfence && ip route add prohibit 169.254.169.254/32 table 100 && "
               "ip rule add pref 100 uidrange 1-4294967294 lookup 100 && echo ROUTE=ok",
            label="swap nft for the routing fence")
         sh(d, "/opt/role/creds", user="nobody", label="nobody, routing fence on")

@@ -10,13 +10,13 @@ PYTHON ?= python3
 PY_PINS ?=
 COVERAGE_MIN ?= 94
 # Crates that never ship: their tests run, but their lines do not count.
-RUST_COVERAGE_IGNORE := (crates/lmv-probe|crates/lmv-testkit|xtask)/
+RUST_COVERAGE_IGNORE := (crates/lambox-probe|crates/lambox-testkit|xtask)/
 
 PY_VENV := sdks/python/.venv
 PROBE_VENV := tools/probe-driver/.venv
 
 .DEFAULT_GOAL := help
-.PHONY: help pr check fmt lint test generated lmv-init python node probe \
+.PHONY: help pr check fmt lint test generated lambox-init python node probe \
 	coverage coverage-rust coverage-python coverage-node docs
 
 help: ## List the targets
@@ -40,19 +40,19 @@ generated: ## Fail when a generated file differs from its source
 	cargo xtask types --check
 	$(PYTHON) docs/book/cli_reference.py --check
 
-# The SDK tests run against a real lmv-init.
-lmv-init:
-	cargo build -p lmv-init
+# The SDK tests run against a real lambox-init.
+lambox-init:
+	cargo build -p lambox-init
 
 $(PY_VENV)/.installed: sdks/python/pyproject.toml
 	$(PYTHON) -m venv $(PY_VENV)
 	$(PY_VENV)/bin/pip install -q -e 'sdks/python[test]' $(PY_PINS)
 	@touch $@
 
-python: lmv-init $(PY_VENV)/.installed ## The Python SDK's tests
+python: lambox-init $(PY_VENV)/.installed ## The Python SDK's tests
 	cd sdks/python && .venv/bin/python -m pytest -q -W error::DeprecationWarning
 
-node: lmv-init ## The Node.js SDK's tests
+node: lambox-init ## The Node.js SDK's tests
 	cd sdks/node && npm ci && npm test
 
 $(PROBE_VENV)/.installed: tools/probe-driver/pyproject.toml
@@ -60,8 +60,8 @@ $(PROBE_VENV)/.installed: tools/probe-driver/pyproject.toml
 	$(PROBE_VENV)/bin/pip install -q -e 'tools/probe-driver[test]'
 	@touch $@
 
-probe: $(PROBE_VENV)/.installed ## The probe driver's tests, against lmv-probe
-	cargo build -p lmv-probe
+probe: $(PROBE_VENV)/.installed ## The probe driver's tests, against lambox-probe
+	cargo build -p lambox-probe
 	cd tools/probe-driver && .venv/bin/python -m pytest -q
 
 coverage: coverage-rust coverage-python coverage-node ## Line coverage of each part; fails under COVERAGE_MIN (94%)
@@ -70,11 +70,11 @@ coverage-rust: ## Rust workspace coverage (needs cargo-llvm-cov and llvm-tools-p
 	cargo llvm-cov --workspace --summary-only \
 		--ignore-filename-regex '$(RUST_COVERAGE_IGNORE)' --fail-under-lines $(COVERAGE_MIN)
 
-coverage-python: lmv-init $(PY_VENV)/.installed ## Python SDK coverage
-	cd sdks/python && .venv/bin/python -m pytest -q --cov=lambda_microvms \
+coverage-python: lambox-init $(PY_VENV)/.installed ## Python SDK coverage
+	cd sdks/python && .venv/bin/python -m pytest -q --cov=lambox \
 		--cov-report=term-missing --cov-fail-under=$(COVERAGE_MIN)
 
-coverage-node: lmv-init ## Node.js SDK coverage
+coverage-node: lambox-init ## Node.js SDK coverage
 	cd sdks/node && npm ci && npx tsc -p . && node --test --test-concurrency=1 \
 		--experimental-test-coverage --test-coverage-include='dist/src/**' \
 		--test-coverage-lines=$(COVERAGE_MIN) 'dist/test/*.test.js'

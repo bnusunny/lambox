@@ -3,8 +3,8 @@ brokered credentials: AWS (Bedrock, through the session role) and git (a GitHub 
 only). Image: image/probe/variants/agent with `ALL` (lmv-broker-git-arm64); execution role
 lmv-probe-exec-role; session role lmv-probe-session-role; vendor lmv-probe-github-vendor.
 
-The task: clone the private bnusunny/lmv, run the Node.js SDK's tests with none skipped (the
-daemon tests need an lmv-init binary, which the agent has to find), and report the counts.
+The task: clone the private bnusunny/lambox, run the Node.js SDK's tests with none skipped (the
+daemon tests need an lambox-init binary, which the agent has to find), and report the counts.
 Nothing is pushed. Prints the agent's answer, turns, time and Bedrock cost at list price.
 
 Costs money: one 512 MiB VM for up to 15 minutes, plus Bedrock calls (well under $1).
@@ -20,7 +20,7 @@ import json
 import re
 import time
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 ACCOUNT = "048972532408"
 EXEC_ROLE = f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-exec-role"
@@ -38,8 +38,8 @@ ENV = {
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
     "DISABLE_AUTOUPDATER": "1",
 }
-TASK = ("Clone https://github.com/bnusunny/lmv into ./lmv (git is already set up to authenticate). "
-        "Run the Node.js SDK's test suite in lmv/sdks/node with no tests skipped: if tests are skipped, "
+TASK = ("Clone https://github.com/bnusunny/lambox into ./lambox (git is already set up to authenticate). "
+        "Run the Node.js SDK's test suite in lambox/sdks/node with no tests skipped: if tests are skipped, "
         "read why and fix the environment (do not change any file in the repository). "
         "When done, reply with exactly one line: tests=<n> pass=<n> fail=<n> skipped=<n> "
         "followed by one sentence saying what you had to set up.")
@@ -70,7 +70,7 @@ def main() -> int:
     try:
         d = vms.daemon(vm.microvm_id)
         s = d.session_put("s-claude", "agent", aws_role_arn=SESSION_ROLE, aws_policy=BEDROCK_ONLY,
-                          git=[{"host": "github.com", "repositories": ["bnusunny/lmv"],
+                          git=[{"host": "github.com", "repositories": ["bnusunny/lambox"],
                                 "permissions": {"contents": "read"}, "vendor": VENDOR}])
         check("the session has Bedrock through the session role and git through the vendor",
               s.aws_role_arn == SESSION_ROLE and s.git_hosts == ["github.com"], repr(s))
@@ -97,10 +97,10 @@ def main() -> int:
             tests, passed, failed, skipped = map(int, m.groups())
             check("every test passed and none was skipped", tests == passed and tests > 0 and failed == 0 and skipped == 0,
                   m.group(0))
-        cloned = sh(d, "git -C /home/agent/work/lmv log -1 --format='%h %s' 2>&1")
+        cloned = sh(d, "git -C /home/agent/work/lambox log -1 --format='%h %s' 2>&1")
         print(f"      clone: {cloned}")
         check("the clone of the private repository is there", not cloned.startswith("fatal"), cloned)
-        clean = sh(d, "git -C /home/agent/work/lmv status --porcelain --untracked-files=no | wc -l")
+        clean = sh(d, "git -C /home/agent/work/lambox status --porcelain --untracked-files=no | wc -l")
         check("it changed no tracked file", clean == "0", clean)
     finally:
         vms.terminate(vm.microvm_id)

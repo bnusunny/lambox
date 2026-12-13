@@ -64,7 +64,7 @@ jobs:
 
   # Line coverage of the code that ships, at least 94% for each of the Rust workspace, the
   # Python SDK and the Node.js SDK; any one under fails the job. The Rust figure leaves out
-  # crates that never ship (lmv-probe, lmv-testkit, xtask), whose tests still run.
+  # crates that never ship (lambox-probe, lambox-testkit, xtask), whose tests still run.
   coverage:
     runs-on: ubuntu-latest
     steps:

@@ -1,5 +1,5 @@
 """The Python SDK (sdks/python) end to end against a real MicroVM. Costs money: one 512 MiB VM for
-a few minutes. The image must run lmv-init with lmv-probe as the app on 9101, like the images
+a few minutes. The image must run lambox-init with lambox-probe as the app on 9101, like the images
 from image/probe/build-init.sh.
 
     sdks/python/.venv/bin/python tools/e2e/python_sdk_e2e.py <image> [--region R] [--profile P]
@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.request
 
-from lambda_microvms import ApiError, Microvms, Stdout, types
+from lambox import ApiError, Microvms, Stdout, types
 
 failures = 0
 

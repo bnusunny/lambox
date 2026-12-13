@@ -41,7 +41,7 @@ jobs:
         env:
           RELEASES: ${{ steps.release-plz.outputs.releases }}
         run: |
-          tag=$(jq -r '[.[] | select(.package_name == "lmv") | .tag] | first // empty' <<< "${RELEASES:-[]}")
+          tag=$(jq -r '[.[] | select(.package_name == "lbx") | .tag] | first // empty' <<< "${RELEASES:-[]}")
           echo "released: ${tag:-nothing}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 

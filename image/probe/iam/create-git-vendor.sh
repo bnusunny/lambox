@@ -8,7 +8,7 @@ role=lmv-probe-git-vendor-role
 fn=lmv-probe-git-vendor
 arn=$(aws iam create-role --role-name "$role" \
   --assume-role-policy-document "file://$here/git-vendor-trust.json" \
-  --description "Role of lmv's stub git token vendor (test only)" \
+  --description "Role of lambox's stub git token vendor (test only)" \
   --query Role.Arn --output text)
 aws iam attach-role-policy --role-name "$role" \
   --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
@@ -18,8 +18,8 @@ trap 'rm -rf "$tmp"' EXIT
 sleep 10 # a new role takes a moment to be assumable by Lambda
 aws lambda create-function --function-name "$fn" --runtime python3.13 --architectures arm64 \
   --role "$arn" --handler handler.handler --zip-file "fileb://$tmp/vendor.zip" \
-  --timeout 10 --environment 'Variables={LMV_STUB_TTL=420}' \
-  --description "Stub git token vendor for lmv's credential broker probe (test only)" \
+  --timeout 10 --environment 'Variables={LAMBOX_STUB_TTL=420}' \
+  --description "Stub git token vendor for lambox's credential broker probe (test only)" \
   --query FunctionArn --output text
 aws iam put-role-policy --role-name lmv-probe-exec-role --policy-name lmv-probe-git-vendor \
   --policy-document "file://$here/exec-role-git-vendor-policy.json"

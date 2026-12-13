@@ -1,7 +1,7 @@
 """AwsTarget against a stand-in client. These tests check our own call shapes and refresh
 logic only. They say nothing about the real service."""
 
-from lmv_probe_driver.target import AwsTarget
+from lambox_probe_driver.target import AwsTarget
 
 
 class FakeClient:

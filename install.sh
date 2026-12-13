@@ -1,20 +1,20 @@
 #!/bin/sh
-# Installs the lmv CLI from its GitHub release:
+# Installs the lbx CLI from its GitHub release:
 #
-#   curl -sSfL https://github.com/bnusunny/lmv/releases/latest/download/install.sh | sh
+#   curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh
 #
 # Settings, all optional:
-#   LMV_VERSION      a release tag, for example v0.1.0 (default: the latest release)
-#   LMV_INSTALL_DIR  where lmv goes (default: $HOME/.local/bin)
-#   LMV_BASE_URL     where the release files are (default: the GitHub release)
+#   LAMBOX_VERSION      a release tag, for example v0.1.0 (default: the latest release)
+#   LAMBOX_INSTALL_DIR  where lbx goes (default: $HOME/.local/bin)
+#   LAMBOX_BASE_URL     where the release files are (default: the GitHub release)
 #
 # It downloads the archive for this OS and CPU, checks it against the release's SHA256SUMS,
-# and installs the binary. It needs no root and changes nothing outside LMV_INSTALL_DIR.
+# and installs the binary. It needs no root and changes nothing outside LAMBOX_INSTALL_DIR.
 set -eu
 
-repo=bnusunny/lmv
+repo=bnusunny/lambox
 
-say() { printf 'lmv-install: %s\n' "$*" >&2; }
+say() { printf 'lambox-install: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
 
 case "$(uname -s)" in
@@ -36,20 +36,20 @@ fi
 target="$arch-$os"
 
 if [ "$os" = pc-windows-msvc ]; then
-  archive="lmv-$target.zip" exe=lmv.exe
+  archive="lbx-$target.zip" exe=lbx.exe
 else
-  archive="lmv-$target.tar.gz" exe=lmv
+  archive="lbx-$target.tar.gz" exe=lbx
 fi
 
-version="${LMV_VERSION:-latest}"
-if [ -n "${LMV_BASE_URL:-}" ]; then
-  base="$LMV_BASE_URL"
+version="${LAMBOX_VERSION:-latest}"
+if [ -n "${LAMBOX_BASE_URL:-}" ]; then
+  base="$LAMBOX_BASE_URL"
 elif [ "$version" = latest ]; then
   base="https://github.com/$repo/releases/latest/download"
 else
   base="https://github.com/$repo/releases/download/$version"
 fi
-dir="${LMV_INSTALL_DIR:-$HOME/.local/bin}"
+dir="${LAMBOX_INSTALL_DIR:-$HOME/.local/bin}"
 
 fetch() {
   if command -v curl > /dev/null 2>&1; then
@@ -88,12 +88,12 @@ case "$archive" in
 esac
 
 mkdir -p "$dir"
-# Replace the binary in one step, so a running lmv is never half-written.
+# Replace the binary in one step, so a running lbx is never half-written.
 cp "$tmp/$exe" "$dir/.$exe.new"
 chmod 755 "$dir/.$exe.new"
 mv -f "$dir/.$exe.new" "$dir/$exe"
 
-say "installed $("$dir/$exe" --version 2>/dev/null || echo lmv) to $dir/$exe"
+say "installed $("$dir/$exe" --version 2>/dev/null || echo lbx) to $dir/$exe"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) say "$dir is not on your PATH; add it, for example: export PATH=\"$dir:\$PATH\"" ;;

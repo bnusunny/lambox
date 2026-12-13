@@ -5,7 +5,7 @@
 #
 # Only jobs in the repository's aws-e2e environment can assume it (the trust policy matches
 # the token's sub claim, which names the owner and repository by their immutable ids:
-# gh api repos/bnusunny/lmv/actions/oidc/customization/sub), and that environment
+# gh api repos/bnusunny/lambox/actions/oidc/customization/sub), and that environment
 # deploys from protected branches only, so a
 # pull request from a fork never gets these credentials. The permissions cover the test
 # images (lmv-ci-*, lmv-image-probe*), VMs started from them, passing the probe build role,
@@ -18,7 +18,7 @@ role=lmv-ci-e2e
 aws iam create-role --role-name "$role" \
   --assume-role-policy-document "file://$here/ci-e2e-trust.json" \
   --max-session-duration 3600 \
-  --description "GitHub Actions end-to-end tests for bnusunny/lmv (test only)" \
+  --description "GitHub Actions end-to-end tests for bnusunny/lambox (test only)" \
   --query Role.Arn --output text
 aws iam put-role-policy --role-name "$role" --policy-name lmv-ci-e2e \
   --policy-document "file://$here/ci-e2e-policy.json"

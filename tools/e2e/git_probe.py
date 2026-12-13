@@ -27,7 +27,7 @@ import time
 
 import boto3
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 ACCOUNT = "048972532408"
 EXEC_ROLE = f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-exec-role"
@@ -77,17 +77,17 @@ def main() -> int:
         d.session_put("s-denied", "agent", git=[{"host": "github.com", "repositories": ["org/denied"], "vendor": VENDOR}])
         d.session_put("s-plain", "agent")
 
-        names = sh(d, "env | sed 's/=.*//' | grep -E '^(AWS_|LMV_CREDS|GIT_CONFIG)' | sort | tr '\\n' ' '", session="s-git")
+        names = sh(d, "env | sed 's/=.*//' | grep -E '^(AWS_|LAMBOX_CREDS|GIT_CONFIG)' | sort | tr '\\n' ' '", session="s-git")
         check("the session's environment has the broker and git config, and no AWS endpoint",
               names.split() == ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_KEY_2",
                                 "GIT_CONFIG_VALUE_0", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_VALUE_2",
-                                "LMV_CREDS_TOKEN_FILE", "LMV_CREDS_URL"], names)
+                                "LAMBOX_CREDS_TOKEN_FILE", "LAMBOX_CREDS_URL"], names)
         helpers = sh(d, "git config --show-origin --get-all credential.https://github.com.helper | cat -A", session="s-git")
-        check("git sees the reset and then lmv-init as the only helper for github.com",
-              helpers.splitlines() == ["command line:^I$", "command line:^I/usr/local/bin/lmv-init git-credential$"], helpers)
-        perms = sh(d, "stat -c '%a %U' /run/lmv/sessions/s-git.token")
+        check("git sees the reset and then lambox-init as the only helper for github.com",
+              helpers.splitlines() == ["command line:^I$", "command line:^I/usr/local/bin/lambox-init git-credential$"], helpers)
+        perms = sh(d, "stat -c '%a %U' /run/lambox/sessions/s-git.token")
         check("the token file is the session user's alone", perms == "400 agent", perms)
-        plain = sh(d, "env | grep -c -E '^(LMV_CREDS|GIT_CONFIG)'; true", session="s-plain")
+        plain = sh(d, "env | grep -c -E '^(LAMBOX_CREDS|GIT_CONFIG)'; true", session="s-plain")
         check("a session without git gets none of it", plain == "0", plain)
 
         first = fill(d, "s-git", "org/app.git")
@@ -105,7 +105,7 @@ def main() -> int:
         denied = fill(d, "s-denied", "org/denied.git")
         check("the vendor's refusal reaches git", "password=" not in denied and "stub vendor refuses" in denied, denied)
         gitlab = fill(d, "s-git", "org/app.git", host="gitlab.com")
-        check("another host has no helper", "password=" not in gitlab and "lmv-init" not in gitlab, gitlab)
+        check("another host has no helper", "password=" not in gitlab and "lambox-init" not in gitlab, gitlab)
         lib = fill(d, "s-other", "org/lib.git")
         check("another session gets its own token for its own repository",
               password(lib).startswith("stub_") and password(lib) != password(first), lib)
@@ -117,8 +117,8 @@ def main() -> int:
               "Authorization: Basic <redacted>" in wire and "fatal" in wire, wire)
 
         helper = ("printf 'protocol=https\\nhost=github.com\\npath=org/app.git\\n\\n' | "
-                  "LMV_CREDS_URL=http://127.0.0.1:9180 LMV_CREDS_TOKEN_FILE=/run/lmv/sessions/s-git.token "
-                  "/usr/local/bin/lmv-init git-credential get 2>&1; echo exit=$?")
+                  "LAMBOX_CREDS_URL=http://127.0.0.1:9180 LAMBOX_CREDS_TOKEN_FILE=/run/lambox/sessions/s-git.token "
+                  "/usr/local/bin/lambox-init git-credential get 2>&1; echo exit=$?")
         copied = sh(d, helper, session="s-other")
         check("s-git's token from another session of the same user is refused",
               "403" in copied and "not the session's cgroup" in copied and "password=" not in copied, copied)

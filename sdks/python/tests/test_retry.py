@@ -10,10 +10,10 @@ import time
 
 import pytest
 
-from lambda_microvms import daemon as daemon_mod
-from lambda_microvms.aio import AsyncDaemon
-from lambda_microvms.daemon import Daemon
-from lambda_microvms.errors import ApiError, HttpError, TransportError
+from lambox import daemon as daemon_mod
+from lambox.aio import AsyncDaemon
+from lambox.daemon import Daemon
+from lambox.errors import ApiError, HttpError, TransportError
 
 HEALTHY = b'{"proto":1,"daemon":"0.0.1","state":"ready"}'
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"

@@ -1,7 +1,7 @@
 """The helpers of lifecycle.py that need no AWS. The experiments themselves run against the
 service and are not tested here."""
 
-from lmv_probe_driver import lifecycle
+from lambox_probe_driver import lifecycle
 
 
 class FakeClient:

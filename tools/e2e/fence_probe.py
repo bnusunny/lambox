@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import time
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 # One line: who ran it, its cgroup, then the metadata service (token PUT exit code; GET status and
 # exit code), the same through ::ffff:169.254.169.254, and the public Lambda endpoint. curl exit 7 is
@@ -77,24 +77,24 @@ def main() -> int:
         sh(d, "/opt/fence/mdcheck", label="baseline, no fence")
 
         print("\n## A. nftables, ip family, meta skuid, drop")
-        out = sh(d, "nft add table ip lmvfence && "
-                    "nft add chain ip lmvfence out '{ type filter hook output priority 0; policy accept; }' && "
-                    f"nft add rule ip lmvfence out {NFT_RULE.format(counter='counter')} && echo NFT=ok",
+        out = sh(d, "nft add table ip lamboxfence && "
+                    "nft add chain ip lamboxfence out '{ type filter hook output priority 0; policy accept; }' && "
+                    f"nft add rule ip lamboxfence out {NFT_RULE.format(counter='counter')} && echo NFT=ok",
                  label="add the rule, with a counter")
         if "NFT=ok" not in out:
-            out = sh(d, f"nft add rule ip lmvfence out {NFT_RULE.format(counter='')} && echo NFT=ok",
+            out = sh(d, f"nft add rule ip lamboxfence out {NFT_RULE.format(counter='')} && echo NFT=ok",
                      label="add the rule, without a counter")
-        sh(d, "nft list table ip lmvfence", label="the table")
+        sh(d, "nft list table ip lamboxfence", label="the table")
         sh(d, "/opt/fence/mdcheck", label="root, nft fence on")
         sh(d, "/opt/fence/mdcheck", user="nobody", label="nobody, nft fence on")
-        sh(d, "nft flush ruleset; echo nft-flush-exit=$?; nft delete table ip lmvfence; echo nft-delete-exit=$?",
+        sh(d, "nft flush ruleset; echo nft-flush-exit=$?; nft delete table ip lamboxfence; echo nft-delete-exit=$?",
            user="nobody", label="nobody tries to remove it")
-        sh(d, "nft list table ip lmvfence | grep -c drop", label="rule still there (drop count)")
-        sh(d, "nft delete table ip lmvfence && echo removed", label="remove it before testing BPF")
+        sh(d, "nft list table ip lamboxfence | grep -c drop", label="rule still there (drop count)")
+        sh(d, "nft delete table ip lamboxfence && echo removed", label="remove it before testing BPF")
 
         print("\n## B. cgroup BPF")
         sh(d, "bpf-fence uidtest", label="is bpf_get_current_uid_gid allowed in cgroup/connect4")
-        cg = "/sys/fs/cgroup/lmvfence"
+        cg = "/sys/fs/cgroup/lamboxfence"
         sh(d, f"mkdir -p {cg} && bpf-fence attach {cg} && bpf-fence query {cg}", label=f"attach to {cg}")
         checks(d, cg, "BPF fence on")
         sh(d, f"/opt/fence/incg {cg} {NOBODY} sh -c 'echo $$ > /sys/fs/cgroup/cgroup.procs; echo escape-exit=$?; "
@@ -104,9 +104,9 @@ def main() -> int:
         sh(d, f"bpf-fence query {cg}", label="programs still attached")
 
         print("\n## C. both fences across suspend and resume")
-        sh(d, "nft add table ip lmvfence && "
-              "nft add chain ip lmvfence out '{ type filter hook output priority 0; policy accept; }' && "
-              f"nft add rule ip lmvfence out {NFT_RULE.format(counter='')} && echo NFT=ok",
+        sh(d, "nft add table ip lamboxfence && "
+              "nft add chain ip lamboxfence out '{ type filter hook output priority 0; policy accept; }' && "
+              f"nft add rule ip lamboxfence out {NFT_RULE.format(counter='')} && echo NFT=ok",
            label="put the nft fence back")
         vms.suspend(vm.microvm_id)
         vms.wait(vm.microvm_id, ["SUSPENDED"])
@@ -115,7 +115,7 @@ def main() -> int:
         vms.wait(vm.microvm_id, ["RUNNING"])
         d.wait_ready(120)
         print(f"\n(suspended and resumed; ready {time.monotonic() - t0:.1f} s after ResumeMicrovm)")
-        sh(d, f"nft list table ip lmvfence | grep -c drop; bpf-fence query {cg}", label="after resume: both fences present")
+        sh(d, f"nft list table ip lamboxfence | grep -c drop; bpf-fence query {cg}", label="after resume: both fences present")
         checks(d, cg, "after resume, both fences on")
     finally:
         vms.terminate(vm.microvm_id)

@@ -1,5 +1,5 @@
-"""The Python SDK's asyncio API (lambda_microvms.aio) end to end against a real MicroVM. Costs
-money: one 512 MiB VM for a few minutes. The image must run lmv-init with lmv-probe as the app on
+"""The Python SDK's asyncio API (lambox.aio) end to end against a real MicroVM. Costs
+money: one 512 MiB VM for a few minutes. The image must run lambox-init with lambox-probe as the app on
 9101, like the images from image/probe/build-init.sh.
 
     sdks/python/.venv/bin/python tools/e2e/python_sdk_aio_e2e.py <image> [--region R] [--profile P]
@@ -16,8 +16,8 @@ import os
 import tarfile
 import time
 
-from lambda_microvms import ApiError, Stdout, types
-from lambda_microvms.aio import AsyncMicrovms
+from lambox import ApiError, Stdout, types
+from lambox.aio import AsyncMicrovms
 
 failures = 0
 

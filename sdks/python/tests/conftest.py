@@ -1,5 +1,5 @@
-"""A real lmv-init for the tests: the binary at $LMV_INIT_BIN, else target/debug/lmv-init (run
-`cargo build -p lmv-init` first). It runs on a free loopback port as this user, which its peer
+"""A real lambox-init for the tests: the binary at $LAMBOX_INIT_BIN, else target/debug/lambox-init (run
+`cargo build -p lambox-init` first). It runs on a free loopback port as this user, which its peer
 check serves, and gets the platform's run hook as a VM would."""
 
 import json
@@ -12,15 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from lambda_microvms import Daemon
+from lambox import Daemon
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def _binary() -> Path:
-    path = Path(os.environ.get("LMV_INIT_BIN", ROOT / "target" / "debug" / "lmv-init"))
+    path = Path(os.environ.get("LAMBOX_INIT_BIN", ROOT / "target" / "debug" / "lambox-init"))
     if not path.exists():
-        pytest.skip(f"{path} is missing: run cargo build -p lmv-init")
+        pytest.skip(f"{path} is missing: run cargo build -p lambox-init")
     return path
 
 
@@ -33,7 +33,7 @@ def _free_port() -> int:
 @pytest.fixture
 def daemon_process():
     port = _free_port()
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LMV_INIT_PORT": str(port)}
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LAMBOX_INIT_PORT": str(port)}
     proc = subprocess.Popen([str(_binary()), "--"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     base = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + 10
@@ -44,7 +44,7 @@ def daemon_process():
         except OSError:
             if time.monotonic() > deadline or proc.poll() is not None:
                 proc.kill()
-                raise RuntimeError("lmv-init did not start")
+                raise RuntimeError("lambox-init did not start")
             time.sleep(0.05)
     yield base
     proc.kill()

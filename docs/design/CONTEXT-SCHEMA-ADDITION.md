@@ -1,12 +1,12 @@
 # Plugin context schema 1: `microvm_images` addition
 
-Status: draft for review, 2026-12-09. The plugin side (section 6) is implemented in `lmv` (2026-12-10: `crates/lmv-plugin`, tested with a context SAM CLI wrote and through SAM CLI's launcher, `PLATFORM-FINDINGS.md`). The SAM CLI side (sections 2 to 4) is not: SAM CLI does not write `microvm_images` yet, so `lmv run` needs an image argument until it does.
+Status: draft for review, 2026-12-09. The plugin side (section 6) is implemented in `lbx` (2026-12-10: `crates/lambox-plugin`, tested with a context SAM CLI wrote and through SAM CLI's launcher, `PLATFORM-FINDINGS.md`). The SAM CLI side (sections 2 to 4) is not: SAM CLI does not write `microvm_images` yet, so `lbx run` needs an image argument until it does.
 Base: `samcli/lib/plugins/context_schema_v1.json` on the `feat/sam-dev-ldk` branch of a SAM CLI development checkout.
 Context: research README §10 and §14.
 
 ## 1. Why, and why it stays inside schema 1
 
-The context carries a `functions` inventory and nothing for `AWS::Serverless::MicrovmImage` or `AWS::Lambda::MicrovmImage`. A plugin such as `lmv` launched by `sam microvm run MyImage` would otherwise have to parse the template and read the stack itself, which is what the context exists to prevent.
+The context carries a `functions` inventory and nothing for `AWS::Serverless::MicrovmImage` or `AWS::Lambda::MicrovmImage`. A plugin such as `lbx` launched by `sam microvm run MyImage` would otherwise have to parse the template and read the stack itself, which is what the context exists to prevent.
 
 The schema's own rule allows this: "within schema 1, fields are only ever ADDED, and optional; a plugin ignores fields it does not know." So:
 - the schema number stays 1, and plugin manifests with `api: {min: 1, max: 1}` keep working;
@@ -99,7 +99,7 @@ Requirement: the installed `boto3` must include the `lambda-microvms` service mo
       "code_uri": "/work/app/sandbox",
       "code_artifact": null,
       "dockerfile": "/work/app/sandbox/Dockerfile",
-      "base_container_image": "public.ecr.aws/<alias>/lmv-base:1@sha256:...",
+      "base_container_image": "public.ecr.aws/<alias>/lambox-base:1@sha256:...",
       "base_image_arn": "arn:aws:lambda:us-east-2:aws:microvm-image:al2023-1",
       "base_image_version": "0",
       "architectures": ["arm64"],
@@ -114,16 +114,16 @@ Requirement: the installed `boto3` must include the `lambda-microvms` service mo
 ```
 The ARN shape above is illustrative. The real image ARN format was not checked.
 
-## 6. How `lmv` uses it
+## 6. How `lbx` uses it
 
 | Command | Reads |
 |---|---|
-| `run [IMAGE]` | When `IMAGE` matches a `logical_id`: run `image_arn`, else `physical_id`; refuse an image with neither as not deployed. `egress_network_connectors` become the VM's unless `--egress-connector` is typed. An `IMAGE` that matches no logical ID is an image name or ARN. With no `IMAGE`: the only entry; several are refused with their logical IDs, as `ldk` does for functions. `latest_active_version` is not used: lmv passes no `imageVersion`, so the platform picks the version (which one it picks is not checked) |
+| `run [IMAGE]` | When `IMAGE` matches a `logical_id`: run `image_arn`, else `physical_id`; refuse an image with neither as not deployed. `egress_network_connectors` become the VM's unless `--egress-connector` is typed. An `IMAGE` that matches no logical ID is an image name or ARN. With no `IMAGE`: the only entry; several are refused with their logical IDs, as `ldk` does for functions. `latest_active_version` is not used: lbx passes no `imageVersion`, so the platform picks the version (which one it picks is not checked) |
 | every command | `region` and `profile` unless typed; `samconfig` for `run` (`idle_timeout`, `suspended_for`, `max_duration`, `payload`, `no_auto_resume`, `no_wait`, `egress_connector`, `image`) unless typed |
 | `exec`, `cp`, `port-forward` | Nothing from the image once the MicroVM exists |
-| `run` warnings | A `hook_port` other than 9100 (lmv-init's port), and a `dockerfile` that mentions neither `lmv-init` nor `lmv-base`: `exec`, `cp` and tunnels will not work on that image. The run goes ahead. Whether an image has the daemon is lmv's rule, not SAM CLI's |
+| `run` warnings | A `hook_port` other than 9100 (lambox-init's port), and a `dockerfile` that mentions neither `lambox-init` nor `lambox-base`: `exec`, `cp` and tunnels will not work on that image. The run goes ahead. Whether an image has the daemon is lbx's rule, not SAM CLI's |
 
-Absent `microvm_images` means "not provided": `lmv run` then needs `IMAGE`. Callers other than SAM CLI pass a schema-1 file with `--context` or `LMV_CONTEXT_FILE`.
+Absent `microvm_images` means "not provided": `lbx run` then needs `IMAGE`. Callers other than SAM CLI pass a schema-1 file with `--context` or `LAMBOX_CONTEXT_FILE`.
 
 ## 7. Compatibility and tests
 

@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. Human contributors: see the [contributing guide](https://bnusunny.github.io/lmv/contributing.html); the rules are the same.
+Guidance for coding agents working in this repository. Human contributors: see the [contributing guide](https://bnusunny.github.io/lambox/contributing.html); the rules are the same.
 
 ## The project
 
-lmv is a CLI (`crates/lmv`), SDKs (Rust `crates/lambda-microvm`, Python `sdks/python`, Node.js `sdks/node`) and an in-guest daemon (`crates/lmv-init`) for AWS Lambda MicroVMs. The clients talk to the Lambda MicroVMs API for the control plane, and to `lmv-init` on port 9100 through the VM's platform endpoint for everything inside the VM. `docs/book/src/concepts/architecture.md` explains the pieces.
+lambox is a CLI (`crates/lbx`), SDKs (Rust `crates/lambox`, Python `sdks/python`, Node.js `sdks/node`) and an in-guest daemon (`crates/lambox-init`) for AWS Lambda MicroVMs. The clients talk to the Lambda MicroVMs API for the control plane, and to `lambox-init` on port 9100 through the VM's platform endpoint for everything inside the VM. `docs/book/src/concepts/architecture.md` explains the pieces.
 
 ## Before you finish a change
 
@@ -25,16 +25,16 @@ If you touched the docs, build them: `make docs` (mdBook 0.5.4).
 
 | File | Source | Regenerate with |
 |---|---|---|
-| `schema/*.schema.json` | `crates/lambda-microvm-proto` | `cargo xtask schema` |
-| `sdks/python/src/lambda_microvms/_types.py`, `sdks/node/src/types.ts` | `schema/` | `cargo xtask types` |
-| `docs/book/src/reference/cli.md` | `lmv --help` | `python3 docs/book/cli_reference.py` |
+| `schema/*.schema.json` | `crates/lambox-proto` | `cargo xtask schema` |
+| `sdks/python/src/lambox/_types.py`, `sdks/node/src/types.ts` | `schema/` | `cargo xtask types` |
+| `docs/book/src/reference/cli.md` | `lbx --help` | `python3 docs/book/cli_reference.py` |
 | `CHANGELOG.md` | commit messages | release-plz; never edit it by hand |
 
 ## Common changes
 
-- **A protocol change** starts in `lambda-microvm-proto`. Then regenerate the schemas and SDK types, add valid and invalid cases to `schema/vectors/`, and update the daemon (`lmv-init`), the Rust SDK and both other SDKs together. A new field is optional so older peers keep working. Clients branch on error codes, never on messages, so do not change an existing code.
-- **A CLI flag or command**: update `crates/lmv`, regenerate the CLI reference, and update the guide page under `docs/book/src/guides/` that covers it.
-- **lmv-init** runs in the guest. It must build as a static musl binary (`cargo zigbuild -p lmv-init --target aarch64-unknown-linux-musl`), and Linux-only code is fine there.
+- **A protocol change** starts in `lambox-proto`. Then regenerate the schemas and SDK types, add valid and invalid cases to `schema/vectors/`, and update the daemon (`lambox-init`), the Rust SDK and both other SDKs together. A new field is optional so older peers keep working. Clients branch on error codes, never on messages, so do not change an existing code.
+- **A CLI flag or command**: update `crates/lbx`, regenerate the CLI reference, and update the guide page under `docs/book/src/guides/` that covers it.
+- **lambox-init** runs in the guest. It must build as a static musl binary (`cargo zigbuild -p lambox-init --target aarch64-unknown-linux-musl`), and Linux-only code is fine there.
 - **The CLI and the Rust SDK** build for Linux, macOS and Windows. Put Unix-only APIs (`std::os::unix`, file modes) behind `#[cfg(unix)]` with a Windows fallback.
 
 ## Rules
@@ -42,7 +42,7 @@ If you touched the docs, build them: `make docs` (mdBook 0.5.4).
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org): `feat(ssh): ...`, `fix: ...`, `docs: ...`, `ci: ...`, `refactor: ...`, `test: ...`, `chore: ...`, with `!` for a breaking change. release-plz builds the changelog and the release notes from them.
 - **Pull requests:** `main` is protected, so work on a branch and open a pull request. Use a Conventional Commits title.
 - **Stage files by name.** Do not use `git commit -a` or `git add -A`; the working tree may hold unrelated work.
-- **`unsafe`** is forbidden in every crate except `lmv-bpf`, which wraps `bpf(2)`. `lmv-init`'s other system calls go through `rustix`.
+- **`unsafe`** is forbidden in every crate except `lambox-bpf`, which wraps `bpf(2)`. `lambox-init`'s other system calls go through `rustix`.
 - **Network listeners** bind to `127.0.0.1` unless they must be reachable from elsewhere. That includes test servers.
 - **Secrets** never go in code, logs or test fixtures. The daemon never logs credential values.
 - **Comments** state the rule or invariant a reader needs, not the history of how the code got there. Put long reasoning in the PR description or a design note under `docs/design/`.

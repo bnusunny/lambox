@@ -1,5 +1,5 @@
 """The language-neutral conformance vectors (schema/vectors) against the generated types, with
-the rules the Rust runner (crates/lmv-testkit) uses: a valid case parses and survives a round
+the rules the Rust runner (crates/lambox-testkit) uses: a valid case parses and survives a round
 trip unchanged; an invalid case is refused."""
 
 import json
@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from lambda_microvms import types
-from lambda_microvms._model import ProtocolValueError
+from lambox import types
+from lambox._model import ProtocolValueError
 
 VECTORS = Path(__file__).resolve().parents[3] / "schema" / "vectors"
 

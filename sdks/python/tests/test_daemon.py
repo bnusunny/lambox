@@ -1,4 +1,4 @@
-"""The SDK's daemon client against a real lmv-init (see conftest.py)."""
+"""The SDK's daemon client against a real lambox-init (see conftest.py)."""
 
 import io
 import os
@@ -10,7 +10,7 @@ import time
 import pytest
 
 from conftest import start_vm
-from lambda_microvms import ApiError, Daemon, Exit, Offsets, Stdout, TransportError, types
+from lambox import ApiError, Daemon, Exit, Offsets, Stdout, TransportError, types
 
 
 def req(exec_id, argv, **kw):

@@ -4,13 +4,13 @@ import subprocess
 import pytest
 
 HERE = os.path.dirname(__file__)
-DEFAULT_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "..", "target", "debug", "lmv-probe"))
+DEFAULT_BIN = os.path.abspath(os.path.join(HERE, "..", "..", "..", "target", "debug", "lambox-probe"))
 
 
 def probe_binary() -> str:
-    path = os.environ.get("LMV_PROBE_BIN", DEFAULT_BIN)
+    path = os.environ.get("LAMBOX_PROBE_BIN", DEFAULT_BIN)
     if not os.path.exists(path):
-        pytest.skip(f"build the probe first (cargo build -p lmv-probe); {path} does not exist")
+        pytest.skip(f"build the probe first (cargo build -p lambox-probe); {path} does not exist")
     return path
 
 
@@ -18,7 +18,7 @@ class RunningProbe:
     def __init__(self, args):
         self.proc = subprocess.Popen([probe_binary(), "--port", "0", *args], stdout=subprocess.PIPE, text=True)
         line = self.proc.stdout.readline().strip()
-        assert line.startswith("lmv-probe listening "), line
+        assert line.startswith("lambox-probe listening "), line
         self.url = "http://" + line.rsplit(" ", 1)[1]
 
     def stop(self):

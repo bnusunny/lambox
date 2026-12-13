@@ -1,11 +1,11 @@
 """Clone, commit and push to GitHub from a session, with a real GitHub App token (credential
 broker step 3). Image: image/probe/variants/agent with `ALL` (lmv-broker-git-arm64); execution
 role lmv-probe-exec-role; vendor lmv-probe-github-vendor (image/probe/iam/create-github-vendor.sh),
-signing as the test App lmv-test-vendor-bnusunny, installed on bnusunny/lmv only.
+signing as the test App lmv-test-vendor-bnusunny, installed on bnusunny/lambox only.
 
 Sessions for the user `agent`:
-- `s-push`: bnusunny/lmv with contents write;
-- `s-read`: bnusunny/lmv with contents read;
+- `s-push`: bnusunny/lambox with contents write;
+- `s-read`: bnusunny/lambox with contents read;
 - `s-elsewhere`: bnusunny/aws-sam-cli, which the App is not installed on.
 
 Checks a clone of the private repository, a commit pushed to a new branch (and read back through
@@ -29,15 +29,15 @@ import time
 
 import boto3
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 ACCOUNT = "048972532408"
 EXEC_ROLE = f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-exec-role"
 VENDOR = "lmv-probe-github-vendor"
-REPO = "bnusunny/lmv"
+REPO = "bnusunny/lambox"
 OTHER = "bnusunny/aws-sam-cli"
 ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "GIT_TERMINAL_PROMPT": "0", "HOME": "/home/agent"}
-GIT = "git -c user.name=lmv-probe -c user.email=lmv-probe@users.noreply.github.com"
+GIT = "git -c user.name=lambox-probe -c user.email=lambox-probe@users.noreply.github.com"
 
 failures = 0
 
@@ -67,7 +67,7 @@ def main() -> int:
     started = time.time()
     vm = vms.run(a.image, execution_role=EXEC_ROLE, max_idle_seconds=900)
     # Literal branch names, so every push target in this file can be read before it runs.
-    branch = "lmv-probe/push-from-microvm"
+    branch = "lambox-probe/push-from-microvm"
     print(f"# {a.image}: {vm.microvm_id}; branch {branch}", flush=True)
     try:
         d = vms.daemon(vm.microvm_id)
@@ -81,9 +81,9 @@ def main() -> int:
         check("s-push clones the private repository with the vendor's token", clone.endswith("exit=0"), clone)
 
         commit = sh(d, f"cd /tmp/push && git switch -q -c {branch} && "
-                       f"echo 'pushed from {vm.microvm_id} by lmv-init git-credential' > PROBE.txt && "
-                       f"git add PROBE.txt && {GIT} commit -q -m 'lmv probe: push from a MicroVM session' && git rev-parse HEAD && "
-                       "git push -q origin lmv-probe/push-from-microvm 2>&1; echo exit=$?", "s-push")
+                       f"echo 'pushed from {vm.microvm_id} by lambox-init git-credential' > PROBE.txt && "
+                       f"git add PROBE.txt && {GIT} commit -q -m 'lbx probe: push from a MicroVM session' && git rev-parse HEAD && "
+                       "git push -q origin lambox-probe/push-from-microvm 2>&1; echo exit=$?", "s-push")
         sha = commit.splitlines()[0] if commit else ""
         print(f"      push: {commit.replace(chr(10), ' | ')}")
         check("s-push commits and pushes a new branch", commit.endswith("exit=0") and len(sha) == 40, commit)
@@ -92,17 +92,17 @@ def main() -> int:
         check("GitHub has the branch at the pushed commit", remote.stdout.strip() == sha, remote.stdout + remote.stderr)
 
         elsewhere = sh(d, "cd /tmp/push && git push https://github.com/bnusunny/aws-sam-cli.git "
-                          "HEAD:refs/heads/lmv-probe/push-from-microvm 2>&1; echo exit=$?", "s-push")
+                          "HEAD:refs/heads/lambox-probe/push-from-microvm 2>&1; echo exit=$?", "s-push")
         check("a push to another repository is refused by the broker",
               "not one of the session's repositories" in elsewhere and not elsewhere.endswith("exit=0"), elsewhere)
 
         read = sh(d, f"cd /tmp && rm -rf ro && git clone -q --depth 1 https://github.com/{REPO}.git ro && cd ro && "
-                     f"git switch -q -c lmv-probe/push-read-only && echo ro > PROBE.txt && git add PROBE.txt && {GIT} commit -q -m ro && "
-                     "git push -q origin lmv-probe/push-read-only 2>&1; echo exit=$?", "s-read")
+                     f"git switch -q -c lambox-probe/push-read-only && echo ro > PROBE.txt && git add PROBE.txt && {GIT} commit -q -m ro && "
+                     "git push -q origin lambox-probe/push-read-only 2>&1; echo exit=$?", "s-read")
         print(f"      read-only push: {read.replace(chr(10), ' | ')}")
         check("s-read clones but GitHub refuses its push (contents: read)",
               ("403" in read or "denied" in read.lower()) and not read.endswith("exit=0"), read)
-        check("and the read-only branch does not exist", gh("repos/bnusunny/lmv/git/ref/heads/lmv-probe/push-read-only").returncode != 0)
+        check("and the read-only branch does not exist", gh("repos/bnusunny/lambox/git/ref/heads/lambox-probe/push-read-only").returncode != 0)
 
         refused = sh(d, f"printf 'protocol=https\\nhost=github.com\\npath={OTHER}.git\\n\\n' | git credential fill 2>&1; echo exit=$?",
                      "s-elsewhere")

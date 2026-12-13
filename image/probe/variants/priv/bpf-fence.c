@@ -158,7 +158,7 @@ static int detach_all(int cgroup, enum bpf_attach_type type) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "uidtest") == 0) {
-        int fd = load(uid_prog, sizeof(uid_prog) / sizeof(uid_prog[0]), BPF_CGROUP_INET4_CONNECT, "lmv_uid");
+        int fd = load(uid_prog, sizeof(uid_prog) / sizeof(uid_prog[0]), BPF_CGROUP_INET4_CONNECT, "lambox_uid");
         printf("uid helper in cgroup/connect4: %s\n", fd >= 0 ? "allowed" : "refused");
         return fd >= 0 ? 0 : 1;
     }
@@ -172,8 +172,8 @@ int main(int argc, char **argv) {
         return 1;
     }
     if (strcmp(argv[1], "attach") == 0) {
-        int p4 = load(connect4, sizeof(connect4) / sizeof(connect4[0]), BPF_CGROUP_INET4_CONNECT, "lmv_md4");
-        int p6 = load(connect6, sizeof(connect6) / sizeof(connect6[0]), BPF_CGROUP_INET6_CONNECT, "lmv_md6");
+        int p4 = load(connect4, sizeof(connect4) / sizeof(connect4[0]), BPF_CGROUP_INET4_CONNECT, "lambox_md4");
+        int p6 = load(connect6, sizeof(connect6) / sizeof(connect6[0]), BPF_CGROUP_INET6_CONNECT, "lambox_md6");
         if (p4 < 0 || p6 < 0) return 1;
         if (attach(cgroup, p4, BPF_CGROUP_INET4_CONNECT) || attach(cgroup, p6, BPF_CGROUP_INET6_CONNECT)) return 1;
         /* The cgroup holds the programs now; they stay attached after this process exits. */

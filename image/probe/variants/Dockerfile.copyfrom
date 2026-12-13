@@ -4,7 +4,7 @@
 FROM public.ecr.aws/lambda/microvms:al2023-minimal
 
 COPY --from=public.ecr.aws/docker/library/busybox:latest /bin/busybox /usr/local/bin/busybox-copied
-COPY --chmod=0750 lmv-probe /usr/local/bin/lmv-probe
+COPY --chmod=0750 lambox-probe /usr/local/bin/lambox-probe
 
-ENTRYPOINT ["/usr/local/bin/lmv-probe", "--"]
+ENTRYPOINT ["/usr/local/bin/lambox-probe", "--"]
 CMD ["cmd-arg-1", "cmd-arg-2"]

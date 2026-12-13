@@ -1,6 +1,6 @@
 /**
- * A real lmv-init for the tests: the binary at $LMV_INIT_BIN, else target/debug/lmv-init (run
- * `cargo build -p lmv-init` first). It runs on a free loopback port as this user, which its peer
+ * A real lambox-init for the tests: the binary at $LAMBOX_INIT_BIN, else target/debug/lambox-init (run
+ * `cargo build -p lambox-init` first). It runs on a free loopback port as this user, which its peer
  * check serves, and gets the platform's run hook as a VM would.
  */
 
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 
 export function binary(): string | undefined {
-  const bin = process.env.LMV_INIT_BIN ?? path.join(ROOT, "target", "debug", "lmv-init");
+  const bin = process.env.LAMBOX_INIT_BIN ?? path.join(ROOT, "target", "debug", "lambox-init");
   return existsSync(bin) ? bin : undefined;
 }
 
@@ -36,10 +36,10 @@ export interface DaemonProcess {
 
 export async function startDaemon(): Promise<DaemonProcess> {
   const bin = binary();
-  if (bin === undefined) throw new Error("lmv-init is missing: run cargo build -p lmv-init");
+  if (bin === undefined) throw new Error("lambox-init is missing: run cargo build -p lambox-init");
   const port = await freePort();
   const child: ChildProcess = spawn(bin, ["--"], {
-    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LMV_INIT_PORT: String(port) },
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", LAMBOX_INIT_PORT: String(port) },
     stdio: ["ignore", "ignore", "pipe"],
   });
   const base = `http://127.0.0.1:${port}`;
@@ -51,12 +51,12 @@ export async function startDaemon(): Promise<DaemonProcess> {
     } catch {
       if (Date.now() > deadline || child.exitCode !== null) {
         child.kill("SIGKILL");
-        throw new Error("lmv-init did not start");
+        throw new Error("lambox-init did not start");
       }
       await sleep(50);
     }
   }
-  const scratch = mkdtempSync(path.join(tmpdir(), "lmv-node-"));
+  const scratch = mkdtempSync(path.join(tmpdir(), "lambox-node-"));
   return {
     base,
     scratch,

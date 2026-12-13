@@ -2,7 +2,7 @@
 # reports which architecture it got at /_probe/stat?path=/bin/busybox.
 FROM public.ecr.aws/docker/library/busybox:latest
 
-COPY lmv-probe /usr/local/bin/lmv-probe
+COPY lambox-probe /usr/local/bin/lambox-probe
 
-ENTRYPOINT ["/usr/local/bin/lmv-probe", "--"]
+ENTRYPOINT ["/usr/local/bin/lambox-probe", "--"]
 CMD ["cmd-arg-1", "cmd-arg-2"]

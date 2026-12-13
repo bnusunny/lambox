@@ -17,7 +17,7 @@ from __future__ import annotations
 import argparse
 import time
 
-from lambda_microvms import Microvms
+from lambox import Microvms
 
 ACCOUNT = "048972532408"
 EXEC_ROLE = f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-exec-role"

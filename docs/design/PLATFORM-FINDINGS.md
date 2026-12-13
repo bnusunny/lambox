@@ -1,5 +1,7 @@
 # Platform findings
 
+Names: entries before 2026-12-12 were written when the project was `lmv`. Their component names now use the current ones (`lbx`, `lambox-init`, `LAMBOX_*`; `NAMING.md` §10), while the image, role, session and branch names they quote are the real ones from those runs and keep the `lmv` prefix.
+
 Measured results from the live rounds of `TEST-PLAN.md`. Each entry says what was observed, how, and what it does not show. A newer measurement replaces the entry it contradicts and the old text stays in git history.
 
 ## Round 1: 2026-12-09
@@ -26,7 +28,7 @@ The probe received the exact `Authorization` header sent on an upgrade made thro
 - Shape: with a payload, the run hook's body is `{"microvmId":"<id>","runHookPayload":"<the string>"}`. Without a payload the body is `{"microvmId":"<id>"}`. So the VM learns its own id from the run hook.
 - Exposure: a marker payload did not appear in the `RunMicrovm` response or in `GetMicrovm`.
 - CloudTrail, checked again 2026-12-10 (about 2 hours after the runs), `us-west-2`, event history (the `LookupEvents` API): the marker is not in any recorded event, but `RunMicrovm` is not recorded there at all. Counts for the window: `CreateMicrovmImage` 3, `GetMicrovmImage` 29, `GetMicrovm` 25, `ListMicrovmImageBuilds` 1, `ListMicrovms` 1, and zero for `RunMicrovm`, `TerminateMicrovm`, `SuspendMicrovm` and `ResumeMicrovm`, although this round made several of each. The account's only trail (`IsengardTrail-DO-NOT-DELETE`) logs management events and has no data-event selectors. So I cannot say whether `RunMicrovm` is classified as a data event (like Lambda `Invoke`) or is not logged. Whether its payload would be visible in a data-event record is therefore unanswered.
-- What CloudTrail does show for a related field: the `CreateMicrovmImage` record shows image environment variable names but masks the values (`LMV_PROBE_BIND` appears with the value `HIDDEN_DUE_TO_SECURITY_REASONS`). That suggests the service treats such values as sensitive in its logs. It does not tell us how it treats `runHookPayload`.
+- What CloudTrail does show for a related field: the `CreateMicrovmImage` record shows image environment variable names but masks the values (`LAMBOX_PROBE_BIND` appears with the value `HIDDEN_DUE_TO_SECURITY_REASONS`). That suggests the service treats such values as sensitive in its logs. It does not tell us how it treats `runHookPayload`.
 - Consequence for the design: the hash-only bootstrap stays. It does not depend on the payload being hidden.
 - To answer it: enable MicroVM data events on a trail I own (a change to the account, not done here), or ask the MicroVMs team whether `RunMicrovm` is a data event and whether `runHookPayload` is masked.
 
@@ -53,7 +55,7 @@ Recorded by the probe:
 - Every call came from `127.0.0.1`. Builds with `ready` and `validate` enabled succeeded with the listener bound to `127.0.0.1` and to `0.0.0.0`.
 
 ### T8: ENTRYPOINT and CMD. Pass.
-With `ENTRYPOINT ["/usr/local/bin/lmv-probe","--"]` and `CMD ["cmd-arg-1","cmd-arg-2"]` the process saw `argv = [/usr/local/bin/lmv-probe, --, cmd-arg-1, cmd-arg-2]`. So they are joined as in Docker. The probe was PID 1 of its namespace (`NSpid: 1`, parent 0). The daemon must therefore reap orphans.
+With `ENTRYPOINT ["/usr/local/bin/lambox-probe","--"]` and `CMD ["cmd-arg-1","cmd-arg-2"]` the process saw `argv = [/usr/local/bin/lambox-probe, --, cmd-arg-1, cmd-arg-2]`. So they are joined as in Docker. The probe was PID 1 of its namespace (`NSpid: 1`, parent 0). The daemon must therefore reap orphans.
 
 ### T11: suspend and resume. Partial.
 After `suspend-microvm` and `resume-microvm` the probe kept its process id and its start-time nonce. The platform called the `suspend` hook and then the `resume` hook. Not measured: latency (my timing helper was missing), whether a running exec survives, and tunnels.
@@ -61,7 +63,7 @@ After `suspend-microvm` and `resume-microvm` the probe kept its process id and i
 ### T13: who the hook callers look like. Partial.
 A request through the endpoint with a covering token arrives from `127.0.0.1` on the same connection the platform used for its own `ready` call (`127.0.0.1:54412` for both). Source address cannot tell an outside caller from the platform.
 
-Added 2026-12-10 (`tools/e2e/peer-sockets.sh`, run with `lmv exec`): in `/proc/net/tcp`, the platform's side of each connection to the daemon port is a socket owned by uid 991 or 994, and no process in the container runs as those uids or holds those sockets, so the platform's proxy runs in the guest kernel but outside the container's PID namespace. A process in the container connects with its own uid (a probe running as `nobody` showed as 65534). Root in the container has `CapEff` `00000000a80425fb`, without `CAP_SYS_PTRACE`, and cannot read another user's `/proc/<pid>/fd` links ("Permission denied"); `/proc/<pid>/status` is readable. The daemon's peer check is built on these facts (protocol draft, section 3).
+Added 2026-12-10 (`tools/e2e/peer-sockets.sh`, run with `lbx exec`): in `/proc/net/tcp`, the platform's side of each connection to the daemon port is a socket owned by uid 991 or 994, and no process in the container runs as those uids or holds those sockets, so the platform's proxy runs in the guest kernel but outside the container's PID namespace. A process in the container connects with its own uid (a probe running as `nobody` showed as 65534). Root in the container has `CapEff` `00000000a80425fb`, without `CAP_SYS_PTRACE`, and cannot read another user's `/proc/<pid>/fd` links ("Permission denied"); `/proc/<pid>/status` is readable. The daemon's peer check is built on these facts (protocol draft, section 3).
 
 ### T23: hook-port exposure. Pass.
 Through the endpoint, against a probe on port 9100:
@@ -85,7 +87,7 @@ Three VMs from one image version:
 | 2 | c79fef030dc7... | 23:08:26.392 |
 | 3 | c79fef030dc7... | 23:08:26.392 |
 
-VMs 2 and 3 are separate VMs with the same process state, including a value that was random at process start. VM 1 differs, which is consistent with it restoring from the other build (Graviton generation). I did not confirm which host generation each VM ran on. So a random value created before the snapshot is shared by every VM restored from that snapshot. `lmv-init` must create nothing per-VM before `/run` and must reseed after it, as the supervisor design already says.
+VMs 2 and 3 are separate VMs with the same process state, including a value that was random at process start. VM 1 differs, which is consistent with it restoring from the other build (Graviton generation). I did not confirm which host generation each VM ran on. So a random value created before the snapshot is shared by every VM restored from that snapshot. `lambox-init` must create nothing per-VM before `/run` and must reseed after it, as the supervisor design already says.
 
 The process's monotonic clock did not count the time the snapshot was frozen: 65 s of wall-clock time after the recorded start, the monotonic uptime was 13.9 s. Timers in the daemon must not assume the two clocks agree.
 
@@ -119,7 +121,7 @@ One VM, auto-resume on, `resumeTimeoutInSeconds` 60. The probe's resume hook was
 - The resume hook call reached the probe about 0.22 s after the API call, so RUNNING came about D plus 0.9 s after it.
 - The AWS guide says the VM stays `SUSPENDED` while `/resume` runs. Here the API showed `PENDING`.
 - After RUNNING, the first request took 20 to 40 ms.
-- **Auto-resume with a 10 s hook delay:** a request to a suspended VM returned 200 in 0.57 s while the state was still `PENDING`. So after an auto-resume the platform forwarded the request before the resume hook finished. One run, and only `/healthz`. Meaning for the design: `lmv-init` may receive requests while its `/resume` handler is still running, so per-VM work that requests depend on (reseeding) must happen first and quickly in that handler.
+- **Auto-resume with a 10 s hook delay:** a request to a suspended VM returned 200 in 0.57 s while the state was still `PENDING`. So after an auto-resume the platform forwarded the request before the resume hook finished. One run, and only `/healthz`. Meaning for the design: `lambox-init` may receive requests while its `/resume` handler is still running, so per-VM work that requests depend on (reseeding) must happen first and quickly in that handler.
 - Suspend: `SUSPENDED` seen 1.1 s after `suspend-microvm` (1 s polling). That is the first number for T11's latency.
 
 ### T18: logs. Partial.
@@ -138,7 +140,7 @@ Four VMs, idle policy `maxIdleDurationSeconds` 60, 240 s window, one VM per scen
 Guest CPU work and loopback calls do not reset the idle timer. Outside requests do. Suspension came 3 to 14 s after the 60 s limit. Consequence: `keepalive` must send requests through the platform endpoint, and a long job in the guest needs an outside request or a longer idle policy.
 
 ### T14: `COPY --from` and `COPY --chmod`. Pass.
-An image built `FROM public.ecr.aws/lambda/microvms:al2023-minimal` with `COPY --from=public.ecr.aws/docker/library/busybox:latest /bin/busybox ...` and `COPY --chmod=0750 lmv-probe ...` built on both architectures. In the running VM the copied file was an ELF of the right architecture (mode 755) and the probe file had mode 750. So customers can copy `lmv-init` into their own image from our published image.
+An image built `FROM public.ecr.aws/lambda/microvms:al2023-minimal` with `COPY --from=public.ecr.aws/docker/library/busybox:latest /bin/busybox ...` and `COPY --chmod=0750 lambox-probe ...` built on both architectures. In the running VM the copied file was an ELF of the right architecture (mode 755) and the probe file had mode 750. So customers can copy `lambox-init` into their own image from our published image.
 
 ### T15: architecture. Pass, with one gap.
 - A multi-arch tag (`busybox:latest`) resolved to the manifest of the build's CPU configuration: `elf_machine` 183 (aarch64) on `ARM_64` and 62 (x86_64) on `X86_64`, and the probe's `arch` agreed.
@@ -148,10 +150,10 @@ An image built `FROM public.ecr.aws/lambda/microvms:al2023-minimal` with `COPY -
 ### T16: registry pulls. Partly done.
 Four builds started together from the public Lambda base image all reached `CREATED`, as did the eight variant builds started in one batch. Not tested: zstd layers and a private ECR repository. Both need ECR permissions on the build role, which is an IAM change for the account owner.
 
-A public GHCR image works as a base (2026-12-12). Image `lmv-ghcr-base-test`, Dockerfile `FROM ghcr.io/bnusunny/lmv-base:0.0.1` alone, built with `--no-lmv-init` and the usual build role (no registry permissions). Both CPU configurations (graviton3, graviton4) built in 102 s. A VM from it was ready with `lmv-init 0.0.1 (protocol 1)` as PID 1 (`/usr/local/bin/lmv-init --`), on aarch64 Amazon Linux 2023, and `exec` worked. The image's manifest list uses Docker media types and gzip layers. Not tested: a private GHCR package, which the build would need registry credentials for.
+A public GHCR image works as a base (2026-12-12). Image `lmv-ghcr-base-test`, Dockerfile `FROM ghcr.io/bnusunny/lmv-base:0.0.1` alone, built with `--no-lmv-init` and the usual build role (no registry permissions). Both CPU configurations (graviton3, graviton4) built in 102 s. A VM from it was ready with `lambox-init 0.0.1 (protocol 1)` as PID 1 (`/usr/local/bin/lambox-init --`), on aarch64 Amazon Linux 2023, and `exec` worked. The image's manifest list uses Docker media types and gzip layers. Not tested: a private GHCR package, which the build would need registry credentials for.
 
-## lmv-init in a MicroVM: 2026-12-10. Pass.
-Image `lmv-init-smoke-arm64` (`image/probe/variants/init/Dockerfile`): `lmv-init` is the entrypoint and owns the hook port 9100, and the probe runs as the app on 9101 with `LMV_INIT_APP_HOOK_PORT=9101`. Driver: `python -m lmv_probe_driver.init_smoke`. Two runs, same result.
+## lambox-init in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-smoke-arm64` (`image/probe/variants/init/Dockerfile`): `lambox-init` is the entrypoint and owns the hook port 9100, and the probe runs as the app on 9101 with `LAMBOX_INIT_APP_HOOK_PORT=9101`. Driver: `python -m lambox_probe_driver.init_smoke`. Two runs, same result.
 
 - The build passed, so the platform's `/ready` and `/validate` went through the daemon. The build log shows both processes started.
 - The VM started with a bootstrap envelope as `runHookPayload` and was `RUNNING` 1.3 to 2.4 s after `RunMicrovm`.
@@ -162,12 +164,12 @@ Image `lmv-init-smoke-arm64` (`image/probe/variants/init/Dockerfile`): `lmv-init
 - Terminate: `TERMINATED`.
 - Latency through the endpoint: 15 to 32 ms per request.
 
-## lmv-init exec in a MicroVM: 2026-12-10. Pass.
-Image `lmv-init-exec-arm64` (same Dockerfile as the smoke image, with exec built in). Driver: `python -m lmv_probe_driver.init_exec`. One run, one VM, everything through the platform endpoint on port 9100 with the bearer token. The WebSocket upgrades offered the platform's authentication subprotocols and the `Authorization` header together.
+## lambox-init exec in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-exec-arm64` (same Dockerfile as the smoke image, with exec built in). Driver: `python -m lambox_probe_driver.init_exec`. One run, one VM, everything through the platform endpoint on port 9100 with the bearer token. The WebSocket upgrades offered the platform's authentication subprotocols and the `Authorization` header together.
 
 | Check | Result |
 |---|---|
-| `sh -c` with output on both channels and `exit 7` | stdout `aarch64`, uid `0`, `/proc/1/comm` is `lmv-init`; stderr separate; exit event `exited`, code 7 |
+| `sh -c` with output on both channels and `exit 7` | stdout `aarch64`, uid `0`, `/proc/1/comm` is `lambox-init`; stderr separate; exit event `exited`, code 7 |
 | stdin through channel 4, then `stdin_close` | `cat` echoed the 21 bytes and exited 0 |
 | 8 MiB from `/dev/urandom` | all 8,388,608 bytes arrived, not truncated, 0.11 s to read the stream. Corrected later the same day: this was the VM's first bulk transfer and so ran inside an initial burst. The sustained rate is about 2 to 2.5 MiB/s (see "Transfer speed" below) |
 | Reconnect with `?stdout=6` after the exec finished | got exactly the bytes from offset 6 and the exit event again |
@@ -177,8 +179,8 @@ Image `lmv-init-exec-arm64` (same Dockerfile as the smoke image, with exec built
 
 Meaning for the design: an exec survives a suspend and resume with its process and buffers intact, so the CLI can reattach after a resume instead of failing the command. The first stream took 1.4 s end to end, most of it the first WebSocket connection through the endpoint; later ones took 0.02 to 0.03 s.
 
-## lmv-init files in a MicroVM: 2026-12-10. Pass.
-Image `lmv-init-fs-arm64`. Driver: `python -m lmv_probe_driver.init_fs`. One VM, all through the platform endpoint on port 9100.
+## lambox-init files in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-fs-arm64`. Driver: `python -m lambox_probe_driver.init_fs`. One VM, all through the platform endpoint on port 9100.
 
 | Check | Result |
 |---|---|
@@ -193,8 +195,8 @@ Image `lmv-init-fs-arm64`. Driver: `python -m lmv_probe_driver.init_fs`. One VM,
 
 `openat2` is not used. In this agent's sandbox a seccomp filter returns `ENOSYS` for it (`Seccomp: 2` in `/proc/self/status`; `strace` shows the call returning `ENOSYS` on a 6.12 kernel), and other container runtimes may do the same. Extraction instead opens one plain path component at a time with `openat(O_NOFOLLOW)`, which gives the same confinement for single components and needs no recent syscall. Mutating each guard (no `O_NOFOLLOW`, accept `..`, accept any symlink target, skip the single-component check, never replace a planted symlink, accept devices) makes the hostile-archive test fail.
 
-## lmv-init TCP tunnel in a MicroVM: 2026-12-10. Pass.
-Image `lmv-init-tcp-arm64`. Driver: `python -m lmv_probe_driver.init_tcp`. The probe runs as the app on `127.0.0.1:9101`. Every request went to the daemon on 9100 with a platform token scoped to 9100 only, so a tunnel needs no token for its target port.
+## lambox-init TCP tunnel in a MicroVM: 2026-12-10. Pass.
+Image `lmv-init-tcp-arm64`. Driver: `python -m lambox_probe_driver.init_tcp`. The probe runs as the app on `127.0.0.1:9101`. Every request went to the daemon on 9100 with a platform token scoped to 9100 only, so a tunnel needs no token for its target port.
 
 | Check | Result |
 |---|---|
@@ -209,15 +211,15 @@ Image `lmv-init-tcp-arm64`. Driver: `python -m lmv_probe_driver.init_tcp`. The p
 The two 4 MiB transfers were the VM's first bulk data, so they ran inside the burst described under "Transfer speed" and are not a sustained rate.
 
 ### T11: what survives suspend and resume. Partly answered.
-Survives: a running exec, its process and its output buffer (exec section above). Does not survive: a TCP tunnel's WebSocket (this section), and so, presumably, any WebSocket held across the suspend, exec streams included. Not separated: whether the platform cuts the connection at suspend or at resume. Meaning for the design: the CLI and SDKs reopen streams after a resume, from their last offsets for exec, and `lmv port-forward` reopens the tunnel for the next local connection.
+Survives: a running exec, its process and its output buffer (exec section above). Does not survive: a TCP tunnel's WebSocket (this section), and so, presumably, any WebSocket held across the suspend, exec streams included. Not separated: whether the platform cuts the connection at suspend or at resume. Meaning for the design: the CLI and SDKs reopen streams after a resume, from their last offsets for exec, and `lbx port-forward` reopens the tunnel for the next local connection.
 
 ### T17: the daemon's privileged work in the default capability set. Mostly answered.
-As PID 1 and root in the VM, `lmv-init` switched an exec to `nobody` (supplementary groups dropped), gave an uploaded file to 65534:65534 with `fchown`, created process groups and signalled them, and extracted tars with `openat(O_NOFOLLOW)`, `mkdirat`, `symlinkat`, `linkat` and `futimens`. Nothing was denied. Not checked: `PR_SET_CHILD_SUBREAPER` (not needed while the daemon is PID 1) and a `capsh --print` listing.
+As PID 1 and root in the VM, `lambox-init` switched an exec to `nobody` (supplementary groups dropped), gave an uploaded file to 65534:65534 with `fchown`, created process groups and signalled them, and extracted tars with `openat(O_NOFOLLOW)`, `mkdirat`, `symlinkat`, `linkat` and `futimens`. Nothing was denied. Not checked: `PR_SET_CHILD_SUBREAPER` (not needed while the daemon is PID 1) and a `capsh --print` listing.
 
 ### Transfer speed: a per-VM limit after a burst. Measured, cause not confirmed.
 The daemon is not the limit. Release build on loopback: 459 MiB/s upload, 935 MiB/s download for 32 MiB. The guest is not the limit either: `dd` reads the uploaded file at 8.4 GB/s from page cache (1 vCPU, 512 MiB VM, 9.8 GB root disk).
 
-Through the endpoint, a fresh VM made 8 MiB in the guest and moved it five times (`python -m lmv_probe_driver.xfer_order`):
+Through the endpoint, a fresh VM made 8 MiB in the guest and moved it five times (`python -m lambox_probe_driver.xfer_order`):
 
 | Order | Transport | Seconds | MiB/s |
 |---|---|---|---|
@@ -227,31 +229,31 @@ Through the endpoint, a fresh VM made 8 MiB in the guest and moved it five times
 | 4 | HTTP | 4.19 | 1.9 |
 | 5 | exec WebSocket | 3.17 | 2.5 |
 
-A second VM that started with a 32 MiB upload ran at 2.7 MiB/s up and 1.9 to 3.7 MiB/s down from the start. So the first few MiB out of a VM move at the path's full speed, and after that transfers run at about 2 to 3 MiB/s (roughly 20 Mbit/s) over WebSocket and HTTP alike. The path from this host is not the cause, since the burst crossed it at 89 MiB/s. Open: whether the sustained rate scales with the VM's memory size (as CPU and network do for Lambda functions), whether upload and download share one budget, and how fast the burst refills. Meaning for the design: `lmv cp` of large trees will be slow at 512 MiB, so the CLI should show progress and a rate, and the docs should say that data the guest can fetch itself (from S3 or a registry) moves faster than through the endpoint.
+A second VM that started with a 32 MiB upload ran at 2.7 MiB/s up and 1.9 to 3.7 MiB/s down from the start. So the first few MiB out of a VM move at the path's full speed, and after that transfers run at about 2 to 3 MiB/s (roughly 20 Mbit/s) over WebSocket and HTTP alike. The path from this host is not the cause, since the burst crossed it at 89 MiB/s. Open: whether the sustained rate scales with the VM's memory size (as CPU and network do for Lambda functions), whether upload and download share one budget, and how fast the burst refills. Meaning for the design: `lbx cp` of large trees will be slow at 512 MiB, so the CLI should show progress and a rate, and the docs should say that data the guest can fetch itself (from S3 or a registry) moves faster than through the endpoint.
 
-## The lmv CLI end to end: 2026-12-10. Pass.
-`tools/e2e/cli-e2e.sh lmv-init-tcp-arm64` with the release `lmv` binary: 17 of 17 checks passed against one VM (first reported as 18; corrected from the run's log the same day). `lmv run` returned a ready VM in 3 s (RUNNING, then the daemon's health and a token check). Checked: the token file is `0600`; `get` and `health`; `exec` output, exit status (7), separate stderr, `-i` stdin, `-e`, `--timeout` exiting 124; `cp` of a tree with a symlink up and back down, identical by `diff -r`; `port-forward` listening on `127.0.0.1` and reaching the app on 9101; a 30-second `exec` across `suspend --wait` and `resume --wait` exiting 0 with all 30 lines in order, after one automatic reconnect of its output stream; `terminate` deleting the token file.
+## The lbx CLI end to end: 2026-12-10. Pass.
+`tools/e2e/cli-e2e.sh lmv-init-tcp-arm64` with the release `lbx` binary: 17 of 17 checks passed against one VM (first reported as 18; corrected from the run's log the same day). `lbx run` returned a ready VM in 3 s (RUNNING, then the daemon's health and a token check). Checked: the token file is `0600`; `get` and `health`; `exec` output, exit status (7), separate stderr, `-i` stdin, `-e`, `--timeout` exiting 124; `cp` of a tree with a symlink up and back down, identical by `diff -r`; `port-forward` listening on `127.0.0.1` and reaching the app on 9101; a 30-second `exec` across `suspend --wait` and `resume --wait` exiting 0 with all 30 lines in order, after one automatic reconnect of its output stream; `terminate` deleting the token file.
 
 A first run failed every WebSocket step: the AWS SDK enables rustls with `aws-lc-rs` and `tokio-tungstenite` enables `ring`, so rustls could not pick a process-wide provider and panicked. The SDK now gives its WebSocket connector an explicit `aws-lc-rs` config and installs no global provider (a unit test covers both).
 
 ## Daemon without a token: 2026-12-10. Pass, on the second design.
 The daemon's per-VM bearer token was dropped. The platform's auth token for port 9100 is now the only credential, and the daemon checks who is on the other end of each connection (protocol draft, section 3). `tools/e2e/cli-e2e.sh lmv-init-peer2-arm64`: 19 of 19 checks pass (first reported as 21 of 21; corrected from the run's log). The two token-file checks are gone, and four are new:
 
-- A probe running as `nobody` inside the guest called `GET /v1/ping` on the daemon and got `403 E_FORBIDDEN_PEER`, "the connection belongs to uid 65534, which a process in this guest runs as (pid 11, lmv-probe)". The root app made the same call and got `200`. (`tools/e2e/peer-check.sh` shows both answers.)
-- A VM started with the plain AWS CLI and no run hook payload took `lmv exec` without any setup.
+- A probe running as `nobody` inside the guest called `GET /v1/ping` on the daemon and got `403 E_FORBIDDEN_PEER`, "the connection belongs to uid 65534, which a process in this guest runs as (pid 11, lambox-probe)". The root app made the same call and got `200`. (`tools/e2e/peer-check.sh` shows both answers.)
+- A VM started with the plain AWS CLI and no run hook payload took `lbx exec` without any setup.
 
 The first design failed open, and only the live run showed it. It refused a peer whose socket a process in the container held, and served one no process held, on the reasoning that the platform's proxy is outside the container. In the VM, root cannot read other users' `/proc/<pid>/fd` (no `CAP_SYS_PTRACE`), so the `nobody` probe's socket looked unheld and was served (`200 OK`, image `lmv-init-peer-arm64`). The local tests passed because there the daemon and its callers ran as one user. The rule now uses process uids from `/proc/<pid>/status`, which every user can read, and unit tests cover a container that runs a process as the proxy's uid.
 
-## lmv as a SAM CLI plugin: 2026-12-10. Pass.
-SAM CLI's plugin host code (`samcli/lib/plugins/launch.py` and `context.py` on its `feat/sam-dev-ldk` branch, commit `94d18561d`) launched `lmv` the way `sam dev` launches `ldk`: manifest api check, SAM CLI's own options split out of argv, context built and validated against SAM CLI's schema, `SAM_*` environment, SIGTERM forwarded. Nothing in SAM CLI mounts `sam microvm` yet, so `tools/e2e/sam_plugin_host.py` calls those functions directly, and `microvm_images` (the proposed schema addition, `CONTEXT-SCHEMA-ADDITION.md`) is added to the context SAM CLI built. `tools/e2e/sam-plugin-e2e.sh`: 10 of 10 checks pass against one VM.
+## lbx as a SAM CLI plugin: 2026-12-10. Pass.
+SAM CLI's plugin host code (`samcli/lib/plugins/launch.py` and `context.py` on its `feat/sam-dev-ldk` branch, commit `94d18561d`) launched `lbx` the way `sam dev` launches `ldk`: manifest api check, SAM CLI's own options split out of argv, context built and validated against SAM CLI's schema, `SAM_*` environment, SIGTERM forwarded. Nothing in SAM CLI mounts `sam microvm` yet, so `tools/e2e/sam_plugin_host.py` calls those functions directly, and `microvm_images` (the proposed schema addition, `CONTEXT-SCHEMA-ADDITION.md`) is added to the context SAM CLI built. `tools/e2e/sam-plugin-e2e.sh`: 10 of 10 checks pass against one VM.
 
 - `sam microvm run --region us-west-2 --profile harold` with no image argument picked the template's only image (`Sandbox`) from the context, and with `SAM_OUTPUT_MODE=json` printed one `{"event":"ready",...,"logicalId":"Sandbox"}` line.
 - samconfig's `[default.microvm_run.parameters]` (`idle_timeout = 120`, `max_duration = 900`) reached the VM: `GetMicrovm` reported `maxIdleDurationSeconds` 120 and `maximumDurationInSeconds` 900.
 - `exec` output and exit status (7) passed through the host.
-- A SIGTERM to the host, forwarded by SAM CLI's launcher, ended `lmv exec ... sleep 300` with status 143 within 15 s, and the `sleep` no longer ran in the VM.
+- A SIGTERM to the host, forwarded by SAM CLI's launcher, ended `lbx exec ... sleep 300` with status 143 within 15 s, and the `sleep` no longer ran in the VM.
 - In json mode a failure printed `{"code":"E_AWS","event":"error","message":"ResourceNotFoundException: MicroVM not found: ..."}`.
 
-IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGRESS` and needs `lambda:PassNetworkConnector` on `arn:aws:lambda:<region>:aws:network-connector:aws-network-connector:INTERNET_EGRESS`; a session policy without it failed with `AccessDeniedException`. The `HTTP_INGRESS` connector lmv always passes probably needs the same permission; not tested on its own. Document both in lmv's IAM permissions.
+IAM, found on the way: `RunMicrovm` without egress connectors gets `INTERNET_EGRESS` and needs `lambda:PassNetworkConnector` on `arn:aws:lambda:<region>:aws:network-connector:aws-network-connector:INTERNET_EGRESS`; a session policy without it failed with `AccessDeniedException`. The `HTTP_INGRESS` connector lbx always passes probably needs the same permission; not tested on its own. Document both in lbx's IAM permissions.
 
 ## The Python SDK end to end: 2026-12-10. Pass.
 `sdks/python/.venv/bin/python tools/e2e/python_sdk_e2e.py lmv-init-peer2-arm64`: 14 of 14 checks pass against one VM (Python 3.12, boto3 1.44.22, websockets 17.4). `Microvms.run` returned a ready VM in 1.4 s. Checked: health; `Daemon.run` output, status 7 with stderr, stdin, a timeout as 124; upload, stat and a byte-identical 1 MiB download; tar up and down; `E_FS_NOT_FOUND` for a missing file; `forward(9101)` reaching the app and listening on loopback only; a 20-second command across `suspend` and `resume`, all 20 lines in order, with at least one automatic reconnect of the follower; terminate.
@@ -268,48 +270,48 @@ SDK finding, not platform: websockets before 14.1 drops frames that are still bu
 - **Execution role, in the metadata service:** the VM started with a key that expired 55 minutes after `LastUpdated` (16:59:39 to 17:54:39). The platform replaced it at 17:29:55, 30 minutes in and 25 minutes before expiry, with a new key expiring 18:24:55. Between replacements it rewrote the document without a new key: `LastUpdated` moved to 17:17:52 and again to 17:48:02, with the same key and expiry.
 - **The broker across that rotation:** `AssumeRole` succeeded at every session renewal, before and after the execution role's key changed. The SDK's credential cache reads the metadata service again before the cached key expires, so the broker needs no refresh logic of its own.
 
-## `lmv agent run --pr`: 2026-12-10. Pass.
-`lmv agent run lmv-agents-arm64 --repo bnusunny/lmv --branch lmv/agent-pr-demo --pr`, after the test App gained Pull requests: read and write.
+## `lbx agent run --pr`: 2026-12-10. Pass.
+`lbx agent run lmv-agents-arm64 --repo bnusunny/lambox --branch lmv/agent-pr-demo --pr`, after the test App gained Pull requests: read and write.
 
 - The session's allow list added `api.github.com:443`, and its git token asked for `contents: write` and `pull_requests: write`.
-- Claude Code wrote `docs/PR_DEMO.md` in 4 turns (12 s, $0.11). `lmv` pushed the branch, then opened [bnusunny/lmv#1](https://github.com/bnusunny/lmv/pull/1) from inside the session with that token: author `app/lmv-test-vendor-bnusunny`, base `main`, one file, with the task and the agent's summary as its description.
-- The first run, minutes after the App's permission changed, failed at the clone: the vendor's token request got GitHub's 422 "The permissions requested are not granted to this installation." A few minutes later the installation showed `pull_requests: write` and the same command passed. `lmv` now adds a hint naming the permission to grant when a clone fails that way.
+- Claude Code wrote `docs/PR_DEMO.md` in 4 turns (12 s, $0.11). `lbx` pushed the branch, then opened [bnusunny/lambox#1](https://github.com/bnusunny/lambox/pull/1) from inside the session with that token: author `app/lmv-test-vendor-bnusunny`, base `main`, one file, with the task and the agent's summary as its description.
+- The first run, minutes after the App's permission changed, failed at the clone: the vendor's token request got GitHub's 422 "The permissions requested are not granted to this installation." A few minutes later the installation showed `pull_requests: write` and the same command passed. `lbx` now adds a hint naming the permission to grant when a clone fails that way.
 
-## `lmv ssh`: 2026-12-11. Pass.
-One VM from `lmv-agents-arm64`, which had no `sshd`. The first `lmv ssh` installed `openssh-server` with `dnf` (dnf5 on AL2023 minimal rejects `-q`, so the install logs to a file instead), generated a host key, and started `sshd` on `127.0.0.1:2222`; `ss` showed it listening on loopback only.
+## `lbx ssh`: 2026-12-11. Pass.
+One VM from `lmv-agents-arm64`, which had no `sshd`. The first `lbx ssh` installed `openssh-server` with `dnf` (dnf5 on AL2023 minimal rejects `-q`, so the install logs to a file instead), generated a host key, and started `sshd` on `127.0.0.1:2222`; `ss` showed it listening on loopback only.
 
 - **Sessions:** a remote command as root (0.7 s for a later session), as `agent` (whose `!` password field was changed to `*`), an exit status (7) passed through, 20 MiB from the VM, and an interactive login with a real terminal (`/dev/pts/0`). The host key matched the one pinned through the daemon (`is known and matches the ED25519 host key`). After each session the key file was empty again. A user the VM does not have was refused before `ssh` started.
-- **A bug found live:** the first sessions stopped right after key exchange (`Connection reset without closing handshake`). `lmv port-forward` carried the same login fine, which placed the fault in the stdin/stdout pipe: the tunnel relay never flushed its writer, and tokio's `stdout` buffers, so ssh never received the server's encrypted reply. The relay now flushes after each write; a regression test fails without it.
+- **A bug found live:** the first sessions stopped right after key exchange (`Connection reset without closing handshake`). `lbx port-forward` carried the same login fine, which placed the fault in the stdin/stdout pipe: the tunnel relay never flushed its writer, and tokio's `stdout` buffers, so ssh never received the server's encrypted reply. The relay now flushes after each write; a regression test fails without it.
 - `sshd` logs "'UsePAM no' is not supported in this build" on AL2023, and logins with keys work regardless.
-- **`--config`** (a second VM): the printed entry worked with plain `ssh -F` and `scp`; a second `--config` reused the key (one line in the VM); `--revoke` emptied the VM's key file and deleted `~/.lmv/ssh/<id>/`, after which `ssh` refused to connect. `--revoke` against the terminated VM got a 502 from the endpoint and still deleted the local key.
+- **`--config`** (a second VM): the printed entry worked with plain `ssh -F` and `scp`; a second `--config` reused the key (one line in the VM); `--revoke` emptied the VM's key file and deleted `~/.lambox/ssh/<id>/`, after which `ssh` refused to connect. `--revoke` against the terminated VM got a 502 from the endpoint and still deleted the local key.
 
-## `lmv image`: 2026-12-11. Pass.
-`tools/e2e/image_probe.py`, driving the `lmv` CLI with the probe build role and a static aarch64 `lmv-init`: 21 of 21 checks on the sixth run. The earlier runs found bugs in `lmv` and facts about the platform, all recorded in `IMAGES.md` §11:
+## `lbx image`: 2026-12-11. Pass.
+`tools/e2e/image_probe.py`, driving the `lbx` CLI with the probe build role and a static aarch64 `lambox-init`: 21 of 21 checks on the sixth run. The earlier runs found bugs in `lbx` and facts about the platform, all recorded in `IMAGES.md` §11:
 
 - **Versions** are named `1.0`, `2.0`, ... and listed newest first. `UpdateMicrovmImageVersion` with a version that does not exist (`1`) answered success and changed nothing.
-- **Idempotency tokens are remembered past a deletion.** A `CreateMicrovmImage` whose client token matched one used before, for an image since deleted, got `ResourceNotFoundException` naming the deleted image, repeatedly and minutes later. `lmv` now leaves the token to the SDK, which makes one per call.
+- **Idempotency tokens are remembered past a deletion.** A `CreateMicrovmImage` whose client token matched one used before, for an image since deleted, got `ResourceNotFoundException` naming the deleted image, repeatedly and minutes later. `lbx` now leaves the token to the SDK, which makes one per call.
 - **Deleted images** stay in `ListMicrovmImages` as `DELETED` for a while; the name can be created again meanwhile.
 - **INACTIVE versions** cannot be started: `RunMicrovm` answered "No active version found for MicroVM image ... and version 1.0". Marking the version `ACTIVE` again made it usable.
 - **The last version** of an image cannot be deleted alone: "This is the last version. Please delete the entire image".
-- **Builds:** 103 s each from request to `CREATED`/`UPDATED`, both Graviton builds `PENDING` then `IN_PROGRESS` after about 6 s. A build whose app exits without `lmv-init` failed in about 92 s with "MicroVM terminated during the ready lifecycle hook" on both builds, and the app's output was in `/aws/lambda-microvms/<name>`.
+- **Builds:** 103 s each from request to `CREATED`/`UPDATED`, both Graviton builds `PENDING` then `IN_PROGRESS` after about 6 s. A build whose app exits without `lambox-init` failed in about 92 s with "MicroVM terminated during the ready lifecycle hook" on both builds, and the app's output was in `/aws/lambda-microvms/<name>`.
 - **What passed:** `init`; `build` creating version 1 and then version 2 of the same image; `.dockerignore`; a VM from each version reading the image's own file (`run` and `run --image-version 1`); `versions` and `get`; `retire` and `restore`; the failed build's reasons and log lines; `logs`; `delete` asking first, deleting a version, and refusing the last one; deleting both images.
 
-## Many agents at once (`lmv agent run --tasks`): 2026-12-10. Pass.
-`lmv agent run lmv-agents-arm64 --tasks tasks.json --parallel 3 --repo bnusunny/lmv`, patch mode, three tasks: two on Claude Code, one on Codex, each asked to summarize one source file in a new doc.
+## Many agents at once (`lbx agent run --tasks`): 2026-12-10. Pass.
+`lbx agent run lmv-agents-arm64 --tasks tasks.json --parallel 3 --repo bnusunny/lambox`, patch mode, three tasks: two on Claude Code, one on Codex, each asked to summarize one source file in a new doc.
 
 - Three VMs started together; each session was ready 2 to 3 s after its `RunMicrovm` returned, and each task cloned onto its own branch (`lmv/agent-<name>-<id>`).
 - The Claude Code tasks took 3 turns each (9 s, $0.13 and $0.14); the whole task, VM start to terminate, took 57 s. The Codex task took 88 s.
 - All three patches apply on `main`, all three VMs were terminated, and the exit status was 0. The summary table listed each task's agent, result, time and patch.
 
-## Egress TTL expiry, and `lmv agent run --agent codex`: 2026-12-10. Pass.
-Image `lmv-agents-arm64`: lmv-init with TTL expiry, and Claude Code, Codex CLI and Kiro CLI 3.10.1 baked in (`image/probe/variants/agent`). Kiro's installer needs `unzip` and puts one 208 MB binary in root's `~/.local/bin`; the image moves it to `/usr/local/bin`.
+## Egress TTL expiry, and `lbx agent run --agent codex`: 2026-12-10. Pass.
+Image `lmv-agents-arm64`: lambox-init with TTL expiry, and Claude Code, Codex CLI and Kiro CLI 3.10.1 baked in (`image/probe/variants/agent`). Kiro's installer needs `unzip` and puts one 208 MB binary in root's `~/.local/bin`; the image moves it to `/usr/local/bin`.
 
 - **TTL expiry** (`tools/e2e/egress_probe.py --ttl`, 25 of 25): github.com's address, learned from DNS, was reachable by address; 210 s later (its 60 s TTL, the 120 s grace and a 15 s sweep) the same connect was refused, and a new lookup allowed it again. The rest of the probe passed unchanged.
-- **Codex through `lmv agent run`** (`--agent codex --repo bnusunny/lmv`, patch mode): `lmv` wrote `~/.codex/config.toml` in the session, and Codex (`us.openai.gpt-6-astra` on Bedrock) read `agent.rs` and wrote `docs/CODEX_DEMO.md`, 18,864 tokens. The patch applies on `main`; exit status 0.
-- **Kiro through `lmv agent run`:** without `KIRO_API_KEY` in the caller's environment, `lmv` refuses before starting a VM; in the VM, `kiro-cli chat --no-interactive` without a key answers "Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first."
-  - **With a key** (run by Harold from his terminal, `--agent kiro --repo bnusunny/lmv`, patch mode): the session (`egress: allow` with `*.kiro.dev:443`, `q.us-east-1.amazonaws.com:443` and `github.com:443`, no session role) was ready 8 s after `RunMicrovm` returned. Kiro CLI ran two commands and wrote `docs/KIRO_DEMO.md`; the 1.2 KB patch applies on `main`, and the VM was terminated. Kiro said it read only the first 200 of the file's 760 lines.
+- **Codex through `lbx agent run`** (`--agent codex --repo bnusunny/lambox`, patch mode): `lbx` wrote `~/.codex/config.toml` in the session, and Codex (`us.openai.gpt-6-astra` on Bedrock) read `agent.rs` and wrote `docs/CODEX_DEMO.md`, 18,864 tokens. The patch applies on `main`; exit status 0.
+- **Kiro through `lbx agent run`:** without `KIRO_API_KEY` in the caller's environment, `lbx` refuses before starting a VM; in the VM, `kiro-cli chat --no-interactive` without a key answers "Not logged in. Set the KIRO_API_KEY environment variable or run `kiro-cli login` first."
+  - **With a key** (run by Harold from his terminal, `--agent kiro --repo bnusunny/lambox`, patch mode): the session (`egress: allow` with `*.kiro.dev:443`, `q.us-east-1.amazonaws.com:443` and `github.com:443`, no session role) was ready 8 s after `RunMicrovm` returned. Kiro CLI ran two commands and wrote `docs/KIRO_DEMO.md`; the 1.2 KB patch applies on `main`, and the VM was terminated. Kiro said it read only the first 200 of the file's 760 lines.
   - Kiro CLI also printed "Cannot open directory /local/p4clients/pkgbuild-const/.../ssl/certs to load OpenSSL certificates" (a build path baked into its Node runtime; TLS worked anyway) and "[sandbox] Sandbox is off" (its own sandbox; the session's fence is what limits it here).
-- **Scheduled jobs and vault secrets:** a Kiro Crew script job can receive the key from the vault, but the gateway that runs it has no `harold` profile. Before the fix in `82342b1`, `lmv --profile harold` there silently fell back to the dev desktop's instance role in another account. A named profile now fails when it cannot be loaded.
+- **Scheduled jobs and vault secrets:** a Kiro Crew script job can receive the key from the vault, but the gateway that runs it has no `harold` profile. Before the fix in `82342b1`, `lbx --profile harold` there silently fell back to the dev desktop's instance role in another account. A named profile now fails when it cannot be loaded.
 
 ## Codex CLI on Bedrock: 2026-12-10. Pass.
 `tools/e2e/codex_probe.py lmv-broker-egress2-arm64`, one privileged VM. Codex was installed from npm as root (`@openai/codex`, codex-cli 0.176.0, 10 to 18 s). Then `codex exec` ran in a session `s-codex` (user `agent`) whose only network was `bedrock-runtime.us-west-2.amazonaws.com:443`, with the Bedrock-only session policy and `~/.codex/config.toml` naming the `amazon-bedrock-runtime` provider and `us.openai.gpt-6-astra`. 4 of 4 checks passed on the second run.
@@ -319,13 +321,13 @@ Image `lmv-agents-arm64`: lmv-init with TTL expiry, and Claude Code, Codex CLI a
 - **Second run:** Codex wrote `fib.js`, ran it and answered `832040` in 5 s, 10,303 tokens.
 - **Other traffic:** Codex also tried `chatgpt.com`, `ab.chatgpt.com`, `api.github.com` and `github.com`; the allow list refused them, and the task did not need them.
 
-## `lmv agent run`: 2026-12-10. Pass (patch mode).
-`lmv agent run lmv-broker-egress2-arm64 --repo bnusunny/lmv --git-vendor lmv-probe-github-vendor` with `lmv-probe-exec-role` and `lmv-probe-session-role`, and a task to write a three-bullet summary of `egress.rs` to a new file.
+## `lbx agent run`: 2026-12-10. Pass (patch mode).
+`lbx agent run lmv-broker-egress2-arm64 --repo bnusunny/lambox --git-vendor lmv-probe-github-vendor` with `lmv-probe-exec-role` and `lmv-probe-session-role`, and a task to write a three-bullet summary of `egress.rs` to a new file.
 
 - The VM started, and the session (`egress: allow` with `bedrock-runtime.us-west-2.amazonaws.com:443` and `github.com:443`, Bedrock-only session policy, `contents: read` git token) was ready 3 s after `RunMicrovm` returned.
 - The repository was cloned onto `lmv/agent-5bb53452`. Claude Code read `egress.rs`, listed `docs/`, and wrote `docs/AGENT_DEMO.md`: 4 turns, 16 s, $0.15 at list price.
 - The changes came back as a 1.8 KB patch, which `git apply --check` accepts on `main`. The VM was terminated. Exit status 0.
-- `--push`, run later with `--branch lmv/agent-push-demo`: the session got a `contents: write` token, Claude Code wrote `docs/PUSH_DEMO.md` in 5 turns (15 s, $0.12), and `lmv` committed it as "lmv agent" and pushed the branch. GitHub showed the branch at `07d09f2`, one commit ahead of `main`, with that one file; `lmv` printed the branch and compare links and terminated the VM.
+- `--push`, run later with `--branch lmv/agent-push-demo`: the session got a `contents: write` token, Claude Code wrote `docs/PUSH_DEMO.md` in 5 turns (15 s, $0.12), and `lbx` committed it as "lbx agent" and pushed the branch. GitHub showed the branch at `07d09f2`, one commit ahead of `main`, with that one file; `lbx` printed the branch and compare links and terminated the VM.
 
 ## Allow-list egress: 2026-12-10. Pass.
 `tools/e2e/egress_probe.py lmv-broker-egress2-arm64`, one privileged VM, one session `s-allow` (user `agent`) with `egress: allow` and `["github.com", "*.amazonaws.com:443", "1.1.1.1:443"]`, plus the Bedrock-only session role. 23 of 23 checks passed on the second run.
@@ -341,19 +343,19 @@ The first run failed 3 checks, all DNS through Node's resolver (c-ares) to a nam
 - The guest's `/etc/resolv.conf` lists `127.0.0.2` and then `169.254.53.53`.
 
 ## Claude Code on Bedrock on a real repository: 2026-12-10. Pass.
-`tools/e2e/claude_repo_probe.py lmv-broker-git-arm64`, one privileged 512 MiB VM, one session `s-claude` for the user `agent` with both kinds of brokered credentials: `lmv-probe-session-role` narrowed to Bedrock, and `bnusunny/lmv` with `contents: read` through `lmv-probe-github-vendor`. 7 of 7 checks passed.
+`tools/e2e/claude_repo_probe.py lmv-broker-git-arm64`, one privileged 512 MiB VM, one session `s-claude` for the user `agent` with both kinds of brokered credentials: `lmv-probe-session-role` narrowed to Bedrock, and `bnusunny/lambox` with `contents: read` through `lmv-probe-github-vendor`. 7 of 7 checks passed.
 
-- **Task:** clone the private `bnusunny/lmv`, run the Node.js SDK's test suite with nothing skipped, without changing the repository, and report the counts.
-- **Result:** Claude Code 2.1.341 (Sonnet 4.6 on Bedrock) cloned the repository at `6d74c9e`, found that the daemon tests skip without an lmv-init binary, set `LMV_INIT_BIN=/usr/local/bin/lmv-init` (the VM's own daemon), and reported `tests=92 pass=92 fail=0 skipped=0`. That is the same count as on the development machine. 31 turns, 104 s, $0.45 at list price. No tracked file changed.
+- **Task:** clone the private `bnusunny/lambox`, run the Node.js SDK's test suite with nothing skipped, without changing the repository, and report the counts.
+- **Result:** Claude Code 2.1.341 (Sonnet 4.6 on Bedrock) cloned the repository at `6d74c9e`, found that the daemon tests skip without an lambox-init binary, set `LAMBOX_INIT_BIN=/usr/local/bin/lambox-init` (the VM's own daemon), and reported `tests=92 pass=92 fail=0 skipped=0`. That is the same count as on the development machine. 31 turns, 104 s, $0.45 at list price. No tracked file changed.
 - **Credentials:** the agent's environment had no AWS key; the Bedrock SDK and git each found the broker on their own. The agent did no credential setup.
-- **Fit:** `npm install`, `tsc`, 92 tests (which start their own lmv-init daemons on loopback) and Claude Code ran together in 512 MiB.
+- **Fit:** `npm install`, `tsc`, 92 tests (which start their own lambox-init daemons on loopback) and Claude Code ran together in 512 MiB.
 
 ## Pushing to GitHub from a session: 2026-12-10. Pass.
-`tools/e2e/git_push_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may invoke `lmv-probe-github-vendor`. The vendor signs as the test GitHub App `lmv-test-vendor-bnusunny` (contents write, metadata read), installed on the private repository `bnusunny/lmv` only. Three sessions ran for the user `agent`: `s-push` (`bnusunny/lmv`, contents write), `s-read` (the same, contents read) and `s-elsewhere` (`bnusunny/aws-sam-cli`, which the App is not installed on).
+`tools/e2e/git_push_probe.py lmv-broker-git-arm64`, one privileged VM with `lmv-probe-exec-role`, which may invoke `lmv-probe-github-vendor`. The vendor signs as the test GitHub App `lmv-test-vendor-bnusunny` (contents write, metadata read), installed on the private repository `bnusunny/lambox` only. Three sessions ran for the user `agent`: `s-push` (`bnusunny/lambox`, contents write), `s-read` (the same, contents read) and `s-elsewhere` (`bnusunny/aws-sam-cli`, which the App is not installed on).
 
 12 of 12 checks passed on the third run. The first two failed on probe bugs: `git commit <path>` with an untracked file, a literal `{GIT}` in a plain string, and a read-back through `GET /repos/.../branches/<name>`, which answers 404 for a name with a slash; `GET /repos/.../git/ref/heads/<name>` does not.
 
-- **Clone and push:** `s-push` cloned the private repository and pushed commit `28188f8a` to the new branch `lmv-probe/push-from-microvm`; GitHub had the branch at that commit. The probe deleted the branch afterwards.
+- **Clone and push:** `s-push` cloned the private repository and pushed commit `28188f8a` to the new branch `lambox-probe/push-from-microvm`; GitHub had the branch at that commit. The probe deleted the branch afterwards.
 - **Another repository:** from `s-push`, `git push https://github.com/bnusunny/aws-sam-cli.git` was refused by the broker ("not one of the session's repositories"), before anything reached GitHub.
 - **Permissions reach GitHub:** `s-read` cloned, and its push got GitHub's 403 "Write access to repository not granted". The vendor's log shows GitHub granted `contents: write` to `s-push` and `contents: read` to `s-read`.
 - **The App's reach:** for `s-elsewhere` the vendor passed on GitHub's 422 ("not accessible to the parent installation"), and git got no credential.
@@ -364,10 +366,10 @@ The first run failed 3 checks, all DNS through Node's resolver (c-ares) to a nam
 
 20 of 20 checks passed on the second run. The first run gave `s-git` an `org/denied` repository too, and the vendor, which is asked once per host for all the session's repositories, refused the whole host: the broker behaved as designed and the probe was changed.
 
-- **Configuration:** `git config --show-origin` in `s-git` shows two `command line` entries for `credential.https://github.com.helper`: the empty reset, then `/usr/local/bin/lmv-init git-credential`. `s-plain` has no `GIT_CONFIG_*` or `LMV_CREDS_*`, and `s-git` has no AWS endpoint.
+- **Configuration:** `git config --show-origin` in `s-git` shows two `command line` entries for `credential.https://github.com.helper`: the empty reset, then `/usr/local/bin/lambox-init git-credential`. `s-plain` has no `GIT_CONFIG_*` or `LAMBOX_CREDS_*`, and `s-git` has no AWS endpoint.
 - **git credential fill** returned `username=x-access-token`, the stub's token and `password_expiry_utc` for `org/app.git`. A second fill and one for `org/tools` came from the cache. `org/lib` got nothing ("not one of the session's repositories"), `gitlab.com` had no helper, and `s-denied` saw the vendor's refusal in git's output.
 - **Real HTTPS:** `git ls-remote https://github.com/org/app.git` with `GIT_CURL_VERBOSE` got a 401, sent `Authorization: Basic <redacted>` with the stub's token, and failed with "Authentication failed", as a stub token should.
-- **Refusals:** `s-git`'s token from `s-other` ("pid 64 is in /lmv/s-other, not the session's cgroup") and from the same user outside any session ("pid 67 is in /").
+- **Refusals:** `s-git`'s token from `s-other` ("pid 64 is in /lambox/s-other, not the session's cgroup") and from the same user outside any session ("pid 67 is in /").
 - **Renewal:** 126 s after the first mint, with 4 m 54 s left, the next fill got a new token. After a suspend and resume, a new one again. After `DELETE`, the helper cannot read the token file.
 - **Logs:** the runtime log has each mint and refusal and no token. The vendor's log shows the request `{'host': 'github.com', 'repositories': ['org/app', 'org/tools'], 'permissions': {'contents': 'read'}, 'session': 's-git', 'microvm_id': 'microvm-74413983-...'}`.
 
@@ -382,7 +384,7 @@ The first run failed 3 checks, all DNS through Node's resolver (c-ares) to a nam
 - **Identity:** with credentials from the endpoint, STS reported `assumed-role/lmv-probe-session-role/lmv-s-agent` (and `.../lmv-s-wide`). The metadata service stayed refused to the session.
 - **Narrowing:** `ListBuckets` was 403 for `s-agent`, whose session policy took it away, and 200 for `s-wide`.
 - **Refusals,** each logged with its reason:
-  - `s-agent`'s token used from `s-wide`: "pid 105 is in /lmv/s-wide, not the session's cgroup";
+  - `s-agent`'s token used from `s-wide`: "pid 105 is in /lambox/s-wide, not the session's cgroup";
   - the same user outside any session: "pid 120 is in /";
   - root: "the connection belongs to uid 0, not the session's 1000";
   - another user, who could not read the file: "no session has this token".
@@ -391,14 +393,14 @@ The first run failed 3 checks, all DNS through Node's resolver (c-ares) to a nam
 - **Delete:** after `DELETE`, the token is refused and its file is gone.
 - **Runtime log:** it has each mint and each refusal, and no credential value.
 - **CloudTrail:**
-  - `AssumeRole` by `lmv-probe-exec-role/Lambda-microvmsExecutor-microvm-b33a2f77-...` (this run's VM), with `sourceIdentity` `lmv-s-agent`, tags `lmv:session` and `lmv:microvm`, and the session policy.
+  - `AssumeRole` by `lmv-probe-exec-role/Lambda-microvmsExecutor-microvm-b33a2f77-...` (this run's VM), with `sourceIdentity` `lmv-s-agent`, tags `lambox:session` and `lambox:microvm`, and the session policy.
   - A `ListBuckets` `AccessDenied` for `assumed-role/lmv-probe-session-role/lmv-s-agent` with `sourceIdentity` `lmv-s-agent`. That event is matched by session name, and both runs' `s-agent` were denied, so it may be the first run's.
 
-## Sessions in lmv-init: 2026-12-10. Pass.
+## Sessions in lambox-init: 2026-12-10. Pass.
 `tools/e2e/session_probe.py lmv-init-sessions2-arm64 lmv-init-sessions-default-arm64`: 30 of 30 checks. The two images are built from one zip, the first with `ALL` and the second without. What was checked:
 - **The privileged VM:**
   - Health lists `sessions`.
-  - A session exec, and its children, run as the session's user (`nobody`) in `/sys/fs/cgroup/lmv/<id>`, with `LMV_SESSION` set and `NoNewPrivs` 1.
+  - A session exec, and its children, run as the session's user (`nobody`) in `/sys/fs/cgroup/lambox/<id>`, with `LAMBOX_SESSION` set and `NoNewPrivs` 1.
   - `open` refuses the metadata service and keeps other egress (Lambda 403) and DNS. The same user outside any session still reaches the metadata service, so the fence is the session's.
   - `none` refuses a connect to `1.1.1.1` (curl exit 7) and every name lookup, and keeps loopback (the daemon's `/v1/health` answers).
   - A session process cannot leave its cgroup, detach the programs, or call the daemon's `/v1/*` (`E_FORBIDDEN_PEER`).
@@ -407,7 +409,7 @@ The first run failed 3 checks, all DNS through Node's resolver (c-ares) to a nam
   - After a suspend and resume, the remaining `none` session was still listed, still refused egress and still allowed loopback.
 - **The default VM:** health has no `sessions`, and `PUT` is 501 `E_SESSION_UNFENCED` ("no cgroup v2 hierarchy at /sys/fs/cgroup"). Nothing was created.
 
-Found on the way: the guest's `/etc/resolv.conf` names `127.0.0.2`, a resolver on loopback that forwards out. The first build's `none` allowed loopback, so names still resolved, which is a way out through DNS queries. `none` now also refuses port 53 on loopback (`lmv-bpf`, tested in its interpreter and live). The driver also gained a connect to a literal address, because with DNS refused a URL with a host name fails at resolution (curl exit 6) before any connect.
+Found on the way: the guest's `/etc/resolv.conf` names `127.0.0.2`, a resolver on loopback that forwards out. The first build's `none` allowed loopback, so names still resolved, which is a way out through DNS queries. `none` now also refuses port 53 on loopback (`lambox-bpf`, tested in its interpreter and live). The driver also gained a connect to a literal address, because with DNS refused a URL with a host name fails at resolution (curl exit 6) before any connect.
 
 ## Claude Code on Bedrock in a MicroVM: 2026-12-10. Pass.
 `tools/e2e/claude_probe.py lmv-agent-claude-arm64`, one privileged VM with `lmv-probe-exec-role` (inline policy `lmv-probe-bedrock`: invoke two Claude inference profiles).
@@ -424,11 +426,11 @@ Found on the way: the guest's `/etc/resolv.conf` names `127.0.0.2`, a resolver o
 - The platform answers a WebSocket upgrade that offers `lambda-microvms.authentication.<token>`, `lambda-microvms` and `lambda-microvms.port.9100` with one of them. The `ws` library requires that; an SDK fallback for a server that picks none was never used and was removed.
 
 ## Privileged mode and the metadata service: 2026-12-10. Mostly answered.
-Question: with `additionalOsCapabilities: ["ALL"]`, can `lmv-init` stop unprivileged processes from reaching the metadata service, where the platform puts the execution role's credentials (KeplerPlatformDocs `kma/credentials-and-tokens.md`: KMA pushes them through Firecracker MMDS)? That decides whether a dispatcher in `lmv-init` can be a boundary for virtual functions. `tools/e2e/priv_probe.py` against `lmv-init-priv-arm64` (`image/probe/variants/priv`, built with `ALL`), with `lmv-init-peer2-arm64` as the unprivileged comparison. No execution role, so no credentials were present; what was measured is reachability. Two runs, one VM each (plus one comparison VM).
+Question: with `additionalOsCapabilities: ["ALL"]`, can `lambox-init` stop unprivileged processes from reaching the metadata service, where the platform puts the execution role's credentials (KeplerPlatformDocs `kma/credentials-and-tokens.md`: KMA pushes them through Firecracker MMDS)? That decides whether a dispatcher in `lambox-init` can be a boundary for virtual functions. `tools/e2e/priv_probe.py` against `lmv-init-priv-arm64` (`image/probe/variants/priv`, built with `ALL`), with `lmv-init-peer2-arm64` as the unprivileged comparison. No execution role, so no credentials were present; what was measured is reachability. Two runs, one VM each (plus one comparison VM).
 
-- **Capabilities.** Default image: `lmv-init` (PID 1, root) has `CapEff` `a80425fb`, 14 capabilities, Docker's default set: no `NET_ADMIN`, `SYS_ADMIN` or `SYS_PTRACE` (this explains T17's missing `CAP_SYS_PTRACE`). Privileged image: `000001ffffffffff`, all 41, and a root exec gets the same. A `nobody` exec has `CapEff` 0 in both. `uid_map` is `0 0 4294967295`: no user namespace, so container uids are the VM's uids and root's capabilities are real.
-- **`NoNewPrivs: 1`** on `lmv-init` and on every exec, in both images. The platform sets it, it is inherited and cannot be cleared, so a setuid binary cannot raise a process's privilege. The privileged image has no setuid or setgid files and no `sudo` or `su`.
-- **The metadata service** is at `169.254.169.254`, behind a static route on `eth0`. It answers IMDSv1 with 401 ("No MMDS token provided") and serves IMDSv2: a `PUT /latest/api/token` gives a 48-byte token, and the listing then shows `placement/` and `tags/`. `iam/security-credentials/` is 404 with no role. `nobody` gets a token and a 200 like root. `lmv-init`'s environment holds no credential variables (only the image ARN, name, version and `AWS_REGION`).
+- **Capabilities.** Default image: `lambox-init` (PID 1, root) has `CapEff` `a80425fb`, 14 capabilities, Docker's default set: no `NET_ADMIN`, `SYS_ADMIN` or `SYS_PTRACE` (this explains T17's missing `CAP_SYS_PTRACE`). Privileged image: `000001ffffffffff`, all 41, and a root exec gets the same. A `nobody` exec has `CapEff` 0 in both. `uid_map` is `0 0 4294967295`: no user namespace, so container uids are the VM's uids and root's capabilities are real.
+- **`NoNewPrivs: 1`** on `lambox-init` and on every exec, in both images. The platform sets it, it is inherited and cannot be cleared, so a setuid binary cannot raise a process's privilege. The privileged image has no setuid or setgid files and no `sudo` or `su`.
+- **The metadata service** is at `169.254.169.254`, behind a static route on `eth0`. It answers IMDSv1 with 401 ("No MMDS token provided") and serves IMDSv2: a `PUT /latest/api/token` gives a 48-byte token, and the listing then shows `placement/` and `tags/`. `iam/security-credentials/` is 404 with no role. `nobody` gets a token and a 200 like root. `lambox-init`'s environment holds no credential variables (only the image ARN, name, version and `AWS_REGION`).
 - **Netfilter cannot fence by uid.** No `/lib/modules` and no kernel config in the guest. `nft add table inet` fails with "Operation not supported"; an `ip`-family table can be created, but a `meta skuid` rule in it was not tried. `iptables -m owner` fails ("Extension owner revision 0 not supported").
 - **Policy routing can.** As root with `CAP_NET_ADMIN`: `ip route add prohibit 169.254.169.254/32 table 100` and `ip rule add pref 100 uidrange 1-4294967294 lookup 100`. Results:
   - `nobody` can no longer connect to the metadata service (curl exit 7 on the token `PUT`), and root still gets a token and a 200.
@@ -451,7 +453,7 @@ What the source says (read 2026-12-10):
 - **Another team's notes on the same kernel** (AWSWaypointIsobarMetaRepo `docs/NOTES.md`, kernel `6.1.189-236.400.amzn2023.aarch64.microvm`): Landlock ABI 2, so no network rules; no `/dev/net/tun`; and "credentials resolved before a MicroVM snapshot survive it. The first MicroVM read S3 as the *build* role". So the metadata service serves the build role's credentials during the image build. Anything that caches credentials before the snapshot keeps the wrong identity.
 - Not found: the MicroVMs guest kernel's own config or build package. The match with Firecracker's CI config rests on the measured behaviour and on the LNC team's statement that the fleet kernels come from that base.
 
-Meaning for the design: in a privileged image, `lmv-init` can install the routing rule at boot, before the snapshot, so that only root reaches the execution role's credentials. Agent code then runs as a non-root uid, and the dispatcher becomes a real boundary. Not checked yet, and needing an execution role: that the credentials do appear at `iam/security-credentials/` and refresh; that runtime log delivery to CloudWatch still works with the rule in place (the routing rule applies to the whole VM network namespace, including any non-root platform agent that reads MMDS); and whether MMDS also answers on an IPv6 address.
+Meaning for the design: in a privileged image, `lambox-init` can install the routing rule at boot, before the snapshot, so that only root reaches the execution role's credentials. Agent code then runs as a non-root uid, and the dispatcher becomes a real boundary. Not checked yet, and needing an execution role: that the credentials do appear at `iam/security-credentials/` and refresh; that runtime log delivery to CloudWatch still works with the rule in place (the routing rule applies to the whole VM network namespace, including any non-root platform agent that reads MMDS); and whether MMDS also answers on an IPv6 address.
 
 ## Metadata fences: nftables and cgroup BPF: 2026-12-10. Pass.
 `tools/e2e/fence_probe.py lmv-init-priv2-arm64`, one VM of the privileged image (`ALL`). The image now also builds `bpf-fence` (`image/probe/variants/priv/bpf-fence.c`), a loader that makes raw `bpf(2)` calls with hand-assembled instructions, because the guest has no BTF and no JIT. `mdcheck` reports the IMDSv2 token `PUT`, the GET, the same through `::ffff:169.254.169.254`, and the public Lambda endpoint. curl exit 7 is a refused connect and 28 a timeout. No execution role.
@@ -461,7 +463,7 @@ Meaning for the design: in a privileged image, `lmv-init` can install the routin
   - Root still gets 200.
   - `nobody` times out (exit 28) on both the IPv4 address and the IPv4-mapped address, and the Lambda endpoint still answers 403.
   - `nobody` cannot flush the ruleset or delete the table ("Operation not permitted").
-- **BPF fence.** `cgroup/connect4` and `cgroup/connect6` programs load and attach to `/sys/fs/cgroup/lmvfence` (`BPF_F_ALLOW_MULTI`). They stay attached after the loader exits.
+- **BPF fence.** `cgroup/connect4` and `cgroup/connect6` programs load and attach to `/sys/fs/cgroup/lamboxfence` (`BPF_F_ALLOW_MULTI`). They stay attached after the loader exits.
   - Root and `nobody` outside the cgroup reach the metadata service (200).
   - Root and `nobody` inside it are refused at connect (exit 7), the IPv4-mapped form included, and keep other egress (Lambda 403).
   - A `nobody` process in the cgroup cannot move itself out (writing `/sys/fs/cgroup/cgroup.procs`: "Permission denied") and cannot query or detach the programs ("Operation not permitted").
@@ -477,14 +479,14 @@ Meaning for the design: three fences work in a privileged VM: uid policy routing
 ## The execution role in the guest: 2026-12-10. Mostly answered.
 `tools/e2e/role_probe.py lmv-init-priv2-arm64 --role arn:aws:iam::048972532408:role/lmv-probe-exec-role`, one privileged VM. The role (`image/probe/iam/create-exec-role.sh`) trusts `lambda.amazonaws.com` and may only write runtime logs. `Microvms.run(execution_role=...)` passes `executionRoleArn`, and `GetMicrovm` reported it back. The driver printed field names and timestamps only, never key values.
 
-- **Where the credentials are.** `GET /latest/meta-data/iam/security-credentials/` (IMDSv2) lists one role named `execution_role`. That is a fixed name, not the IAM role's. The document has the EC2 shape: `Code` `Success`, `Type` `AWS-HMAC`, `LastUpdated`, `AccessKeyId`, `SecretAccessKey`, `Token` and `Expiration`. So any AWS SDK's IMDS credential provider finds them. `lmv-init`'s environment still holds no credential variables.
+- **Where the credentials are.** `GET /latest/meta-data/iam/security-credentials/` (IMDSv2) lists one role named `execution_role`. That is a fixed name, not the IAM role's. The document has the EC2 shape: `Code` `Success`, `Type` `AWS-HMAC`, `LastUpdated`, `AccessKeyId`, `SecretAccessKey`, `Token` and `Expiration`. So any AWS SDK's IMDS credential provider finds them. `lambox-init`'s environment still holds no credential variables.
 - **Lifetime.** `LastUpdated` 14:04:34Z, `Expiration` 14:59:34Z: 55 minutes. A suspend and resume a few minutes later left both unchanged. When the platform refreshes them was not observed; that needs a VM kept past `Expiration`.
 - **Identity.** `GetCallerIdentity`, signed in the guest with `curl --aws-sigv4`, returned `arn:aws:sts::048972532408:assumed-role/lmv-probe-exec-role/Lambda-microvmsExecutor-microvm-e5509ee4-10ed-39ad-b8ff-621530cb`. The role session name is `Lambda-microvmsExecutor-` plus the MicroVM id, cut off at the 64-character session-name limit (the last 4 hex digits of `...621530cbc43c` are gone). The same identity came back after the resume. Meaning: a function behind an `AWS_IAM` function URL, or anything reading CloudTrail, can tell which VM called it from the session name, and the guest cannot forge it. Matching has to use the truncated id, 28 hex digits.
 - **Fences with real credentials.**
   - With the nft fence, root read the credentials and `nobody` timed out at the token.
   - Root inside the BPF-fenced cgroup was refused at connect.
   - With the routing fence, `nobody` was refused, and still was after the resume.
-- **Runtime logs are unaffected.** Markers written to `lmv-init`'s stdout with no fence, with the nft fence, with the routing fence and after the resume all reached CloudWatch, in group `/aws/lambda-microvms/<image name>` and stream `<date>[<version>]<microvm id>`. Log delivery does not go through the guest network path the fences change. KeplerPlatformDocs describes it as FluxPump over vsock, with its own credentials.
+- **Runtime logs are unaffected.** Markers written to `lambox-init`'s stdout with no fence, with the nft fence, with the routing fence and after the resume all reached CloudWatch, in group `/aws/lambda-microvms/<image name>` and stream `<date>[<version>]<microvm id>`. Log delivery does not go through the guest network path the fences change. KeplerPlatformDocs describes it as FluxPump over vsock, with its own credentials.
 - **No IPv6 metadata address.** A token `PUT` to `fd00:ec2::254` fails (exit 7). The guest has no route for it, so the IPv4 fences cover the service.
 
 ## The endpoint's request rate: 2026-12-12. Answered, with a gap.

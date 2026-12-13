@@ -13,7 +13,7 @@ Purpose: answer, with live MicroVMs, the assumptions that `PROTOCOL-DRAFT.md`, `
 
 ## 2. The probe
 
-Built 2026-12-09 (`crates/lmv-probe`, driver in `tools/probe-driver`). First live round the same day: results in `PLATFORM-FINDINGS.md`. A small throwaway binary, `lmv-probe`, built from the workspace and never shipped. It is the stand-in for the daemon and serves:
+Built 2026-12-09 (`crates/lambox-probe`, driver in `tools/probe-driver`). First live round the same day: results in `PLATFORM-FINDINGS.md`. A small throwaway binary, `lambox-probe`, built from the workspace and never shipped. It is the stand-in for the daemon and serves:
 - the six hook routes, recording each call (time, headers, body, source address) and answering with a configurable status and delay,
 - an echo HTTP endpoint with body size and chunking controls (upload and download of N bytes, optional `Range`),
 - a WebSocket echo endpoint with configurable ping interval, message sizes and a long-lived idle mode,
@@ -28,7 +28,7 @@ Priority: A = blocks the protocol freeze, B = blocks the base image or CLI, C = 
 
 | ID | Assumption | What depends on it | Experiment | Pass condition | If it fails | Pri |
 |---|---|---|---|---|---|---|
-| T1 | The ingress proxy forwards the `Authorization` header on a WebSocket upgrade | Daemon bearer token transport (protocol draft section 2) | Connect to the probe's WebSocket through the endpoint with an `Authorization` header and the platform subprotocols. Compare the header the probe received | The probe sees the exact header | Move the daemon token into a second WebSocket subprotocol, `lmv.token.<t>`. Retest | A |
+| T1 | The ingress proxy forwards the `Authorization` header on a WebSocket upgrade | Daemon bearer token transport (protocol draft section 2) | Connect to the probe's WebSocket through the endpoint with an `Authorization` header and the platform subprotocols. Compare the header the probe received | The probe sees the exact header | Move the daemon token into a second WebSocket subprotocol, `lambox.token.<t>`. Retest | A |
 | T2 | `runHookPayload` is not exposed in CloudTrail, `GetMicrovm` output or logs, and the size limit is 4096 bytes | Token bootstrap (hash only), envelope size | Run with a marker payload. Inspect `GetMicrovm`, CloudTrail events for `RunMicrovm` (needs trail access) and the platform logs. Boundary test at 4096 and 4097 bytes, and at 16384 | Marker absent from all three, or present but harmless because only a hash is sent. The 4097-byte request is rejected or the documentation figure of 16 KB is shown to be right | If visible, keep the hash-only design and add a note that the payload is not a secret. If the limit is not 4096, update the envelope budget | A |
 | T3 | The proxy streams without buffering and passes `Range`, chunked request bodies, large bodies and long responses | File transfer, exec output streaming (draft sections 6 and 7) | Upload and download 1 MiB, 100 MiB, 1 GiB through the echo endpoint, chunked and with `Content-Length`. `Range` request. Measure time to first byte for a slow producer. Record any size limit or timeout the proxy applies | Bytes match, memory in the probe stays flat, first byte of a slow response arrives before the response ends, no limit below the plan | Define the real limits in the protocol and add resumable upload (not in v0) | A |
 | T4 | WebSocket connections last as long as needed and survive token expiry | Exec streams, tunnels, `port-forward` | Hold a WebSocket idle (with and without ping) for 1, 10, 60 min. Keep one open across the proxy token's expiry (mint a token with the shortest lifetime allowed). Send large messages | Connection stays open or fails in a documented, predictable way. A connection opened with a valid token is not cut when the token later expires, or it is cut and the cut is detectable | If cut at expiry, clients must reconnect with offsets and the protocol's resume rules become mandatory in the SDK. If idle drops occur, define the keepalive ping interval | A |
@@ -50,11 +50,11 @@ Priority: A = blocks the protocol freeze, B = blocks the base image or CLI, C = 
 | T20 | The shell endpoint requires `HTTP_INGRESS` plus `SHELL_INGRESS`, behaves as the third-party notes describe, and the session does or does not survive a dropped socket | Shell decision (research README §9) | Run with each connector combination (including `ALL_INGRESS` plus `SHELL_INGRESS`). Connect a WebSocket client, run commands, resize, disconnect and reconnect to the same session id if possible | Matches the notes. Record reattach behavior | Shell choice option B (daemon PTY) becomes more attractive | B |
 | T21 | The overhead of the daemon is acceptable | Baseline size and run latency | Compare, on the smallest size class, an image with the probe only and one with the real daemon (when it exists): memory in the snapshot, time to `RUNNING`, time to first request | Daemon adds under 20 MiB resident and under 100 ms to `run` to first request (proposed budget) | Trim the dependencies. Reconsider features | C |
 | T22 | Identity repair behavior: machine-id and hostname are shared across clones and repair is possible | Clone safety, whether v1 includes repair | Run two VMs from one image and compare `machine-id`, hostname and `boot_id`. Repeat on an image with `additionalOsCapabilities: ["ALL"]` and attempt each repair step at `/run` | Matches the third-party notes, or differences recorded | Decide v1 scope on repair | C |
-| T23 | The hook port is not reachable from outside the guest except through the platform's authenticated endpoint with a token that covers that port. A listener that binds `0.0.0.0` is no more exposed than one that binds `127.0.0.1` | Whether `lmv-init` can own the hook port safely (supervisor design, section 10), what a customer app gets by binding its hook listener to `0.0.0.0` (for example a KiroCrew-style `hooks.py` that binds `0.0.0.0` on `SMC_HOOK_PORT`, default 8080, as reported by the owner and not read by us), and whether the guidance to keep hook ports out of customer tokens is enough | See "T23 in detail" below | Only `hook` and `all` reach the probe. `mismatch`, `badtoken` and `none` do not. The probe's log, not the proxy's status code, is the evidence. The result is the same whether the probe binds `127.0.0.1` or `0.0.0.0` through the endpoint | If a request without a covering token reaches the probe, the hook port is an unauthenticated control surface for anyone who can reach the endpoint: the daemon must authenticate hook calls itself. If a wildcard bind changes what the endpoint reaches, document it and make `lmv-init` bind loopback only | A |
+| T23 | The hook port is not reachable from outside the guest except through the platform's authenticated endpoint with a token that covers that port. A listener that binds `0.0.0.0` is no more exposed than one that binds `127.0.0.1` | Whether `lambox-init` can own the hook port safely (supervisor design, section 10), what a customer app gets by binding its hook listener to `0.0.0.0` (for example a KiroCrew-style `hooks.py` that binds `0.0.0.0` on `SMC_HOOK_PORT`, default 8080, as reported by the owner and not read by us), and whether the guidance to keep hook ports out of customer tokens is enough | See "T23 in detail" below | Only `hook` and `all` reach the probe. `mismatch`, `badtoken` and `none` do not. The probe's log, not the proxy's status code, is the evidence. The result is the same whether the probe binds `127.0.0.1` or `0.0.0.0` through the endpoint | If a request without a covering token reaches the probe, the hook port is an unauthenticated control surface for anyone who can reach the endpoint: the daemon must authenticate hook calls itself. If a wildcard bind changes what the endpoint reaches, document it and make `lambox-init` bind loopback only | A |
 
 ### T23 in detail: hook-port exposure
 
-Reuses `lmv-probe` and the driver check `hook-exposure` (`python -m lmv_probe_driver check --only hook-exposure`). New driver and probe pieces: the probe reports its `bind` address and local addresses in `/_probe/state`, `LMV_PROBE_BIND` sets the bind address from an image environment variable, and the AWS target can produce five kinds of credential.
+Reuses `lambox-probe` and the driver check `hook-exposure` (`python -m lambox_probe_driver check --only hook-exposure`). New driver and probe pieces: the probe reports its `bind` address and local addresses in `/_probe/state`, `LAMBOX_PROBE_BIND` sets the bind address from an image environment variable, and the AWS target can produce five kinds of credential.
 
 What the check does, for each credential kind, against the hook port (9100):
 - POST each of the six lifecycle hook routes, with a unique `X-Exposure-Test` header and body.
@@ -70,7 +70,7 @@ What the check does, for each credential kind, against the hook port (9100):
 
 Run it twice, once per bind address:
 1. `lmv-probe-arm64`: binds `127.0.0.1` (the default). Also tells us whether the platform reaches a loopback-only listener. Evidence already in hand: the image build with `ready` enabled succeeded against this listener, which implies the platform's build hooks reach a loopback-only listener. This is inferred from the build succeeding, since the probe's events from the build VM cannot be read.
-2. `lmv-probe-arm64-open`: the same zip, with `LMV_PROBE_BIND=0.0.0.0` set as an image environment variable (`LMV_PROBE_IMAGE_ENV='{"LMV_PROBE_BIND":"0.0.0.0"}' image/probe/create-image.sh arm64 lmv-probe-arm64-open`). Binds the wildcard address, like the KiroCrew hook server described to us.
+2. `lmv-probe-arm64-open`: the same zip, with `LAMBOX_PROBE_BIND=0.0.0.0` set as an image environment variable (`LAMBOX_PROBE_IMAGE_ENV='{"LAMBOX_PROBE_BIND":"0.0.0.0"}' image/probe/create-image.sh arm64 lmv-probe-arm64-open`). Binds the wildcard address, like the KiroCrew hook server described to us.
 
 Also record for each run: the source address the probe sees for the platform's own hook calls and for outside calls (`peers`), and the guest's local addresses (`addrs`), to know what an outside host would have to reach.
 
@@ -83,7 +83,7 @@ Result handling: the `hook-exposure` result lists, per credential kind, how many
 
 ## 4. Order of work
 
-1. Build `lmv-probe` and the client driver (no daemon needed).
+1. Build `lambox-probe` and the client driver (no daemon needed).
 2. Round one, on one image with hooks pointed at the probe: T6, T7, T8, T9, T10, T12, T13, T23.
 3. Round two, data plane: T1, T2, T3, T4, T5, T11, T20.
 4. Round three, image and registry: T14, T15, T16 (needs a published test image).
@@ -94,7 +94,7 @@ Gate: T1 to T8 and T23 must be understood before the protocol is frozen for v1. 
 ## 5. What will be set up before running
 
 - A test account and region, with the build and execution roles and an S3 bucket created by the account owner.
-- A private repository for the probe's source and driver (the new repository `bnusunny/lmv`, if you want it there).
+- A private repository for the probe's source and driver (the new repository `bnusunny/lambox`, if you want it there).
 - A cost estimate and a leak report format. Expected cost is small (short runs on the smallest class, a handful of image builds), but the account's applied quotas (launch rate, total memory) set the pace and are read first.
 
 ## 6. Open points

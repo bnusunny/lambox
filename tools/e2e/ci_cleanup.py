@@ -2,7 +2,7 @@
 lmv-image-probe*) that is not terminated, then the CI image itself. The workflow runs it
 even when a test fails. Exits 1 if anything could not be ended.
 
-    python3 tools/e2e/ci_cleanup.py <lmv-binary> [--image lmv-ci-e2e]
+    python3 tools/e2e/ci_cleanup.py <lbx-binary> [--image lmv-ci-e2e]
 """
 
 from __future__ import annotations
@@ -17,15 +17,15 @@ ENDED = ("TERMINATED", "TERMINATING")
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("lmv")
+    parser.add_argument("lbx")
     parser.add_argument("--image", default="lmv-ci-e2e")
     a = parser.parse_args()
 
-    def lmv(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run([a.lmv, *args], capture_output=True, text=True, timeout=300)
+    def lbx(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([a.lbx, *args], capture_output=True, text=True, timeout=300)
 
     problems = 0
-    listed = lmv("--json", "list")
+    listed = lbx("--json", "list")
     if listed.returncode != 0:
         print(f"cannot list VMs: {listed.stderr.strip()}")
         return 1
@@ -36,11 +36,11 @@ def main() -> int:
         image = vm.get("imageArn", "").rsplit(":", 1)[-1]
         if not image.startswith(TEST_IMAGES) or vm.get("state") in ENDED:
             continue
-        r = lmv("terminate", vm["microvmId"])
+        r = lbx("terminate", vm["microvmId"])
         print(f"terminate {vm['microvmId']} ({image}, {vm.get('state')}): {'ok' if r.returncode == 0 else r.stderr.strip()}")
         problems += r.returncode != 0
 
-    r = lmv("image", "delete", a.image, "--yes")
+    r = lbx("image", "delete", a.image, "--yes")
     print(f"delete {a.image}: {(r.stderr or r.stdout).strip() or 'ok'}")
     if r.returncode != 0 and "no MicroVM image named" not in r.stderr:
         problems += 1

@@ -11,7 +11,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 role=lmv-probe-exec-role
 aws iam create-role --role-name "$role" \
   --assume-role-policy-document "file://$here/exec-role-trust.json" \
-  --description "Execution role for lmv-probe MicroVMs (test only)" \
+  --description "Execution role for lambox-probe MicroVMs (test only)" \
   --query Role.Arn --output text
 aws iam put-role-policy --role-name "$role" --policy-name lmv-probe-exec \
   --policy-document "file://$here/exec-role-policy.json"

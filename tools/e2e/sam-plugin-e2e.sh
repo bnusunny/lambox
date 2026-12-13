@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# lmv in plugin mode, launched by SAM CLI's own plugin host code (sam_plugin_host.py), against a
+# lbx in plugin mode, launched by SAM CLI's own plugin host code (sam_plugin_host.py), against a
 # real MicroVM. Costs money: one 512 MiB VM for a few minutes.
 #
-#   tools/e2e/sam-plugin-e2e.sh <sam-cli-checkout> <python-with-sam-deps> <image-name> [lmv-binary]
+#   tools/e2e/sam-plugin-e2e.sh <sam-cli-checkout> <python-with-sam-deps> <image-name> [lbx-binary]
 #
 # The project has one MicrovmImage resource, samconfig sets idle_timeout and max_duration for
 # `microvm run`, and a stand-in `microvm_images` entry (the proposed context addition) points
@@ -11,10 +11,10 @@
 # CLI's SIGTERM stops a running exec in the VM, an error becomes an error event.
 set -uo pipefail
 
-sam_cli=${1:?usage: sam-plugin-e2e.sh <sam-cli-checkout> <python> <image-name> [lmv-binary]}
+sam_cli=${1:?usage: sam-plugin-e2e.sh <sam-cli-checkout> <python> <image-name> [lbx-binary]}
 python=${2:?}
 image=${3:?}
-lmv=$(cd "$(dirname "${4:-target/release/lmv}")" && pwd)/$(basename "${4:-target/release/lmv}")
+lbx=$(cd "$(dirname "${4:-target/release/lbx}")" && pwd)/$(basename "${4:-target/release/lbx}")
 here=$(cd "$(dirname "$0")" && pwd)
 region=${AWS_REGION:-us-west-2}
 profile=${AWS_PROFILE:-}
@@ -29,13 +29,13 @@ check() {
 }
 
 host() { # sam microvm <args>, the way SAM CLI would run it
-  "$python" "$here/sam_plugin_host.py" --sam-cli "$sam_cli" launch --project "$work/app" --lmv "$lmv" \
+  "$python" "$here/sam_plugin_host.py" --sam-cli "$sam_cli" launch --project "$work/app" --lbx "$lbx" \
     --images "$work/images.json" "$@"
 }
 
 cleanup() {
   [ -n "${bg:-}" ] && kill "$bg" 2>/dev/null
-  if [ -n "$id" ]; then "$lmv" --region "$region" terminate "$id" >/dev/null 2>&1 || true; fi
+  if [ -n "$id" ]; then "$lbx" --region "$region" terminate "$id" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -56,7 +56,7 @@ version = 0.1
 idle_timeout = 120
 max_duration = 900
 EOF
-printf 'FROM public.ecr.aws/lambda/microvms:al2023-minimal\nCOPY lmv-init /usr/local/bin/lmv-init\nENTRYPOINT ["/usr/local/bin/lmv-init", "--"]\n' >"$work/app/sandbox/Dockerfile"
+printf 'FROM public.ecr.aws/lambda/microvms:al2023-minimal\nCOPY lambox-init /usr/local/bin/lambox-init\nENTRYPOINT ["/usr/local/bin/lambox-init", "--"]\n' >"$work/app/sandbox/Dockerfile"
 cat >"$work/images.json" <<EOF
 [{"logical_id": "Sandbox", "resource_type": "AWS::Lambda::MicrovmImage", "name": "$image",
   "physical_id": "$image", "image_arn": "arn:aws:lambda:$region:$account:microvm-image:$image",
@@ -83,7 +83,7 @@ status=$?
 check "exec output passes through" test "$out" = from-plugin-mode
 check "exec status passes through (7)" test "$status" = 7
 
-# 3. SAM CLI's SIGTERM: forwarded to lmv, which stops the command in the VM and exits 143.
+# 3. SAM CLI's SIGTERM: forwarded to lbx, which stops the command in the VM and exits 143.
 host exec "$id" -- sleep 300 >/dev/null 2>&1 &
 bg=$!
 sleep 6
@@ -92,9 +92,9 @@ started=$(date +%s)
 wait "$bg"
 status=$?
 bg=""
-check "SIGTERM ends lmv exec with 143" test "$status" = 143
+check "SIGTERM ends lbx exec with 143" test "$status" = 143
 check "and within 15 s" test $(($(date +%s) - started)) -le 15
-left=$("$lmv" --region "$region" exec "$id" -- /bin/sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <$p/cmdline 2>/dev/null; echo; done' | grep -c '^sleep 300')
+left=$("$lbx" --region "$region" exec "$id" -- /bin/sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <$p/cmdline 2>/dev/null; echo; done' | grep -c '^sleep 300')
 check "the sleep is no longer running in the VM" test "$left" = 0
 
 # 4. A failure in json mode is an error event on stdout.
@@ -103,7 +103,7 @@ check "a failure is an error event" grep -q '"event":"error"' "$work/err.out"
 sed 's/^/  error event: /' "$work/err.out"
 
 host terminate "$id" >/dev/null 2>&1
-check "terminate through the host" sh -c "sleep 3; '$lmv' --region '$region' get '$id' | grep -q TERMINAT"
+check "terminate through the host" sh -c "sleep 3; '$lbx' --region '$region' get '$id' | grep -q TERMINAT"
 id=""
 echo "failures: $failures"
 exit "$failures"

@@ -1,4 +1,4 @@
-# lmv-init wire protocol, draft v0
+# lambox-init wire protocol, draft v0
 
 Status: draft for review, 2026-12-09. Nothing here is implemented or tested against the service. Assumption: no native platform exec or file API soon, so this daemon is the plan.
 Context: `research/microvm-cli-sdk-gap/README.md` §8 and §9. Originally framed as a fallback, now the plan (see README §15).
@@ -8,7 +8,7 @@ Items marked **UNVERIFIED** need a live test before the design is fixed.
 ## 1. Goals and non-goals
 
 Goals
-- Give `lmv exec|cp|port-forward|tunnel` (and `sam microvm ...` when launched by SAM CLI) a transport on a MicroVM image that has no platform exec or file API.
+- Give `lbx exec|cp|port-forward|tunnel` (and `sam microvm ...` when launched by SAM CLI) a transport on a MicroVM image that has no platform exec or file API.
 - Work through the platform's authenticated endpoint (HTTPS and WebSocket on a port-scoped token), with no extra network setup.
 - Be debuggable with `curl` and `websocat`.
 - Survive a dropped connection, a suspend/resume and a token refresh without losing an exec or its output.
@@ -33,7 +33,7 @@ Rejected: gRPC over HTTP/2. The platform documents gRPC support, but nobody here
 
 The platform delivers the `/run` hook as `POST /aws/lambda-microvms/runtime/v1/run` with body `{"microvmId":"<id>","runHookPayload":"<string>"}` (the payload is absent when `RunMicrovm` had none). The payload limit is 4096 bytes (measured, `PLATFORM-FINDINGS.md` T2).
 
-- The payload belongs to the app. The daemon does not read it, and the app's own `/run` hook gets the platform's body unchanged. So any launcher works: `lmv`, an SDK, the AWS CLI or the console, with or without a payload.
+- The payload belongs to the app. The daemon does not read it, and the app's own `/run` hook gets the platform's body unchanged. So any launcher works: `lbx`, an SDK, the AWS CLI or the console, with or without a payload.
 - `/run` is one-shot. The first call starts the VM's daemon (state `ready`) and is forwarded to the app. Any later call, from a platform retry or from anyone holding a token that covers the hook port (T23), gets the first call's result back and is not forwarded again.
 - Before the first `/run`, every route except `/v1/health` and the hook routes returns 503 `E_NOT_READY` (retryable). Unknown routes return 404.
 - The `/resume`, `/suspend` and `/terminate` hooks forward to the app; `/resume` also sets a flag the next health response reports so clients know to revalidate.
@@ -51,9 +51,9 @@ Hook routes are reachable from inside the guest and by anyone with a token for t
 
 ## 4. Versioning
 
-- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LMV_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
+- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LAMBOX_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
 - `GET /v1/ping` (authenticated) returns `{"ok":true}`. Clients use it to check the token after a start or a resume.
-- Every authorized request carries `X-Lmv-Proto: 1`. The daemon returns 426 with the supported range if it does not speak that major version.
+- Every authorized request carries `X-Lambox-Proto: 1`. The daemon returns 426 with the supported range if it does not speak that major version.
 - Within a major version, only additive changes: new optional fields, new routes, new feature names. The CLI ignores unknown response fields and the daemon ignores unknown request fields except where a route says otherwise.
 - The CLI states the range it accepts and prints an upgrade message naming the image rebuild step when a daemon is too old.
 
@@ -101,11 +101,11 @@ All three SDKs apply the same rules, within 60 seconds from the first attempt, w
 
 - `id` is client-chosen. Same `id` with an identical request returns the existing exec (200). Same `id` with a different request returns 409. This makes a retry after an uncertain start safe.
 - `argv` is explicit. The CLI wraps a shell string itself. The daemon never invokes a shell on its own.
-- The child starts in a new process group with an **empty environment** plus `env` (and the image `ENV` snapshot when `inherit_image_env` is true). The daemon's own `LMV_INIT_*` settings are never in it. For a named user, `HOME`, `USER` and `LOGNAME` come from `/etc/passwd`. A user with no passwd row is refused rather than falling back to root. `user` and `group` take a name or a numeric id that has a row. Switching user drops the supplementary groups. When the resulting environment has no `PATH`, the daemon sets `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and a bare program name in `argv[0]` is resolved with the exec's `PATH`, not the daemon's.
+- The child starts in a new process group with an **empty environment** plus `env` (and the image `ENV` snapshot when `inherit_image_env` is true). The daemon's own `LAMBOX_INIT_*` settings are never in it. For a named user, `HOME`, `USER` and `LOGNAME` come from `/etc/passwd`. A user with no passwd row is refused rather than falling back to root. `user` and `group` take a name or a numeric id that has a row. Switching user drops the supplementary groups. When the resulting environment has no `PATH`, the daemon sets `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`, and a bare program name in `argv[0]` is resolved with the exec's `PATH`, not the daemon's.
 - `cwd` must be an existing directory. Without it the exec starts in the user's home if that exists, else `/`.
 - A start that fails (no such program, directory, user or group, or the daemon is not root and is asked to switch user) returns 400 `E_EXEC_START` and records nothing, so the same `id` can be used again. A malformed request or `id` returns 400 `E_BAD_REQUEST`. `id` is 1 to 128 characters of `A-Z a-z 0-9 - _ .`.
 - While the VM is suspending, a start returns 503 `E_NOT_READY` (retryable).
-- Without `user`, the daemon runs the exec as the image's configured default user (`LMV_INIT_DEFAULT_USER`), and as root only if the image sets none. The default is recorded at image build time in a root-owned file.
+- Without `user`, the daemon runs the exec as the image's configured default user (`LAMBOX_INIT_DEFAULT_USER`), and as root only if the image sets none. The default is recorded at image build time in a root-owned file.
 - `timeout_sec` is enforced by the daemon, so a client disconnect does not leave an unbounded process.
 - Response 201: `{"id":"...","state":"running","started_at":"..."}`.
 
@@ -151,7 +151,7 @@ All three SDKs apply the same rules, within 60 seconds from the first attempt, w
 - `POST /v1/exec/{id}/kill` sends TERM, waits `kill_grace_sec` (default 5), then KILL, and returns 202. The result kind is `killed`, and `signal` names the signal that ended it. The timeout does the same with kind `timeout`.
 - After the process exits, the daemon waits up to 2 s for its stdout and stderr to close before it records the result. A background child that keeps a pipe open loses output written after that.
 - `GET /v1/exec` returns `{"execs":[...]}`: each entry is the exec's info plus its `argv`.
-- Admission: at most `LMV_INIT_EXEC_MAX` running execs (an image setting, default 16). Beyond that, 429 `E_EXEC_LIMIT`, retryable.
+- Admission: at most `LAMBOX_INIT_EXEC_MAX` running execs (an image setting, default 16). Beyond that, 429 `E_EXEC_LIMIT`, retryable.
 
 ## 7. Files
 
@@ -167,13 +167,13 @@ All paths are absolute guest paths. Single-file routes are privileged by design:
 
 Errors: 400 `E_FS_INVALID` (not absolute, wrong type, refused member), 403 `E_FS_DENIED`, 404 `E_FS_NOT_FOUND`, 413 `E_FS_LIMIT`, 500 `E_FS_IO`. A `GET /v1/fs/tar` that fails after the response has started (an unreadable file, a limit) aborts the body, so the client sees a broken transfer rather than a short archive that looks complete.
 
-Ownership for both uploads: created files and directories belong to `?user=`, else the daemon's default user (`LMV_INIT_DEFAULT_USER`), else the daemon itself. `user=root` asks for root explicitly. A daemon that is not root refuses to give files to another user (403).
+Ownership for both uploads: created files and directories belong to `?user=`, else the daemon's default user (`LAMBOX_INIT_DEFAULT_USER`), else the daemon itself. `user=root` asks for root explicitly. A daemon that is not root refuses to give files to another user (403).
 
 Tar extraction rules (a tar's member names come from an archive, not from the caller's intent):
 - Absolute names, `..` components, and device or FIFO members are refused. Hard links and symlinks are created only if their targets stay beneath `path`. An absolute symlink target is refused.
 - Every path is opened one plain component at a time, relative to the directory before it, with `O_NOFOLLOW`. No symlink on the way is followed, including ones in the target before the upload. A member whose name is an existing symlink replaces the symlink. It never writes through it. This replaces the earlier plan to require `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`): seccomp filters can hide `openat2` (measured in an agent sandbox), and component-wise `O_NOFOLLOW` gives the same confinement.
 - Set-user-id and set-group-id bits are dropped. Directory modes are applied after every member is written, as GNU tar does, so a read-only directory member does not block its own children. File modification times come from the archive.
-- Limits: member count and total bytes are bounded by daemon options (`LMV_INIT_FS_MAX_MEMBERS`, default 1 million; `LMV_INIT_FS_MAX_BYTES`, default 8 GiB, also applied to single-file uploads). Exceeding one aborts and reports `E_FS_LIMIT` with what was written. Members written before an error stay.
+- Limits: member count and total bytes are bounded by daemon options (`LAMBOX_INIT_FS_MAX_MEMBERS`, default 1 million; `LAMBOX_INIT_FS_MAX_BYTES`, default 8 GiB, also applied to single-file uploads). Exceeding one aborts and reports `E_FS_LIMIT` with what was written. Members written before an error stay.
 
 No resumable uploads in v0. Large transfers are retried whole, or split with `Range` on download.
 
@@ -183,7 +183,7 @@ No resumable uploads in v0. Large transfers are retried whole, or split with `Ra
 
 - Only loopback targets, because that is the use case (`psql`, `ssh`, a debugger). v0 has no option for other destinations.
 - `port` must be 1 to 65535 and not the daemon's own port (400 `E_BAD_REQUEST`).
-- Limits: maximum concurrent tunnels (`LMV_INIT_TCP_MAX_TUNNELS`, default 64). Beyond that, 429 `E_TCP_LIMIT`, retryable. While the VM is suspending, 503 `E_NOT_READY`.
+- Limits: maximum concurrent tunnels (`LAMBOX_INIT_TCP_MAX_TUNNELS`, default 64). Beyond that, 429 `E_TCP_LIMIT`, retryable. While the VM is suspending, 503 `E_NOT_READY`.
 - A tunnel does not survive a suspend and resume: the connection is dropped with no close frame (measured, `PLATFORM-FINDINGS.md`). Clients reopen it after a resume.
 - The platform proxy token must be scoped to the daemon port, not to `N`. The daemon makes the onward connection.
 - No application-level encryption in v0. TLS to the proxy covers the client leg, and the daemon leg is guest loopback. Revisit if a client needs end-to-end proof of which VM answered.
@@ -205,7 +205,7 @@ No resumable uploads in v0. Large transfers are retried whole, or split with `Ra
 
 ## 11. Open points
 
-- Default port 9100 and the `LMV_INIT_*` option names need review.
+- Default port 9100 and the `LAMBOX_INIT_*` option names need review.
 - Whether v0 includes identity repair at `/run` (machine-id, hostname). Needs `additionalOsCapabilities: ["ALL"]`.
 - Whether the ring defaults (8 MiB, 10 minutes, 64 execs) fit real use. Pick after the first end-to-end test.
 - Whether the daemon later also carries a PTY so `connect` works without `SHELL_INGRESS`.

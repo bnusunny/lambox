@@ -3,13 +3,13 @@
  *
  * - `Microvms`: the control plane (run, get, list, suspend, resume, terminate), over the AWS
  *   SDK's `LambdaMicrovmsClient`.
- * - `Daemon`: the client for the `lmv-init` daemon in a VM: commands with output that follows
+ * - `Daemon`: the client for the `lambox-init` daemon in a VM: commands with output that follows
  *   reconnects, files and tar, and TCP tunnels.
  *
  * Access to a VM's daemon is the IAM permission `CreateMicrovmAuthToken` on that VM; the daemon
- * has no token of its own. Any VM whose image runs `lmv-init` can be used, whoever started it.
+ * has no token of its own. Any VM whose image runs `lambox-init` can be used, whoever started it.
  *
- *     import { Microvms } from "lambda-microvms";
+ *     import { Microvms } from "lambox";
  *     const vms = new Microvms({ region: "us-west-2" });
  *     const vm = await vms.run("my-image");
  *     const d = await vms.daemon(vm.microvmId);
@@ -39,4 +39,4 @@ export {
   type RunOptions,
   type WriteOptions,
 } from "./daemon.js";
-export { ApiError, AwsError, HttpError, InvalidError, LmvError, ProtocolMismatch, TransportError } from "./errors.js";
+export { ApiError, AwsError, HttpError, InvalidError, LamboxError, ProtocolMismatch, TransportError } from "./errors.js";

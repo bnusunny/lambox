@@ -1,6 +1,6 @@
 # Names: standalone binary, config file, packages
 
-Status: `lmv` APPROVED by the owner on 2026-12-09, subject to AWS brand and legal review. **`lmv.toml` is DEFERRED: no config file in v1 (decision 2026-12-09, section 9).** The config-file rows below describe the design if one is added later. Remaining names in this file are still proposals.
+Status: **renamed on 2026-12-12: the project, repository, crates and packages are `lambox`, and the CLI is `lbx` (section 10).** Sections 1 to 9 record the earlier `lmv` decisions and keep their names as written. `lmv` was approved by the owner on 2026-12-09, subject to AWS brand and legal review. **`lmv.toml` is DEFERRED: no config file in v1 (decision 2026-12-09, section 9).** The config-file rows below describe the design if one is added later. Remaining names in this file are still proposals.
 Availability checks are limited to what I looked up this session. A 404 on a registry means "unused today", not "approved". Every name needs AWS brand and legal review before it is public.
 
 ## 1. Constraints
@@ -95,3 +95,25 @@ Kept in v1: `LMV_STATE_DIR` (reserved for aliases; it holds no tokens), `LMV_OUT
 `lmv` does not read `samconfig.toml` itself, so it stays independent of SAM CLI's file format.
 
 Revisit when users ask for per-project defaults. An optional file can be added without breaking anything. The name `lmv.toml` stays reserved for that purpose, and the avoid-`microvm.toml` constraint still applies.
+
+## 10. Renamed to lambox, CLI lbx (decision 2026-12-12)
+
+The owner renamed the project to **`lambox`** and the CLI to **`lbx`**, both candidates from section 8, and chose to rename the protocol identifiers as well. This is a clean break: a client from this release does not speak to a daemon from v0.0.1, so images built with v0.0.1 need rebuilding.
+
+| Thing | Was | Now |
+|---|---|---|
+| Repository, docs site | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `bnusunny.github.io/lambox` |
+| CLI binary and crate | `lmv` | `lbx` |
+| Rust SDK crate | `lambda-microvm` | `lambox` |
+| Rust protocol crate | `lambda-microvm-proto` | `lambox-proto` |
+| Daemon crate and binary | `lmv-init`, `/usr/local/bin/lmv-init` | `lambox-init`, `/usr/local/bin/lambox-init` |
+| Other crates | `lmv-bpf`, `lmv-plugin`, `lmv-probe`, `lmv-testkit` | `lambox-bpf`, `lambox-plugin`, `lambox-probe`, `lambox-testkit` |
+| Python SDK | `lambda-microvms`, import `lambda_microvms` | `lambox`, import `lambox` |
+| Node.js SDK | `lambda-microvms` | `lambox` |
+| Environment prefix | `LMV_`, `LMV_INIT_` | `LAMBOX_`, `LAMBOX_INIT_` |
+| Protocol header | `X-Lmv-Proto` | `X-Lambox-Proto` |
+| Base image | `ghcr.io/bnusunny/lmv-base` | `ghcr.io/bnusunny/lambox-base` |
+| In-guest paths | `/run/lmv`, `/sys/fs/cgroup/lmv` | `/run/lambox`, `/sys/fs/cgroup/lambox` |
+| CLI exec ids | `lmv-<12 hex>` | `lbx-<12 hex>` |
+
+Not renamed: resources that already exist in the test account, which the e2e IAM policy grants by name (the roles `lmv-ci-e2e` and `lmv-probe-*-role`, the bucket `lmv-probe-048972532408-us-west-2` with its `probe/lmv-images` prefix, and the test images `lmv-ci-*` and `lmv-image-probe*`), and the image, role and session names that the findings documents quote from past runs.

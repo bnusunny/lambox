@@ -18,7 +18,7 @@ jsonschema = { version = "0.65", default-features = false }
 axum = { version = "0.8", features = ["ws"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "io-util", "signal", "fs", "sync", "io-std"] }
 tokio-util = { version = "0.7", features = ["io", "io-util"] }
-# Header parsing only: lmv-init does its own extraction (openat2, RESOLVE_BENEATH).
+# Header parsing only: lambox-init does its own extraction (openat2, RESOLVE_BENEATH).
 tar = { version = "0.4", default-features = false }
 aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-lambdamicrovms = "1.26"
@@ -39,9 +39,9 @@ sha2 = "0.11"
 futures-util = "0.3"
 rustix = { version = "1", features = ["process", "fs", "thread"] }
 
-lambda-microvm-proto = { path = "crates/lambda-microvm-proto" }
-lambda-microvm = { path = "crates/lambda-microvm" }
-lmv-plugin = { path = "crates/lmv-plugin" }
+lambox-proto = { path = "crates/lambox-proto" }
+lambox = { path = "crates/lambox" }
+lambox-plugin = { path = "crates/lambox-plugin" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -52,5 +52,5 @@ all = { level = "warn", priority = -1 }
 [profile.release]
 lto = true
 strip = true
-# lmv-init must never exit on a request error, so it relies on unwinding to catch a
+# lambox-init must never exit on a request error, so it relies on unwinding to catch a
 # panic in a request task. Do not set `panic = "abort"`.
