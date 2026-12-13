@@ -38,8 +38,9 @@ const RETRY_WINDOW: Duration = Duration::from_secs(60);
 /// One attempt of a control request (health, exec start, ack...). The daemon answers these at
 /// once, so an attempt that takes longer is stalled and is retried.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 20_000 });
-/// One attempt to open a WebSocket.
-const WS_OPEN_TIMEOUT: Duration = Duration::from_secs(30);
+/// One attempt to open a WebSocket. The daemon answers an upgrade at once and the platform in
+/// about 2 s even with ten opening together, so a longer wait is a lost attempt.
+const WS_OPEN_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 500 } else { 10_000 });
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Whether a request may be sent again after an attempt whose outcome is unknown (a timeout
@@ -709,8 +710,8 @@ impl Daemon {
                 Ok(Ok((ws, _))) => return Ok(ws),
                 Ok(Err(e)) => Error::from(e),
                 Err(_) => Error::Transport(format!(
-                    "the WebSocket did not open within {} s",
-                    WS_OPEN_TIMEOUT.as_secs()
+                    "the WebSocket did not open within {:?}",
+                    WS_OPEN_TIMEOUT
                 )),
             };
             if matches!(err, Error::Http { status: 403, .. })
@@ -1145,6 +1146,10 @@ mod tests {
         Stall,
         /// Complete a WebSocket upgrade.
         Upgrade,
+        /// Read the request and close the connection.
+        Drop,
+        /// Read the request and answer with bytes that are not HTTP.
+        Garbage,
     }
 
     /// A server on loopback that handles its n-th connection as `steps[n]`, and counts them.
@@ -1162,6 +1167,15 @@ mod tests {
                         Step::Upgrade => {
                             let _ws = tokio_tungstenite::accept_async(sock).await.unwrap();
                             tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
+                        Step::Drop => {
+                            let mut buf = [0u8; 4096];
+                            let _ = sock.read(&mut buf).await;
+                        }
+                        Step::Garbage => {
+                            let mut buf = [0u8; 4096];
+                            let _ = sock.read(&mut buf).await;
+                            let _ = sock.write_all(b"\x00\x01 not http\r\n\r\n").await;
                         }
                         Step::Stall => {
                             let mut buf = [0u8; 4096];
@@ -1235,6 +1249,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_websocket_open_that_fails_in_the_handshake_is_opened_on_the_next_attempt() {
+        for first in [Step::Drop, Step::Garbage, Step::Stall] {
+            let (base, seen) = scripted(vec![first, Step::Upgrade]).await;
+            let started = Instant::now();
+            Daemon::direct(&base)
+                .websocket("/v1/tcp?port=1")
+                .await
+                .unwrap();
+            assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+            assert!(started.elapsed() < Duration::from_secs(5));
+        }
     }
 
     #[tokio::test]

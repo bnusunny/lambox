@@ -26,7 +26,12 @@ const TOKEN_MARGIN_MS = 5 * 60_000;
 const STDIN_CHUNK = 64 * 1024;
 /** One attempt of a control request (health, exec start, ack...). The daemon answers these at
  * once, so a longer attempt is stalled and is retried. Exported for tests. */
-export const RETRY = { attemptTimeoutMs: 20_000 };
+export const RETRY = {
+  attemptTimeoutMs: 20_000,
+  /** One attempt to open a WebSocket. The daemon answers an upgrade at once and the platform in
+   * about 2 s even with ten opening together, so a longer wait is a lost attempt. */
+  wsOpenTimeoutMs: 10_000,
+};
 
 /** The wait before the next attempt: `delay` plus up to `delay` again at random, so clients
  * refused together do not retry together. */
@@ -253,7 +258,7 @@ export class TimeoutError extends Error {
 
 function openSocket(url: string, protocols: string[] | undefined, headers: Record<string, string>): Promise<Inbox> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, protocols, { headers, handshakeTimeout: 30_000, maxPayload: 1 << 30, perMessageDeflate: false });
+    const ws = new WebSocket(url, protocols, { headers, handshakeTimeout: RETRY.wsOpenTimeoutMs, maxPayload: 1 << 30, perMessageDeflate: false });
     let settled = false;
     const inbox = new Inbox(ws);
     ws.once("open", () => {

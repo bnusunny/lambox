@@ -76,7 +76,7 @@ All three SDKs apply the same rules, within 60 seconds from the first attempt, w
 - **Retried:** a daemon error with `retryable: true`; the platform's 429 and 502 to 504.
 - **After a timeout or a dropped connection,** the outcome is unknown, so the request is retried only when sending it twice is harmless. Every request is, except `POST /v1/exec/{id}/signal`, which would deliver the signal twice. Starting an exec is safe because its `id` makes a repeat the same exec.
 - **One attempt** of a control request (health, exec start, get, ack, kill, sessions, stat) may take 20 s. Downloads and uploads are not limited per attempt, as they take as long as their data.
-- **Opening a WebSocket** (an exec stream, a tunnel) retries the platform's answers and network failures, 30 s per attempt. The daemon's own answer, such as `E_EXEC_NOT_FOUND` or `E_TCP_CONNECT`, goes back to the caller at once, retryable or not, so a tunnel to a port nothing listens on fails at once.
+- **Opening a WebSocket** (an exec stream, a tunnel) retries the platform's answers and network failures, 10 s per attempt inside the same 60 s window. A handshake the server drops or garbles counts as a network failure. The daemon's own answer, such as `E_EXEC_NOT_FOUND` or `E_TCP_CONNECT`, goes back to the caller at once, retryable or not, so a tunnel to a port nothing listens on fails at once.
 - **A 403 from the platform** is retried once with a fresh auth token.
 
 ## 6. Exec

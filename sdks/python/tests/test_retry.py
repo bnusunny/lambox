@@ -145,3 +145,63 @@ def test_backoff_spreads_up_to_one_more_delay():
     waits = [daemon_mod._backoff(1.0) for _ in range(200)]
     assert all(1.0 <= w <= 2.0 for w in waits)
     assert max(waits) - min(waits) > 0.5
+
+
+def _drop(conn):
+    _read_request(conn)
+    conn.close()
+
+
+def _garbage(conn):
+    _read_request(conn)
+    conn.sendall(b"\x00\x01 not http\r\n\r\n")
+    conn.close()
+
+
+_BAD_OPENS = [("closes", _drop), ("garbage", _garbage), ("stalls", _stall)]
+
+
+@pytest.mark.parametrize("first", [f for _, f in _BAD_OPENS], ids=[n for n, _ in _BAD_OPENS])
+def test_a_websocket_open_that_fails_in_the_handshake_is_tried_again(monkeypatch, first):
+    monkeypatch.setattr(daemon_mod, "_WS_OPEN_TIMEOUT", 0.5)
+    server = Scripted([first, _upgrade])
+    started = time.monotonic()
+    Daemon.direct(server.base)._websocket("/v1/tcp?port=1").close()
+    assert server.seen == 2
+    assert time.monotonic() - started < 4
+
+
+@pytest.mark.parametrize("first", [f for _, f in _BAD_OPENS], ids=[n for n, _ in _BAD_OPENS])
+def test_the_asyncio_websocket_open_that_fails_in_the_handshake_is_tried_again(monkeypatch, first):
+    from lambox import aio
+
+    monkeypatch.setattr(aio, "_WS_OPEN_TIMEOUT", 0.5)
+    server = Scripted([first, _upgrade])
+
+    async def go():
+        ws = await AsyncDaemon.direct(server.base)._websocket("/v1/tcp?port=1")
+        await ws.close()
+
+    asyncio.run(go())
+    assert server.seen == 2
+
+
+def test_a_websocket_open_that_keeps_failing_is_a_retryable_transport_error():
+    server = Scripted([_drop] * 8)
+    d = Daemon.direct(server.base)
+    d.retry_for = 0.6
+    with pytest.raises(TransportError) as e:
+        d._websocket("/v1/tcp?port=1")
+    assert e.value.retryable and server.seen >= 2
+
+    server = Scripted([_drop] * 8)
+    a = AsyncDaemon.direct(server.base)
+    a.retry_for = 0.6
+
+    async def go():
+        with pytest.raises(TransportError) as e:
+            await a._websocket("/v1/tcp?port=1")
+        assert e.value.retryable
+
+    asyncio.run(go())
+    assert server.seen >= 2

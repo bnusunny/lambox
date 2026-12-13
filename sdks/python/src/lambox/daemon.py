@@ -23,7 +23,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import IO, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 from websockets.sync.client import ClientConnection, connect
 
 from . import _types as t
@@ -47,8 +47,10 @@ _CHUNK = 256 * 1024
 #: Seconds one attempt of a control request (health, exec start, ack...) may take. The daemon
 #: answers these at once, so a longer attempt is stalled and is retried.
 _ATTEMPT_TIMEOUT = 20.0
-#: Seconds one attempt to open a WebSocket may take.
-_WS_OPEN_TIMEOUT = 30
+#: Seconds one attempt to open a WebSocket may take. The daemon answers an upgrade at once and
+#: the platform in about 2 s even with ten opening together, so a longer wait is a lost
+#: attempt, which a new one (inside `retry_for`) recovers sooner.
+_WS_OPEN_TIMEOUT = 10
 
 
 def _retry_open(error: LamboxError) -> bool:
@@ -858,7 +860,8 @@ class Daemon:
                 if error is None:
                     fresh = True
                     continue
-            except (OSError, TimeoutError) as e:
+            except (OSError, TimeoutError, InvalidHandshake) as e:
+                # InvalidHandshake: the server closed or garbled the handshake (InvalidMessage).
                 error = TransportError(str(e) or type(e).__name__)
             if not _retry_open(error) or time.monotonic() + delay > deadline:
                 raise error

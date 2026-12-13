@@ -135,3 +135,41 @@ test("a daemon answer to a WebSocket open is returned at once", async () => {
     s.close();
   }
 });
+
+const drop: Step = (sock) => {
+  sock.destroy();
+};
+
+const garbage: Step = (sock) => {
+  sock.write("\x00\x01 not http\r\n\r\n");
+  setTimeout(() => sock.destroy(), 2000).unref();
+};
+
+for (const [name, first] of [["closes before answering", drop], ["answers with garbage", garbage], ["never answers", stall]] as const) {
+  test(`a WebSocket open where the server ${name} is tried again`, async () => {
+    const saved = RETRY.wsOpenTimeoutMs;
+    RETRY.wsOpenTimeoutMs = 500;
+    const s = await scripted([first, upgrade]);
+    try {
+      const t0 = Date.now();
+      assert.ok(await Daemon.direct(s.base).tcpOpen(1));
+      assert.equal(s.seen(), 2);
+      assert.ok(Date.now() - t0 < 4000);
+    } finally {
+      RETRY.wsOpenTimeoutMs = saved;
+      s.close();
+    }
+  });
+}
+
+test("a WebSocket open that keeps failing in the handshake is a retryable TransportError", async () => {
+  const s = await scripted([drop, drop, drop, drop, drop, drop, drop, drop]);
+  try {
+    const d = Daemon.direct(s.base);
+    d.retryForMs = 600;
+    await assert.rejects(d.tcpOpen(1), (e: unknown) => e instanceof TransportError && e.retryable);
+    assert.ok(s.seen() >= 2);
+  } finally {
+    s.close();
+  }
+});
