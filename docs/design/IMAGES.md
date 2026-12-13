@@ -36,7 +36,7 @@ From the SDK model (`aws-sdk-lambdamicrovms` 1.26) and `PLATFORM-FINDINGS.md`:
 - A build took about 107 s, two in parallel about the same. The applied quota is 10 concurrent builds in `us-west-2`.
 - A build whose `/ready` hook fails ends `CREATE_FAILED` with "MicroVM terminated during the ready lifecycle hook", and the image's own log lines are in its CloudWatch log group, `/aws/lambda-microvms/<name>`.
 - The build role's credentials are what the metadata service serves during the build. Anything cached before the snapshot keeps that identity (another team's notes, `PLATFORM-FINDINGS.md`).
-- The platform builds and runs images for both `ARM_64` and `X86_64` (`PLATFORM-FINDINGS.md`, T15). `lbx` builds `ARM_64` only for now.
+- The platform builds and runs images for both `ARM_64` and `X86_64` (`PLATFORM-FINDINGS.md`, T15). `lbx image build --arch` picks one (default `arm64`).
 
 ## 4. Commands
 
@@ -81,7 +81,7 @@ Steps, each printed as a line (`--json`: one event each):
 
 What the flags do not offer, and why:
 - Hooks other than lambox-init's: an `lbx` image is one whose entrypoint is `lambox-init`, and the daemon owns the hook port.
-- `--arch`: the platform builds `X86_64` as well as `ARM_64`, but `lbx` builds `ARM_64` only for now. The flag, with an architecture-aware `lambox-init` check, is still to come.
+- `--arch arm64|x86_64` (default `arm64`): the CPU configuration of the build. The `lambox-init` check is for that architecture and a mismatch names both.
 
 ## 6. Code layout
 
@@ -118,11 +118,11 @@ Once the base image is published (`WORKSPACE-AND-RELEASE.md` §4), a Dockerfile 
 3. **Artifact size:** the platform's limit on the zip is not documented. The 512 MiB refusal is a guess, to be replaced by the measured limit.
 4. **Updates under running VMs:** whether a running VM is affected by a new version or a deleted one. Expected not, since VMs restore from a version's snapshot; to be measured.
 5. **Egress at build time:** `CreateMicrovmImage` added `INTERNET_EGRESS` when none was named (measured). Whether `--egress-connector` limits what the build can download, and whether the build's egress and the VMs' default egress are the same setting.
-6. **x86_64:** the platform builds `X86_64` images (`PLATFORM-FINDINGS.md`, T15), but `lbx` sets `ARM_64` and accepts only an aarch64 `lambox-init`. Lifting that needs `--arch` and an architecture-aware ELF check.
+6. **x86_64:** the platform builds `X86_64` images (`PLATFORM-FINDINGS.md`, T15), and `lbx image build --arch x86_64` builds one, checking that `lambox-init` is an x86_64 static binary.
 
 ## 10. Testing
 
-- Unit: the ELF check (static aarch64 accepted; dynamic, x86_64 and non-ELF refused), `.dockerignore` handling, zip determinism (the same tree twice gives the same digest; a changed file changes it), the request `ImageSpec::lbx` builds (hooks and fields compared with a recorded `create-image.sh` request), state-change printing, and the `delete` prompt.
+- Unit: the ELF check (a static binary of the image's architecture accepted; dynamic, the other architecture and non-ELF refused), `.dockerignore` handling, zip determinism (the same tree twice gives the same digest; a changed file changes it), the request `ImageSpec::lbx` builds (hooks and fields compared with a recorded `create-image.sh` request), state-change printing, and the `delete` prompt.
 - Live, in the test account (`tools/e2e/image_probe.py`):
   - `init`, edit the `CMD`, `build` → `CREATED`, `lbx run` and `exec`;
   - change a file, `build` again → version 2, the same command `UPDATED`;
