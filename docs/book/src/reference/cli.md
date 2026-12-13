@@ -318,7 +318,7 @@ Options:
           Push the branch and open a pull request against the repository's default branch, with the task and the agent's summary as its description. The session's token gets `pull_requests: write` too, so the GitHub App behind --git-vendor needs that permission; the pull request is opened by the App
 
       --patch <FILE>
-          Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lambox-agent-5bb53452.patch`
+          Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lbx-agent-5bb53452.patch`
 
       --execution-role <ARN>
           The VM's execution role. It must be allowed to assume --session-role and to invoke --git-vendor

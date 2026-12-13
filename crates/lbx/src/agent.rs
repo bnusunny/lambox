@@ -135,7 +135,7 @@ pub struct AgentRunArgs {
     #[arg(long, conflicts_with = "patch")]
     pub pr: bool,
     /// Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`,
-    /// for example `./lambox-agent-5bb53452.patch`.
+    /// for example `./lbx-agent-5bb53452.patch`.
     #[arg(long, value_name = "FILE", conflicts_with = "push")]
     pub patch: Option<PathBuf>,
     /// The VM's execution role. It must be allowed to assume --session-role and to invoke
