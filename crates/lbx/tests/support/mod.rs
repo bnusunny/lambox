@@ -201,7 +201,9 @@ impl Lbx {
         let (pid, code) = (dir.join("pid"), dir.join("code"));
         let mut c = std::process::Command::new("/bin/sh");
         c.arg("-c")
-            .arg("exe=$1; shift; \"$exe\" \"$@\" <&0 & echo $! > \"$PIDF\"; wait $!; echo $? > \"$CODEF\"")
+            // A background job's stdin is /dev/null before its own redirections (POSIX; dash
+            // does it), so the input is passed on through fd 3.
+            .arg("exec 3<&0; exe=$1; shift; \"$exe\" \"$@\" <&3 3<&- & echo $! > \"$PIDF\"; wait $!; echo $? > \"$CODEF\"")
             .arg("sh")
             .arg(env!("CARGO_BIN_EXE_lbx"))
             .args(&self.args)
