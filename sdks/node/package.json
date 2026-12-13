@@ -2,6 +2,22 @@
   "name": "lambox",
   "version": "0.0.1",
   "description": "Node.js SDK for AWS Lambda MicroVMs: control plane and the lambox-init daemon client",
+  "keywords": [
+    "aws",
+    "lambda",
+    "microvm",
+    "firecracker",
+    "sdk"
+  ],
+  "homepage": "https://bnusunny.github.io/lambox/sdks/node.html",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bnusunny/lambox.git",
+    "directory": "sdks/node"
+  },
+  "bugs": {
+    "url": "https://github.com/bnusunny/lambox/issues"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
@@ -20,6 +36,7 @@
   ],
   "scripts": {
     "build": "tsc -p .",
+    "prepack": "npm run build",
     "test": "tsc -p . && node --test --test-concurrency=1 \"dist/test/*.test.js\""
   },
   "dependencies": {
@@ -30,5 +47,9 @@
     "@types/node": "^22.0.0",
     "@types/ws": "^8.5.0",
     "typescript": "^5.9.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   }
 }

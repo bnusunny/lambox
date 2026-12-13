@@ -7,7 +7,13 @@ The `lambox` crate is the SDK the CLI is built on:
 - `image` and `package`: MicroVM images, from a build-context directory to a built version.
 - `proto`: the protocol types, re-exported from `lambox-proto`.
 
-It is not on crates.io yet. Depend on it from git:
+From release 0.1.0 the crate is on crates.io (`lambox`, with `lambox-proto` for the protocol types):
+
+```sh
+cargo add lambox
+```
+
+Until then, depend on it from git:
 
 ```toml
 [dependencies]
