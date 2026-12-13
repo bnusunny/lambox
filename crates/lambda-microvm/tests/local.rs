@@ -441,3 +441,29 @@ async fn a_start_over_the_exec_limit_is_retried_on_both_paths() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_failed_start_is_still_reported_after_stdin_hits_the_closed_socket() {
+    let d = daemon().await;
+    let mut request = exec("nostart", &["/does/not/exist"]);
+    request.stdin = true;
+    let mut follower = d.exec_run(&request).await.unwrap();
+    // The daemon sends the error event and closes; keep writing until a send fails.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while follower
+        .stream()
+        .await
+        .unwrap()
+        .send_stdin(b"x")
+        .await
+        .is_ok()
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the socket never closed"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let error = follower.next().await.unwrap_err();
+    assert_eq!(error.code(), Some(ErrorCode::ExecStart), "{error}");
+}

@@ -107,12 +107,20 @@ pub async fn run(daemon: &Daemon, args: ExecArgs) -> Result<i32> {
         tokio::select! {
             chunk = stdin_rx.recv(), if stdin_open => {
                 let stream = follower.stream().await?;
-                match chunk.flatten() {
-                    Some(data) => stream.send_stdin(&data).await?,
+                let sent = match chunk.flatten() {
+                    Some(data) => stream.send_stdin(&data).await,
                     None => {
                         stdin_open = false;
-                        stream.close_stdin().await?;
+                        stream.close_stdin().await
                     }
+                };
+                if let Err(e) = sent {
+                    // A start that failed on the start socket closes it after its error
+                    // event, so that event, not the failed send, is the cause to report.
+                    return Err(match follower.next().await {
+                        Err(start) => start,
+                        _ => e,
+                    });
                 }
             }
             _ = tokio::signal::ctrl_c() => {
