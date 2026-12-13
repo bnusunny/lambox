@@ -54,7 +54,7 @@ def main() -> int:
     env = {
         **os.environ,
         "LAMBOX_BUILD_ROLE": f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-build-role",
-        "LAMBOX_IMAGE_BUCKET": f"lambox-probe-{ACCOUNT}-{a.region}",
+        "LAMBOX_IMAGE_BUCKET": f"lmv-probe-{ACCOUNT}-{a.region}",
         "LAMBOX_INIT_BIN": LAMBOX_INIT,
     }
 
