@@ -32,7 +32,7 @@ Each [release](https://github.com/bnusunny/lambox/releases) carries an archive p
 | `x86_64-apple-darwin`, `aarch64-apple-darwin` | macOS |
 | `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` | Windows |
 
-A release also carries `lambox-init-aarch64-unknown-linux-musl.tar.gz`, the guest daemon, for `lbx image build --lambox-init`. The binaries are not signed or notarized yet.
+A release also carries `lambox-init-aarch64-unknown-linux-musl.tar.gz` and `lambox-init-x86_64-unknown-linux-musl.tar.gz`, the guest daemon, for both architectures. `lbx image build --lambox-init` currently accepts only the aarch64 one (a known limit, to be lifted). The binaries are not signed or notarized yet.
 
 ## From source
 
