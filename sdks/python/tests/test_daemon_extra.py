@@ -1,6 +1,7 @@
 """Daemon client edges: request bodies, query options, session specs, exec status."""
 
 import io
+import os
 import tarfile
 
 import pytest
@@ -81,6 +82,8 @@ def test_tar_upload_options(daemon, scratch):
 
 
 def test_session_specs_are_built_from_dicts_and_objects(daemon):
+    if os.geteuid() == 0:
+        pytest.skip("as root the daemon may be able to fence")
     git = [{"host": "github.com", "repositories": ["a/b"], "vendor": "arn:aws:lambda:us-west-2:1:function:f"}]
     with pytest.raises(ApiError):
         daemon.session_put(

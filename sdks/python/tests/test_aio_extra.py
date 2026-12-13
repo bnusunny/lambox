@@ -1,6 +1,7 @@
 """The asyncio API's remaining paths: control-plane wrappers, waits, retries and sessions."""
 
 import asyncio
+import os
 
 import pytest
 
@@ -96,6 +97,8 @@ def test_retry_for_and_the_feature_are_shared_with_the_sync_client(daemon_proces
 
 
 def test_sessions_and_signals_go_through_the_thread_pool(daemon):
+    if os.geteuid() == 0:
+        pytest.skip("as root the daemon may be able to fence")
     d = AsyncDaemon(daemon)
 
     async def go():
