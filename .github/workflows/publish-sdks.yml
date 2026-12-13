@@ -95,6 +95,7 @@ jobs:
         working-directory: sdks/node
         run: |
           npm ci
+          mkdir -p dist-pack
           npm pack --pack-destination dist-pack
           mkdir /tmp/node-smoke && cd /tmp/node-smoke
           npm init -y > /dev/null
