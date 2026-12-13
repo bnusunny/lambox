@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
@@ -42,8 +42,8 @@ futures-util = "0.3"
 rustix = { version = "1", features = ["process", "fs", "thread"] }
 
 # The `version` fields are what crates.io needs; release-plz keeps them at the workspace version.
-lambox-proto = { path = "crates/lambox-proto", version = "0.0.1" }
-lambox = { path = "crates/lambox", version = "0.0.1" }
+lambox-proto = { path = "crates/lambox-proto", version = "0.1.0" }
+lambox = { path = "crates/lambox", version = "0.1.0" }
 lambox-plugin = { path = "crates/lambox-plugin" }
 
 [workspace.lints.rust]
