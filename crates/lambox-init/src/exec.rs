@@ -1083,4 +1083,123 @@ mod tests {
         assert!(!valid_id("a/b"));
         assert!(!valid_id(&"x".repeat(129)));
     }
+
+    // ------------------------------------------------ session execs, without a cgroup behind
+
+    use crate::sessions::fake;
+
+    fn request(id: &str, session: Option<&str>, user: Option<&str>) -> ExecStartRequest {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "argv": ["true"],
+            "session": session,
+            "user": user,
+        }))
+        .unwrap()
+    }
+
+    fn refusal(result: Result<(StatusCode, ExecInfo), Failure>) -> Failure {
+        match result {
+            Err(f) => f,
+            Ok(_) => panic!("the exec started"),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_registry_counts_what_runs() {
+        let shared = Shared::new(crate::config::Config::default());
+        let registry = Registry::default();
+        assert_eq!(registry.running(), 0);
+        let long: ExecStartRequest =
+            serde_json::from_value(serde_json::json!({"id": "l", "argv": ["sleep", "30"]}))
+                .unwrap();
+        let (status, _) = registry
+            .start(&shared, long)
+            .unwrap_or_else(|f| panic!("refused: {}", f.2));
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(registry.running(), 1);
+        registry.signal_all(Signal::TERM);
+        for _ in 0..100 {
+            if registry.running() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(registry.running(), 0);
+        assert!(matches!(registry.get("l"), Lookup::Found(_)));
+        assert!(matches!(registry.get("x"), Lookup::Missing));
+    }
+
+    #[tokio::test]
+    async fn a_session_exec_goes_through_the_helper_with_the_brokers_settings() {
+        let shared = Shared::new(crate::config::Config::default());
+        let uid = rustix::process::getuid().as_raw();
+        let mut spec = fake::spec("agent");
+        spec.aws = Some(lambox_proto::SessionAws {
+            role_arn: "arn:aws:iam::1:role/r".into(),
+            policy: None,
+            duration_seconds: None,
+        });
+        spec.git = vec![lambox_proto::SessionGit {
+            host: "github.com".into(),
+            repositories: vec!["o/a".into()],
+            permissions: Default::default(),
+            vendor: "v".into(),
+        }];
+        shared.sessions.insert(fake::with_token_file(
+            fake::session("brokered", spec, uid, Some("tok")),
+            "/run/lambox/sessions/brokered.token",
+        ));
+        shared
+            .sessions
+            .insert(fake::session("plain", fake::spec("agent"), uid, None));
+        // The helper is this test binary, which the cgroup path it is given does not suit; the
+        // exec still starts, which is what the daemon decides.
+        for (id, session) in [("a", "brokered"), ("b", "plain")] {
+            let (status, info) = shared
+                .execs
+                .start(&shared, request(id, Some(session), None))
+                .unwrap_or_else(|f| panic!("refused: {}", f.2));
+            assert_eq!(status, StatusCode::CREATED);
+            assert_eq!(info.id, id);
+        }
+        // Naming another user than the session's is refused.
+        let f = refusal(
+            shared
+                .execs
+                .start(&shared, request("c", Some("plain"), Some("root"))),
+        );
+        assert!(f.2.contains("runs as agent"), "{}", f.2);
+        let f = refusal(
+            shared
+                .execs
+                .start(&shared, request("d", Some("plain"), Some("no-such-user-x"))),
+        );
+        assert_eq!(f.1, ErrorCode::ExecStart);
+        let f = refusal(
+            shared
+                .execs
+                .start(&shared, request("e", Some("ghost"), None)),
+        );
+        assert_eq!(f.1, ErrorCode::SessionNotFound);
+        shared.execs.signal_all(Signal::KILL);
+    }
+
+    #[tokio::test]
+    async fn a_session_user_is_the_one_a_request_may_name() {
+        let shared = Shared::new(crate::config::Config::default());
+        let uid = rustix::process::getuid().as_raw();
+        let Ok(me) = users::lookup_user(&uid.to_string()) else {
+            return;
+        };
+        let mut session = fake::session("mine", fake::spec(&me.name), uid, None);
+        session.account = me.clone();
+        shared.sessions.insert(session);
+        let (status, _) = shared
+            .execs
+            .start(&shared, request("same", Some("mine"), Some(&me.name)))
+            .unwrap_or_else(|f| panic!("refused: {}", f.2));
+        assert_eq!(status, StatusCode::CREATED);
+        shared.execs.signal_all(Signal::KILL);
+    }
 }

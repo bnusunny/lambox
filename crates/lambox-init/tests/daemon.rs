@@ -174,3 +174,21 @@ async fn unknown_routes_are_404() {
     let port = start().await;
     assert_eq!(call(port, "GET", "/nope", "").await.0, 404);
 }
+
+#[tokio::test]
+async fn a_server_that_cannot_name_its_callers_refuses_the_api() {
+    // Served without connection info, as a router mounted behind something else would be.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shared = Arc::new(Shared::new(Config {
+        port,
+        ..Config::default()
+    }));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, lambox_init::router(shared)).await;
+    });
+    assert_eq!(call(port, "POST", RUN, &run_body(None)).await.0, 200);
+    let (status, body) = call(port, "GET", "/v1/ping", "").await;
+    assert_eq!(status, 403, "{body}");
+    assert!(body.contains("address is unknown"), "{body}");
+}

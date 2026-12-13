@@ -195,14 +195,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_closed_port_is_reported_as_refused() {
-        let port = {
-            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            l.local_addr().unwrap().port()
-        };
+        // Bound but never listening: connecting is refused, and no parallel test can take
+        // the port the way it could one that was bound and dropped.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let port = socket.local_addr().unwrap().port();
         assert_eq!(
             forward(port, "POST", "/x", b"", Duration::from_secs(5)).await,
             Err(ForwardError::Refused)
         );
+        drop(socket);
     }
 
     #[tokio::test]
@@ -212,5 +214,41 @@ mod tests {
             forward(port, "POST", "/x", b"", Duration::from_millis(100)).await,
             Err(ForwardError::Timeout)
         );
+    }
+
+    #[test]
+    fn every_failure_has_a_sentence() {
+        for (error, word) in [
+            (ForwardError::Refused, "refused"),
+            (ForwardError::Timeout, "in time"),
+            (ForwardError::Bad("junk".into()), "answered badly: junk"),
+            (ForwardError::Io("reset".into()), "failed: reset"),
+        ] {
+            assert!(error.to_string().contains(word), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_chunk_cut_short_is_refused() {
+        let raw = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nshort\r\n";
+        assert_eq!(
+            parse_response(raw),
+            Err(ForwardError::Bad("truncated chunk".into()))
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_larger_than_the_limit_is_refused() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = s.read(&mut buf).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+            let _ = s.write_all(&vec![b'x'; MAX_RESPONSE + 10]).await;
+        });
+        let got = forward(port, "POST", "/x", b"", Duration::from_secs(5)).await;
+        assert!(matches!(got, Err(ForwardError::Bad(why)) if why.contains("more than")));
     }
 }

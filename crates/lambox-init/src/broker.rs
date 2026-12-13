@@ -714,4 +714,465 @@ mod tests {
             serde_json::json!({"AccessKeyId": "AKID", "SecretAccessKey": "SECRET", "Token": "TOKEN", "Expiration": "2026-12-10T17:00:00Z"})
         );
     }
+
+    // ------------------------------------------------------------------ with a stub endpoint
+
+    use crate::sessions::fake;
+    use aws_sdk_sts::config::{Credentials as SdkCredentials, SharedCredentialsProvider};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A loopback server that answers each request with whatever `reply` returns for the
+    /// request's head and body, and keeps every request for the test to read.
+    struct Stub {
+        url: String,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Stub {
+        async fn start(reply: impl Fn(&str) -> String + Send + Sync + 'static) -> Stub {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let (log, reply) = (seen.clone(), Arc::new(reply));
+            tokio::spawn(async move {
+                loop {
+                    let (mut conn, _) = listener.accept().await.unwrap();
+                    let (log, reply) = (log.clone(), reply.clone());
+                    tokio::spawn(async move {
+                        let mut raw = Vec::new();
+                        let mut buf = [0u8; 4096];
+                        loop {
+                            let n = conn.read(&mut buf).await.unwrap_or(0);
+                            if n == 0 {
+                                return;
+                            }
+                            raw.extend_from_slice(&buf[..n]);
+                            let text = String::from_utf8_lossy(&raw).into_owned();
+                            if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                                let wanted = head
+                                    .lines()
+                                    .find_map(|l| {
+                                        l.to_ascii_lowercase()
+                                            .strip_prefix("content-length:")
+                                            .and_then(|v| v.trim().parse::<usize>().ok())
+                                    })
+                                    .unwrap_or(0);
+                                if body.len() >= wanted {
+                                    break;
+                                }
+                            }
+                        }
+                        let text = String::from_utf8_lossy(&raw).into_owned();
+                        let answer = reply(&text);
+                        log.lock().unwrap().push(text);
+                        let _ = conn.write_all(answer.as_bytes()).await;
+                    });
+                }
+            });
+            Stub { url, seen }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.seen.lock().unwrap().clone()
+        }
+    }
+
+    fn http(status: u16, headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n{headers}\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn sts_answer(expires: SystemTime) -> String {
+        let body = format!(
+            "<AssumeRoleResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><AssumeRoleResult><Credentials><AccessKeyId>ASIAFAKE</AccessKeyId><SecretAccessKey>fake-secret</SecretAccessKey><SessionToken>fake-token</SessionToken><Expiration>{}</Expiration></Credentials><AssumedRoleUser><AssumedRoleId>AROAFAKE:lambox-s-1</AssumedRoleId><Arn>arn:aws:sts::123456789012:assumed-role/agent/lambox-s-1</Arn></AssumedRoleUser></AssumeRoleResult><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></AssumeRoleResponse>",
+            crate::exec::rfc3339(expires)
+        );
+        http(200, "content-type: text/xml\r\n", &body)
+    }
+
+    fn vendor_answer(expires: SystemTime) -> String {
+        http(
+            200,
+            "content-type: application/json\r\n",
+            &serde_json::json!({
+                "username": "x-access-token",
+                "password": "ghs_fake",
+                "expires_at": crate::exec::rfc3339(expires),
+            })
+            .to_string(),
+        )
+    }
+
+    /// The refusal in `result`; credentials carry secrets, so they have no `Debug` to print.
+    fn refusal<T>(result: Result<T, String>) -> String {
+        match result {
+            Err(why) => why,
+            Ok(_) => panic!("the broker handed out a credential"),
+        }
+    }
+
+    fn in_an_hour() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(3600)
+    }
+
+    /// A broker whose SDK clients talk to `endpoint` with fixed fake credentials.
+    fn broker_for(endpoint: &str) -> Broker {
+        let config = SdkConfig::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .region(aws_config::Region::new("us-west-2"))
+            .endpoint_url(endpoint)
+            .retry_config(aws_config::retry::RetryConfig::disabled())
+            .credentials_provider(SharedCredentialsProvider::new(SdkCredentials::new(
+                "AKIDFAKE", "fake", None, None, "test",
+            )))
+            .build();
+        let broker = Broker::default();
+        assert!(broker.config.set(config).is_ok());
+        broker
+    }
+
+    fn aws_session() -> Session {
+        let mut spec = fake::spec("agent");
+        spec.aws = Some(SessionAws {
+            role_arn: "arn:aws:iam::123456789012:role/agent".into(),
+            policy: Some(r#"{"Version":"2012-10-17","Statement":[]}"#.into()),
+            duration_seconds: Some(900),
+        });
+        fake::session("s-1", spec, 1000, Some("tok"))
+    }
+
+    fn git_session() -> Session {
+        let mut spec = fake::spec("agent");
+        spec.git = vec![git("github.com", &["org/app"])];
+        fake::session("s-2", spec, 1000, Some("tok2"))
+    }
+
+    #[tokio::test]
+    async fn aws_credentials_are_assumed_once_and_cached() {
+        let stub = Stub::start(|_| sts_answer(in_an_hour())).await;
+        let broker = broker_for(&stub.url);
+        let session = aws_session();
+        let first = broker
+            .credentials(&session, Some("microvm-1".into()))
+            .await
+            .unwrap();
+        let again = broker.credentials(&session, None).await.unwrap();
+        assert_eq!(
+            serde_json::to_value(&first).unwrap(),
+            serde_json::to_value(&again).unwrap()
+        );
+        let doc = serde_json::to_value(&first).unwrap();
+        assert_eq!(doc["AccessKeyId"], "ASIAFAKE");
+        assert_eq!(doc["SecretAccessKey"], "fake-secret");
+        assert_eq!(doc["Token"], "fake-token");
+        let requests = stub.requests();
+        assert_eq!(requests.len(), 1, "the second call came from the cache");
+        let body = &requests[0];
+        for part in [
+            "Action=AssumeRole",
+            "RoleArn=arn%3Aaws%3Aiam%3A%3A123456789012%3Arole%2Fagent",
+            "RoleSessionName=lambox-s-1",
+            "SourceIdentity=lambox-s-1",
+            "DurationSeconds=900",
+            "lambox%3Asession",
+            "lambox%3Amicrovm",
+            "microvm-1",
+            "Policy=",
+        ] {
+            assert!(body.contains(part), "{part} missing from {body}");
+        }
+        // Dropping the cache makes the next call ask again.
+        broker.forget("s-1");
+        broker.credentials(&session, None).await.unwrap();
+        assert_eq!(stub.requests().len(), 2);
+        broker.forget_all();
+        broker.credentials(&session, None).await.unwrap();
+        assert_eq!(stub.requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn credentials_near_expiry_are_assumed_again() {
+        let soon = SystemTime::now() + Duration::from_secs(60);
+        let stub = Stub::start(move |_| sts_answer(soon)).await;
+        let broker = broker_for(&stub.url);
+        let session = aws_session();
+        broker.credentials(&session, None).await.unwrap();
+        broker.credentials(&session, None).await.unwrap();
+        assert_eq!(stub.requests().len(), 2, "under 5 minutes left is stale");
+    }
+
+    #[tokio::test]
+    async fn a_refused_assume_role_says_so() {
+        let stub = Stub::start(|_| {
+            http(
+                403,
+                "content-type: text/xml\r\n",
+                "<ErrorResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><Error><Type>Sender</Type><Code>AccessDenied</Code><Message>not allowed</Message></Error><RequestId>r</RequestId></ErrorResponse>",
+            )
+        })
+        .await;
+        let broker = broker_for(&stub.url);
+        let why = refusal(broker.credentials(&aws_session(), None).await);
+        assert!(why.contains("AssumeRole"), "{why}");
+        assert!(why.contains("AccessDenied"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_session_without_aws_has_no_credentials() {
+        let broker = Broker::default();
+        let session = fake::session("s-3", fake::spec("agent"), 1000, None);
+        let why = refusal(broker.credentials(&session, None).await);
+        assert!(why.contains("no AWS credentials"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn git_credentials_come_from_the_vendor_and_are_cached() {
+        let stub = Stub::start(|_| vendor_answer(in_an_hour())).await;
+        let broker = broker_for(&stub.url);
+        let session = git_session();
+        let cred = broker
+            .git_credential(
+                &session,
+                "GitHub.com",
+                Some("/org/app.git"),
+                Some("mv-1".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (cred.username.as_str(), cred.password.as_str()),
+            ("x-access-token", "ghs_fake")
+        );
+        broker
+            .git_credential(&session, "github.com", None, None)
+            .await
+            .unwrap();
+        let requests = stub.requests();
+        assert_eq!(requests.len(), 1, "the second call came from the cache");
+        assert!(requests[0].contains("/functions/lambox-git-vendor/invocations"));
+        for part in [
+            "\"host\":\"github.com\"",
+            "org/app",
+            "\"session\":\"s-2\"",
+            "mv-1",
+        ] {
+            assert!(
+                requests[0].contains(part),
+                "{part} missing from {}",
+                requests[0]
+            );
+        }
+        broker.forget("s-2");
+        broker
+            .git_credential(&session, "github.com", None, None)
+            .await
+            .unwrap();
+        assert_eq!(stub.requests().len(), 2);
+        broker.forget_all();
+        broker
+            .git_credential(&session, "github.com", None, None)
+            .await
+            .unwrap();
+        assert_eq!(stub.requests().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn git_credentials_are_refused_for_other_hosts_and_repositories() {
+        let broker = Broker::default();
+        let session = git_session();
+        let why = refusal(
+            broker
+                .git_credential(&session, "gitlab.com", None, None)
+                .await,
+        );
+        assert!(why.contains("no git access to gitlab.com"), "{why}");
+        let why = refusal(
+            broker
+                .git_credential(&session, "github.com", Some("org/other"), None)
+                .await,
+        );
+        assert!(
+            why.contains("org/other is not one of the session's"),
+            "{why}"
+        );
+        assert!(allowed(&session, "github.com", Some("")).is_ok());
+    }
+
+    async fn vendor_failure(reply: String) -> String {
+        let stub = Stub::start(move |_| reply.clone()).await;
+        let broker = broker_for(&stub.url);
+        refusal(
+            broker
+                .git_credential(&git_session(), "github.com", None, None)
+                .await,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_misbehaving_vendor_is_reported() {
+        let why = vendor_failure(http(
+            200,
+            "x-amz-function-error: Unhandled\r\n",
+            "{\"errorMessage\":\"boom\"}",
+        ))
+        .await;
+        assert!(why.contains("the vendor failed (Unhandled)"), "{why}");
+        assert!(why.contains("boom"), "{why}");
+
+        let why = vendor_failure(http(200, "", "not json")).await;
+        assert!(why.contains("not JSON"), "{why}");
+
+        let why = vendor_failure(http(200, "", r#"{"error":"no such repository"}"#)).await;
+        assert!(
+            why.contains("the vendor refused: no such repository"),
+            "{why}"
+        );
+
+        let why = vendor_failure(http(200, "", r#"{"username":"u"}"#)).await;
+        assert!(
+            why.contains("lacks username, password or expires_at"),
+            "{why}"
+        );
+
+        let why = vendor_failure(http(
+            200,
+            "",
+            r#"{"username":"u","password":"p","expires_at":"someday"}"#,
+        ))
+        .await;
+        assert!(why.contains("is not RFC 3339"), "{why}");
+
+        let why = vendor_failure(http(500, "", "{}")).await;
+        assert!(why.contains("Invoke lambox-git-vendor failed"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn the_sdk_config_needs_a_region() {
+        let broker = Broker::default();
+        let have_region =
+            std::env::var("AWS_REGION").is_ok() || std::env::var("AWS_DEFAULT_REGION").is_ok();
+        match broker.config().await {
+            Ok(_) => assert!(have_region),
+            Err(why) => {
+                assert!(!have_region);
+                assert!(why.contains("AWS_REGION"), "{why}");
+            }
+        }
+    }
+
+    #[test]
+    fn token_files_need_a_root_daemon() {
+        // As root this would write into the real token directory; the failure is the point.
+        if rustix::process::geteuid().as_raw() != 0 {
+            assert!(write_token("s-1", "tok", 1000, 1000).is_err());
+        }
+    }
+
+    // ------------------------------------------------------------- the credentials endpoint
+
+    /// What the endpoint answers to a GET with `token` as its Authorization header.
+    async fn ask(port: u16, path: &str, token: Option<&str>) -> (u16, String) {
+        let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let auth = token
+            .map(|t| format!("Authorization: {t}\r\n"))
+            .unwrap_or_default();
+        conn.write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: x\r\n{auth}Connection: close\r\n\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
+        let mut raw = String::new();
+        conn.read_to_string(&mut raw).await.unwrap();
+        let status = raw.split(' ').nth(1).unwrap().parse().unwrap();
+        (
+            status,
+            raw.split("\r\n\r\n").nth(1).unwrap_or("").to_string(),
+        )
+    }
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    #[tokio::test]
+    async fn the_endpoint_refuses_strangers_and_copied_tokens() {
+        let port = free_port();
+        let shared = Arc::new(Shared::new(crate::config::Config {
+            creds_port: port,
+            ..Default::default()
+        }));
+        shared.sessions.broker.ensure_listener(&shared).unwrap();
+        // Opening it again is a no-op.
+        shared.sessions.broker.ensure_listener(&shared).unwrap();
+
+        let uid = rustix::process::getuid().as_raw();
+        shared.sessions.insert(fake::session(
+            "mine",
+            fake::spec("agent"),
+            uid,
+            Some("right-token"),
+        ));
+        shared.sessions.insert(fake::session(
+            "theirs",
+            fake::spec("agent"),
+            uid.wrapping_add(1),
+            Some("other-token"),
+        ));
+
+        for path in [CREDS_PATH, "/v1/creds/git?host=github.com"] {
+            let (status, body) = ask(port, path, None).await;
+            assert_eq!(status, 403);
+            assert!(body.contains("no session has this token"), "{body}");
+            let (status, _) = ask(port, path, Some("wrong")).await;
+            assert_eq!(status, 403);
+
+            // The token is right, the connection is from a process outside the session's cgroup.
+            let (status, body) = ask(port, path, Some("right-token")).await;
+            assert_eq!(status, 403);
+            assert!(body.contains("not the session's cgroup"), "{body}");
+
+            // The token is right, the connection is from another user.
+            let (status, body) = ask(port, path, Some("other-token")).await;
+            assert_eq!(status, 403);
+            assert!(body.contains("belongs to uid"), "{body}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_daemon_cannot_open_the_same_port() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let shared = Arc::new(Shared::new(crate::config::Config {
+            creds_port: taken.local_addr().unwrap().port(),
+            ..Default::default()
+        }));
+        let why = shared.sessions.broker.ensure_listener(&shared).unwrap_err();
+        assert!(why.contains("cannot listen on 127.0.0.1"), "{why}");
+        // The failure is remembered, not retried.
+        assert!(shared.sessions.broker.ensure_listener(&shared).is_err());
+    }
+
+    #[test]
+    fn callers_must_be_loopback_and_known_to_the_kernel() {
+        let session = fake::session("s", fake::spec("agent"), 1000, None);
+        let remote: SocketAddr = "10.1.2.3:4000".parse().unwrap();
+        assert!(
+            verify_caller(remote, 9180, &session)
+                .unwrap_err()
+                .contains("not loopback")
+        );
+        let nobody: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        assert!(
+            verify_caller(nobody, 9180, &session)
+                .unwrap_err()
+                .contains("/proc/net/tcp")
+        );
+    }
 }

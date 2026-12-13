@@ -306,10 +306,26 @@ fn upstream() -> SocketAddr {
         .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 2], 53)))
 }
 
+/// Where a resolver puts the addresses it allows: the session's BPF map.
+trait AllowSet: Send + Sync {
+    fn allow(&self, addr: Ipv4Addr, prefix: u8, port: Option<u16>) -> std::io::Result<()>;
+    fn remove(&self, addr: Ipv4Addr, prefix: u8, port: Option<u16>) -> std::io::Result<()>;
+}
+
+impl AllowSet for lambox_bpf::AllowMap {
+    fn allow(&self, addr: Ipv4Addr, prefix: u8, port: Option<u16>) -> std::io::Result<()> {
+        lambox_bpf::AllowMap::allow(self, addr, prefix, port)
+    }
+
+    fn remove(&self, addr: Ipv4Addr, prefix: u8, port: Option<u16>) -> std::io::Result<()> {
+        lambox_bpf::AllowMap::remove(self, addr, prefix, port)
+    }
+}
+
 struct Resolver {
     session: String,
     rules: Vec<Rule>,
-    map: lambox_bpf::AllowMap,
+    map: Arc<dyn AllowSet>,
     upstream: SocketAddr,
     /// Addresses learned from DNS, and until when each stays allowed.
     learned: Mutex<HashMap<Learned, Instant>>,
@@ -416,13 +432,13 @@ impl Resolver {
 /// A session's resolver and map. Dropping it stops the resolver; the fence keeps the map.
 pub struct Guard {
     pub port: u16,
-    resolver: Arc<Resolver>,
+    map: Arc<lambox_bpf::AllowMap>,
     tasks: Vec<AbortHandle>,
 }
 
 impl Guard {
     pub fn map(&self) -> &lambox_bpf::AllowMap {
-        &self.resolver.map
+        &self.map
     }
 
     /// Stop the resolver: the session's names stop resolving.
@@ -455,8 +471,10 @@ fn bind_pair() -> std::io::Result<(std::net::UdpSocket, std::net::TcpListener)> 
 
 /// Create the session's map with its address rules, and start its resolver. Needs the runtime.
 pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
-    let map = lambox_bpf::AllowMap::new()
-        .map_err(|e| format!("cannot create the allow-list map: {e}"))?;
+    let map = Arc::new(
+        lambox_bpf::AllowMap::new()
+            .map_err(|e| format!("cannot create the allow-list map: {e}"))?,
+    );
     for rule in rules {
         if let Rule::Net {
             network,
@@ -488,11 +506,21 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
     let resolver = Arc::new(Resolver {
         session: session.to_string(),
         rules: rules.to_vec(),
-        map,
+        map: map.clone(),
         upstream: upstream(),
         learned: Mutex::new(HashMap::new()),
         fixed,
     });
+    let tasks = spawn_tasks(&resolver, udp, tcp);
+    eprintln!(
+        "lambox-init: session {session} egress allow list ({} entries), resolver on 127.0.0.1:{port}",
+        rules.len()
+    );
+    Ok(Guard { port, map, tasks })
+}
+
+/// Run the resolver on `udp` and `tcp`, and the sweep of expired addresses.
+fn spawn_tasks(resolver: &Arc<Resolver>, udp: UdpSocket, tcp: TcpListener) -> Vec<AbortHandle> {
     let r = resolver.clone();
     let sweep_task = tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_EVERY);
@@ -545,19 +573,11 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
             });
         }
     });
-    eprintln!(
-        "lambox-init: session {session} egress allow list ({} entries), resolver on 127.0.0.1:{port}",
-        rules.len()
-    );
-    Ok(Guard {
-        port,
-        resolver,
-        tasks: vec![
-            udp_task.abort_handle(),
-            tcp_task.abort_handle(),
-            sweep_task.abort_handle(),
-        ],
-    })
+    vec![
+        udp_task.abort_handle(),
+        tcp_task.abort_handle(),
+        sweep_task.abort_handle(),
+    ]
 }
 
 #[cfg(test)]
@@ -756,5 +776,355 @@ mod tests {
         assert!(!addable(METADATA));
         assert!(!addable(Ipv4Addr::new(0, 0, 0, 0)));
         assert!(addable(Ipv4Addr::new(140, 82, 112, 3)));
+    }
+
+    // ------------------------------------------------- the resolver, over a recording map
+
+    /// An allow set that records what it was asked, and can be made to refuse.
+    #[derive(Default)]
+    struct Recorder {
+        calls: Mutex<Vec<(&'static str, Ipv4Addr, Option<u16>)>>,
+        refuse: bool,
+    }
+
+    impl AllowSet for Recorder {
+        fn allow(&self, addr: Ipv4Addr, _prefix: u8, port: Option<u16>) -> std::io::Result<()> {
+            self.calls.lock().unwrap().push(("allow", addr, port));
+            if self.refuse {
+                return Err(std::io::Error::other("map full"));
+            }
+            Ok(())
+        }
+
+        fn remove(&self, addr: Ipv4Addr, _prefix: u8, port: Option<u16>) -> std::io::Result<()> {
+            self.calls.lock().unwrap().push(("remove", addr, port));
+            if self.refuse {
+                return Err(std::io::Error::other("map gone"));
+            }
+            Ok(())
+        }
+    }
+
+    /// A reply to `query` with one `A` record per address.
+    fn response(query: &[u8], answers: &[(Ipv4Addr, u32)]) -> Vec<u8> {
+        let mut r = query.to_vec();
+        r[2] = 0x81;
+        r[3] = 0x80;
+        r[6..8].copy_from_slice(&(answers.len() as u16).to_be_bytes());
+        for (addr, ttl) in answers {
+            r.extend([0xc0, 12, 0, 1, 0, 1]);
+            r.extend(ttl.to_be_bytes());
+            r.extend([0, 4]);
+            r.extend(addr.octets());
+        }
+        r
+    }
+
+    /// A stand-in upstream resolver on loopback. With `noise` it first sends a reply with the
+    /// wrong id, which the resolver must skip.
+    async fn upstream_stub(answers: Vec<(Ipv4Addr, u32)>, noise: bool) -> SocketAddr {
+        let sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let addr = sock.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            loop {
+                let Ok((n, from)) = sock.recv_from(&mut buf).await else {
+                    return;
+                };
+                let query = buf[..n].to_vec();
+                if noise {
+                    let mut wrong = response(&query, &[]);
+                    wrong[0] ^= 0xff;
+                    let _ = sock.send_to(&wrong, from).await;
+                }
+                let _ = sock.send_to(&response(&query, &answers), from).await;
+            }
+        });
+        addr
+    }
+
+    fn resolver(rules: Vec<Rule>, upstream: SocketAddr, recorder: Arc<Recorder>) -> Arc<Resolver> {
+        let fixed = rules
+            .iter()
+            .filter_map(|r| match r {
+                Rule::Net {
+                    network,
+                    prefix: 32,
+                    port,
+                } => Some((*network, *port)),
+                _ => None,
+            })
+            .collect();
+        Arc::new(Resolver {
+            session: "s-1".into(),
+            rules,
+            map: recorder,
+            upstream,
+            learned: Mutex::new(HashMap::new()),
+            fixed,
+        })
+    }
+
+    fn rcode(reply: &[u8]) -> u8 {
+        reply[3] & 0x0f
+    }
+
+    #[tokio::test]
+    async fn an_allowed_name_is_resolved_and_its_addresses_are_learned() {
+        let addr = Ipv4Addr::new(140, 82, 112, 3);
+        let up = upstream_stub(vec![(addr, 30)], true).await;
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(vec![name("github.com", false, Some(443))], up, rec.clone());
+        let q = query("github.com", TYPE_A);
+        let reply = r.answer(&q).await;
+        assert_eq!(rcode(&reply), 0);
+        assert_eq!(a_records(&reply), Some(vec![(addr, 30)]));
+        assert_eq!(
+            rec.calls.lock().unwrap().clone(),
+            vec![("allow", addr, Some(443))]
+        );
+        let until = r.learned.lock().unwrap()[&(addr, Some(443))];
+        assert!(until > Instant::now() + hold(0) - Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn names_outside_the_list_and_odd_queries_get_no_addresses() {
+        let up = upstream_stub(vec![(Ipv4Addr::new(1, 2, 3, 4), 60)], false).await;
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(vec![name("github.com", false, None)], up, rec.clone());
+        let refused = r.answer(&query("evil.example", TYPE_A)).await;
+        assert_eq!(rcode(&refused), RCODE_NXDOMAIN);
+        let aaaa = r.answer(&query("github.com", 28)).await;
+        assert_eq!((rcode(&aaaa), u16_at(&aaaa, 6)), (0, Some(0)));
+        let junk = r.answer(&[1, 2, 3]).await;
+        assert_eq!(rcode(&junk), RCODE_FORMERR);
+        assert!(rec.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dead_upstream_is_a_servfail() {
+        // Port 0 cannot be sent to, so the failure is immediate.
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(
+            vec![name("github.com", false, None)],
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            rec,
+        );
+        let reply = r.answer(&query("github.com", TYPE_A)).await;
+        assert_eq!(rcode(&reply), RCODE_SERVFAIL);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_points_at_the_metadata_service_is_not_added() {
+        let good = Ipv4Addr::new(140, 82, 112, 3);
+        let up = upstream_stub(vec![(METADATA, 60), (good, 60)], false).await;
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(vec![name("github.com", false, None)], up, rec.clone());
+        r.answer(&query("github.com", TYPE_A)).await;
+        assert_eq!(
+            rec.calls.lock().unwrap().clone(),
+            vec![("allow", good, None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn addresses_in_the_allow_list_are_never_relearned() {
+        let fixed = Ipv4Addr::new(52, 1, 2, 3);
+        let up = upstream_stub(vec![(fixed, 60)], false).await;
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(
+            vec![
+                name("db.example.com", false, None),
+                Rule::Net {
+                    network: fixed,
+                    prefix: 32,
+                    port: None,
+                },
+            ],
+            up,
+            rec.clone(),
+        );
+        r.answer(&query("db.example.com", TYPE_A)).await;
+        assert!(rec.calls.lock().unwrap().is_empty());
+        assert!(r.learned.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_renewed_address_keeps_the_later_deadline() {
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(vec![], SocketAddr::from(([127, 0, 0, 1], 0)), rec);
+        let addr = Ipv4Addr::new(9, 9, 9, 9);
+        r.learn(addr, None, 3600);
+        let long = r.learned.lock().unwrap()[&(addr, None)];
+        r.learn(addr, None, 0);
+        assert_eq!(r.learned.lock().unwrap()[&(addr, None)], long);
+    }
+
+    #[tokio::test]
+    async fn a_map_that_refuses_is_logged_not_fatal() {
+        let rec = Arc::new(Recorder {
+            refuse: true,
+            ..Default::default()
+        });
+        let r = resolver(vec![], SocketAddr::from(([127, 0, 0, 1], 0)), rec.clone());
+        let addr = Ipv4Addr::new(9, 9, 9, 9);
+        r.learn(addr, None, 60);
+        assert_eq!(rec.calls.lock().unwrap().len(), 1);
+        // The sweep keeps an address it could not remove, to try again.
+        r.learned
+            .lock()
+            .unwrap()
+            .insert((addr, None), Instant::now() - Duration::from_secs(1));
+        r.sweep();
+        assert_eq!(r.learned.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_sweep_removes_only_what_expired() {
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(vec![], SocketAddr::from(([127, 0, 0, 1], 0)), rec.clone());
+        let (old, fresh) = (Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(2, 2, 2, 2));
+        {
+            let mut learned = r.learned.lock().unwrap();
+            learned.insert((old, Some(443)), Instant::now() - Duration::from_secs(1));
+            learned.insert((fresh, None), Instant::now() + Duration::from_secs(600));
+        }
+        r.sweep();
+        assert_eq!(
+            rec.calls.lock().unwrap().clone(),
+            vec![("remove", old, Some(443))]
+        );
+        assert_eq!(
+            r.learned
+                .lock()
+                .unwrap()
+                .keys()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![(fresh, None)]
+        );
+        // Nothing left to expire: no further calls.
+        r.sweep();
+        assert_eq!(rec.calls.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_resolver_answers_over_udp_and_tcp() {
+        let addr = Ipv4Addr::new(140, 82, 112, 3);
+        let up = upstream_stub(vec![(addr, 60)], false).await;
+        let rec = Arc::new(Recorder::default());
+        let r = resolver(vec![name("github.com", false, None)], up, rec);
+        let (udp, tcp) = bind_pair().unwrap();
+        let port = udp.local_addr().unwrap().port();
+        udp.set_nonblocking(true).unwrap();
+        tcp.set_nonblocking(true).unwrap();
+        let tasks = spawn_tasks(
+            &r,
+            UdpSocket::from_std(udp).unwrap(),
+            TcpListener::from_std(tcp).unwrap(),
+        );
+
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let q = query("github.com", TYPE_A);
+        client.send_to(&q, ("127.0.0.1", port)).await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let (n, _) = tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(a_records(&buf[..n]), Some(vec![(addr, 60)]));
+
+        let mut conn = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        for qname in ["github.com", "evil.example"] {
+            let q = query(qname, TYPE_A);
+            let mut framed = (q.len() as u16).to_be_bytes().to_vec();
+            framed.extend(&q);
+            conn.write_all(&framed).await.unwrap();
+            let mut len = [0u8; 2];
+            conn.read_exact(&mut len).await.unwrap();
+            let mut reply = vec![0u8; u16::from_be_bytes(len) as usize];
+            conn.read_exact(&mut reply).await.unwrap();
+            let want = if qname == "github.com" {
+                0
+            } else {
+                RCODE_NXDOMAIN
+            };
+            assert_eq!(rcode(&reply), want, "{qname}");
+        }
+        // A client that hangs up mid-frame ends only its own connection.
+        conn.write_all(&[0, 40, 1]).await.unwrap();
+        drop(conn);
+        for t in tasks {
+            t.abort();
+        }
+    }
+
+    #[test]
+    fn the_guests_resolver_is_read_from_resolv_conf() {
+        assert_eq!(upstream().port(), 53);
+    }
+
+    #[test]
+    fn a_pair_of_sockets_shares_one_port() {
+        let (udp, tcp) = bind_pair().unwrap();
+        assert_eq!(
+            udp.local_addr().unwrap().port(),
+            tcp.local_addr().unwrap().port()
+        );
+    }
+
+    #[tokio::test]
+    async fn without_bpf_the_resolver_does_not_start() {
+        match start("s-1", &[name("github.com", false, None)]) {
+            Err(why) => assert!(why.contains("allow-list map"), "{why}"),
+            // A privileged runner can create the map: the resolver then runs and stops.
+            Ok(guard) => {
+                assert_ne!(guard.port, 0);
+                guard.stop();
+            }
+        }
+        let net = Rule::Net {
+            network: Ipv4Addr::new(10, 0, 0, 0),
+            prefix: 8,
+            port: None,
+        };
+        if let Ok(guard) = start("s-2", &[net]) {
+            guard.stop();
+        }
+    }
+
+    #[test]
+    fn more_bad_rules_are_refused() {
+        for bad in [
+            "1.2.3.4/x",
+            "1.2.3.4/",
+            "a_b",
+            &"a.".repeat(200),
+            "x.y:",
+            "-",
+        ] {
+            assert!(parse_rule(bad).is_err(), "{bad}");
+        }
+        assert_eq!(
+            parse_rule("0.0.0.0/0"),
+            Err("\"0.0.0.0/0\" covers the metadata service".to_string())
+        );
+        assert_eq!(
+            parse_rule("10.1.2.3:8080").unwrap(),
+            Rule::Net {
+                network: Ipv4Addr::new(10, 1, 2, 3),
+                prefix: 32,
+                port: Some(8080)
+            }
+        );
+        let mut spec: SessionSpec =
+            serde_json::from_value(serde_json::json!({"user": "a", "egress": "allow"})).unwrap();
+        spec.allow = vec!["a.example.com".to_string(); RULES_MAX + 1];
+        assert!(rules_of(&spec).is_err());
+        spec.egress = Egress::Open;
+        spec.allow.clear();
+        assert!(rules_of(&spec).unwrap().is_empty());
     }
 }

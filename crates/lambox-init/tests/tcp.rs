@@ -294,3 +294,79 @@ async fn a_client_that_disappears_closes_the_guest_connection() {
         .unwrap();
     assert_eq!(seen, b"bye");
 }
+
+async fn run_hook(port: u16, name: &str) -> String {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let req = format!(
+        "POST /aws/lambda-microvms/runtime/v1/{name} HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+    );
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).await.unwrap();
+    out
+}
+
+#[tokio::test]
+async fn a_suspending_vm_takes_no_new_tunnels() {
+    let (d, echo) = (daemon().await, echo_server().await);
+    assert!(run_hook(d, "suspend").await.starts_with("HTTP/1.1 200"));
+    let (status, body) = tunnel(d, &format!("?port={echo}")).await.err().unwrap();
+    assert_eq!(status, 503);
+    assert!(body.contains("E_NOT_READY"), "{body}");
+    assert!(run_hook(d, "resume").await.starts_with("HTTP/1.1 200"));
+    assert!(tunnel(d, &format!("?port={echo}")).await.is_ok());
+}
+
+#[tokio::test]
+async fn bytes_after_the_clients_own_eof_are_dropped_and_other_frames_ignored() {
+    let (d, echo) = (daemon().await, echo_server().await);
+    let mut ws = tunnel(d, &format!("?port={echo}")).await.unwrap();
+    ws.send(Message::Binary(b"kept".to_vec().into()))
+        .await
+        .unwrap();
+    ws.send(Message::Ping(b"hi".to_vec().into())).await.unwrap();
+    ws.send(Message::Text("not json".into())).await.unwrap();
+    ws.send(Message::Text(r#"{"op":"other"}"#.into()))
+        .await
+        .unwrap();
+    ws.send(eof()).await.unwrap();
+    ws.send(eof()).await.unwrap();
+    ws.send(Message::Binary(b"dropped".to_vec().into()))
+        .await
+        .unwrap();
+    let got = drain(&mut ws).await;
+    assert_eq!(got.data, b"kept");
+    assert!(got.eof);
+    assert_eq!(got.close.map(|c| c.0), Some(u16::from(CloseCode::Normal)));
+}
+
+#[tokio::test]
+async fn a_guest_that_hangs_up_fails_the_clients_next_write() {
+    let d = daemon().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        let (s, _) = listener.accept().await.unwrap();
+        drop(s);
+    });
+    let mut ws = tunnel(d, &format!("?port={port}")).await.unwrap();
+    let mut closed = None;
+    for _ in 0..50 {
+        if ws
+            .send(Message::Binary(vec![7u8; 4096].into()))
+            .await
+            .is_err()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if let Ok(Some(Ok(Message::Close(frame)))) =
+            tokio::time::timeout(Duration::from_millis(5), ws.next()).await
+        {
+            closed = frame.map(|f| (u16::from(f.code), f.reason.to_string()));
+            break;
+        }
+    }
+    let (code, reason) = closed.expect("the daemon closed the tunnel");
+    assert_eq!(code, u16::from(CloseCode::Error), "{reason}");
+}
