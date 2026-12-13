@@ -128,8 +128,6 @@ def test_the_async_websocket_mints_one_fresh_token_on_a_403():
     assert len(client.calls) == 2
 
 
-# A server that drops the connection mid-handshake makes websockets raise InvalidMessage, which
-# `_websocket` neither retries nor wraps in TransportError (a bug, listed in the PR); not tested.
 def test_the_async_websocket_fails_with_a_transport_error_when_nothing_listens():
     import socket
 

@@ -29,7 +29,7 @@ from typing import AsyncIterator, Callable, Dict, Iterator, List, Optional, Sequ
 
 from websockets.asyncio.client import ClientConnection
 from websockets.asyncio.client import connect as ws_connect
-from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from . import _types as t
 from .control import Info, Microvms, Started
@@ -558,7 +558,7 @@ class AsyncDaemon:
                 if error is None:
                     fresh = True
                     continue
-            except (OSError, asyncio.TimeoutError, TimeoutError) as e:
+            except (OSError, asyncio.TimeoutError, TimeoutError, InvalidHandshake) as e:
                 error = TransportError(str(e) or type(e).__name__)
             if not _retry_open(error) or time.monotonic() + delay > deadline:
                 raise error
