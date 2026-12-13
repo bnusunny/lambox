@@ -41,15 +41,15 @@ RUN dnf install -y python3 && dnf clean all
 EOF
 ```
 
-Build it. `--no-lambox-init` tells lbx the Dockerfile already has the daemon:
+Build it. The base image already has the daemon, so lbx adds nothing:
 
 ```sh
 export LAMBOX_BUILD_ROLE=arn:aws:iam::123456789012:role/lambox-build-role
 export LAMBOX_IMAGE_BUCKET=my-lambox-artifacts-123456789012
-lbx image build . --name hello --no-lambox-init --region us-west-2
+lbx image build . --name hello --region us-west-2
 ```
 
-lbx prints a warning that the Dockerfile does not mention `lambox-init`; with the base image you can ignore it. The build takes about two minutes and ends with `built hello version 1.0`.
+The build takes about two minutes and ends with `built hello version 1.0`.
 
 ## 3. A VM
 
