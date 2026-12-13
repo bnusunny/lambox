@@ -8,25 +8,18 @@ lmv is a CLI (`crates/lmv`), SDKs (Rust `crates/lambda-microvm`, Python `sdks/py
 
 ## Before you finish a change
 
-Run the checks CI runs, from the repository root:
+Run the checks CI runs, from the repository root. CI runs the same `Makefile` targets.
 
 ```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo xtask schema --check
-cargo xtask types --check
-python3 docs/book/cli_reference.py --check
+make check      # fmt, clippy, workspace tests, generated files
+make python     # if you touched the Python SDK
+make node       # if you touched the Node.js SDK
+make pr         # all of the above, plus the probe driver
 ```
 
-If you touched an SDK, also run its tests, which need a real daemon (`cargo build -p lmv-init` first):
+New code needs tests: CI's `coverage` job requires 94% line coverage from the Rust workspace, the Python SDK and the Node.js SDK each. Check with `make -k coverage`.
 
-```sh
-(cd sdks/python && python3 -m venv .venv && .venv/bin/pip install -e '.[test]' && .venv/bin/python -m pytest -q)
-(cd sdks/node && npm ci && npm test)
-```
-
-If you touched the docs, build them: `mdbook build docs/book` (mdBook 0.5.4).
+If you touched the docs, build them: `make docs` (mdBook 0.5.4).
 
 ## Generated files: change the source, then regenerate
 

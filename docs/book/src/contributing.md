@@ -6,25 +6,21 @@ You need `rustup` (the toolchain is pinned in `rust-toolchain.toml` and installs
 
 ## The checks CI runs
 
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo xtask schema --check          # committed schemas match the protocol types
-cargo xtask types --check           # the SDKs' generated types match the schemas
-python3 docs/book/cli_reference.py --check   # the CLI reference matches lmv --help
-```
+The `Makefile` holds every check, and CI runs the same targets. `make help` lists them.
 
-SDK and probe tests run against a real `lmv-init` (or `lmv-probe`) built from the workspace:
+| Target | Runs |
+|---|---|
+| `make pr` | Everything `main`'s required checks run: the four below. |
+| `make check` | `cargo fmt --check`, clippy with warnings as errors, the workspace tests, and the generated-file checks (schemas, SDK types, CLI reference). |
+| `make python` | The Python SDK's tests, in `sdks/python/.venv`, against a real `lmv-init`. `PY_PINS="websockets==14.2"` adds requirements, as CI does for the oldest supported versions. |
+| `make node` | The Node.js SDK's tests, against a real `lmv-init`. |
+| `make probe` | The probe driver's tests, against `lmv-probe`. |
+| `make coverage` | The coverage gate below. |
+| `make docs` | Builds this site. |
 
-```sh
-cargo build -p lmv-init
-(cd sdks/python && python3 -m venv .venv && .venv/bin/pip install -e '.[test]' && .venv/bin/python -m pytest)
-(cd sdks/node && npm ci && npm test)
+## Coverage
 
-cargo build -p lmv-probe
-(cd tools/probe-driver && python3 -m venv .venv && .venv/bin/pip install -e '.[test]' && .venv/bin/python -m pytest)
-```
+CI's `coverage` job requires at least 94% line coverage from each of the Rust workspace, the Python SDK and the Node.js SDK. The Rust figure leaves out the crates that never ship (`lmv-probe`, `lmv-testkit`, `xtask`); their tests still run. `make -k coverage` reports all three even when one is under, and `make coverage-rust`, `coverage-python` or `coverage-node` runs one. Rust coverage needs `cargo install cargo-llvm-cov` and `rustup component add llvm-tools-preview`.
 
 ## Generated files
 
