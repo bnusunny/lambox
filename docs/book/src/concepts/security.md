@@ -33,4 +33,4 @@ The design is in [`CREDENTIAL-BROKER.md`](https://github.com/bnusunny/lambox/blo
 
 ## Reporting a vulnerability
 
-Please report a security problem privately to the maintainer, [@bnusunny](https://github.com/bnusunny), not in a public issue.
+Please report a security problem privately, not in a public issue: on the [repository](https://github.com/bnusunny/lambox), choose Security, then Report a vulnerability. See [SECURITY.md](https://github.com/bnusunny/lambox/blob/main/SECURITY.md).

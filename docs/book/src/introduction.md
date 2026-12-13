@@ -23,4 +23,9 @@ Every command works on any VM whose image runs `lambox-init`, from any machine, 
 
 ## Status
 
-lambox is pre-release (0.0.x). The CLI, the SDKs and the daemon are tested end to end against the service, and each release publishes the CLI for Linux, macOS and Windows plus the base image. The SDKs are not on crates.io, PyPI or npm yet. Expect breaking changes before 0.1.
+lambox is at version 0.1. The CLI, the SDKs and the daemon are tested end to end against the service, and each release publishes the CLI for Linux, macOS and Windows plus the base image. The SDKs are not on crates.io, PyPI or npm yet.
+
+- **Stable:** the `lbx` commands and their flags, and protocol major version 1 between the clients and `lambox-init`. A breaking change to either needs a new minor version before 1.0 and is called out in the changelog.
+- **Not yet stable:** the Rust crate API, the SDKs' internals, and the fields of the SAM CLI plugin context.
+
+Coming from 0.0.1, when the tool was called lmv? See [Upgrading from 0.0.1](upgrading.md).
