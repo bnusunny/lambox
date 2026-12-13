@@ -4,6 +4,12 @@ name: release-plz
 # version and updates CHANGELOG.md (configured in release-plz.toml). Merging that PR tags
 # vX.Y.Z and creates a draft GitHub release; the `binaries` job then runs release.yml,
 # which builds, attaches the archives and publishes the release.
+#
+# The `release` and `release-pr` jobs are paused until the repository variable
+# RELEASE_PLZ_ENABLED is 'true'. release-plz reads the latest vX.Y.Z tag, and v0.0.1 predates
+# the lambox rename, so it cannot find the packages there. To re-enable, push the first tag
+# on the renamed code (v0.1.0), then set the variable (Settings > Secrets and variables >
+# Actions > Variables). Tag-push releases through release.yml are not affected.
 on:
   push:
     branches: [main]
@@ -13,6 +19,7 @@ permissions:
 
 jobs:
   release:
+    if: vars.RELEASE_PLZ_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       # Push the tag and create the draft release.
@@ -59,6 +66,7 @@ jobs:
       packages: write
 
   release-pr:
+    if: vars.RELEASE_PLZ_ENABLED == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
