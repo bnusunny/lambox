@@ -9,6 +9,7 @@ So the same IAM policies that govern the VM govern everything lbx does in it. To
 ## Inside the VM
 
 - `lambox-init` listens on `127.0.0.1` and is reached through the platform's proxy. It serves requests that come from that proxy and refuses processes in the container that try to call it (403 `E_FORBIDDEN_PEER`). Commands run as root by default, so this keeps the daemon from being a way for an unprivileged process to become root.
+- Anyone who can create a token for the VM can open a TCP tunnel to any port in the guest, unless the image limits them. Set `LAMBOX_INIT_TCP_ALLOWED_PORTS` (for example `8081`, or `8081,9000-9010`) in the image to list the only ports tunnels may reach. A tunnel to any other port is refused with 403 `E_TCP_PORT_DENIED`, which is not retryable. The daemon's own port and the credentials port are never reachable through a tunnel, whatever the list says. The list limits tunnels only: exec and file transfer still give a token holder a root shell, so it narrows what a port-forward-only caller can reach, not what a token holder can do.. With the list set, `lbx ssh` works only if `2222` is in it. See [Environment variables](../reference/environment.md).
 - Commands run the given program directly, never through a shell, with an empty environment unless asked otherwise, and with a timeout the daemon enforces.
 - File uploads and tar extraction stay beneath their target and never follow a symbolic link on the way.
 

@@ -120,6 +120,16 @@ def test_a_websocket_refused_with_429_is_opened_on_the_next_attempt():
     assert server.seen == 2
 
 
+def test_a_port_denied_answer_to_a_websocket_open_is_returned_at_once_and_is_not_retryable():
+    body = b'{"code":"E_TCP_PORT_DENIED","message":"port 1 is not allowed","retryable":false}'
+    server = Scripted([answer(403, body), _upgrade])
+    with pytest.raises(ApiError) as e:
+        Daemon.direct(server.base).tcp_open(1)
+    assert e.value.code.value == "E_TCP_PORT_DENIED" and not e.value.retryable
+    time.sleep(0.3)
+    assert server.seen == 1
+
+
 def test_a_daemon_answer_to_a_websocket_open_is_returned_at_once():
     body = b'{"code":"E_TCP_CONNECT","message":"nothing listens on 1","retryable":true}'
     server = Scripted([answer(502, body), _upgrade])

@@ -183,6 +183,7 @@ No resumable uploads in v0. Large transfers are retried whole, or split with `Ra
 
 - Only loopback targets, because that is the use case (`psql`, `ssh`, a debugger). v0 has no option for other destinations.
 - `port` must be 1 to 65535 and not the daemon's own port (400 `E_BAD_REQUEST`).
+- Port policy: `LAMBOX_INIT_TCP_ALLOWED_PORTS` (ports and inclusive ranges, such as `8081,9000-9010`) limits the guest ports a tunnel may reach; unset allows all. A port outside it gets 403 `E_TCP_PORT_DENIED`, not retryable, and the daemon does not try to connect. The daemon's own port and the credentials port always get 400 `E_BAD_REQUEST`. A malformed list stops the daemon at start (status 2). Health does not report the list: `features` names what the daemon can do, not how an image configured it, and a client learns of the policy from the refusal.
 - Limits: maximum concurrent tunnels (`LAMBOX_INIT_TCP_MAX_TUNNELS`, default 64). Beyond that, 429 `E_TCP_LIMIT`, retryable. While the VM is suspending, 503 `E_NOT_READY`.
 - A tunnel does not survive a suspend and resume: the connection is dropped with no close frame (measured, `PLATFORM-FINDINGS.md`). Clients reopen it after a resume.
 - The platform proxy token must be scoped to the daemon port, not to `N`. The daemon makes the onward connection.

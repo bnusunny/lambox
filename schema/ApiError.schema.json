@@ -89,6 +89,11 @@
           "const": "E_TCP_LIMIT"
         },
         {
+          "description": "The port is not in the image's `LAMBOX_INIT_TCP_ALLOWED_PORTS`. HTTP 403, not\nretryable: the image's setting decides, not the VM's state.",
+          "type": "string",
+          "const": "E_TCP_PORT_DENIED"
+        },
+        {
           "description": "No session with that id. HTTP 404.",
           "type": "string",
           "const": "E_SESSION_NOT_FOUND"

@@ -19,6 +19,8 @@
      "value": {"code": "E_FS_INVALID", "message": "\"../x\" contains '..'", "retryable": false}},
     {"name": "tcp-connect", "valid": true,
      "value": {"code": "E_TCP_CONNECT", "message": "cannot connect to 127.0.0.1:5432", "retryable": true}},
+    {"name": "tcp-port-denied", "valid": true,
+     "value": {"code": "E_TCP_PORT_DENIED", "message": "port 22 is not in LAMBOX_INIT_TCP_ALLOWED_PORTS", "retryable": false}},
     {"name": "unknown-code", "valid": false,
      "value": {"code": "E_NOPE", "message": "m", "retryable": false}},
     {"name": "missing-retryable", "valid": false,

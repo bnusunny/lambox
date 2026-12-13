@@ -1238,6 +1238,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_port_denied_answer_to_a_websocket_open_is_returned_at_once() {
+        let (base, seen) = scripted(vec![
+            Step::Answer(
+                403,
+                r#"{"code":"E_TCP_PORT_DENIED","message":"port 1 is not allowed","retryable":false}"#,
+            ),
+            Step::Upgrade,
+        ])
+        .await;
+        let err = Daemon::direct(&base)
+            .websocket("/v1/tcp?port=1")
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), Some(lambox_proto::ErrorCode::TcpPortDenied));
+        assert!(!err.retryable());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn a_websocket_refused_with_429_is_opened_on_the_next_attempt() {
         let (base, seen) = scripted(vec![
             Step::Answer(429, "Rate limit exceeded"),

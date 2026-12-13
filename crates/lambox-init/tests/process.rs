@@ -49,6 +49,17 @@ fn a_bad_setting_is_refused_with_status_2() {
 }
 
 #[test]
+fn a_malformed_port_allow_list_stops_the_daemon_with_a_message_not_an_open_tunnel() {
+    let output = daemon(&["--", "true"])
+        .env("LAMBOX_INIT_TCP_ALLOWED_PORTS", "8081,http")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("LAMBOX_INIT_TCP_ALLOWED_PORTS"), "{stderr}");
+}
+
+#[test]
 fn version_names_the_protocol() {
     let output = daemon(&["--version"]).output().unwrap();
     assert!(String::from_utf8_lossy(&output.stdout).contains("(protocol 1)"));

@@ -49,6 +49,8 @@ pub struct Config {
     pub fs_max_bytes: u64,
     /// Most TCP tunnels open at once.
     pub tcp_max_tunnels: usize,
+    /// Guest ports a TCP tunnel may reach, as inclusive ranges. `None` allows every port.
+    pub tcp_allowed_ports: Option<Vec<(u16, u16)>>,
     /// Most execs running at once.
     pub exec_max: usize,
     /// Loopback port of the sessions' AWS credentials endpoint, opened with the first session
@@ -72,6 +74,7 @@ impl Default for Config {
             fs_max_members: 1_000_000,
             fs_max_bytes: 8 * 1024 * 1024 * 1024,
             tcp_max_tunnels: 64,
+            tcp_allowed_ports: None,
             exec_max: 16,
             creds_port: 9180,
         }
@@ -87,7 +90,43 @@ fn number<T: std::str::FromStr>(name: &str, value: &str) -> Result<T, String> {
         .map_err(|_| format!("{ENV_PREFIX}{name}={value:?} is not a valid number"))
 }
 
+/// Parse a port list such as `8081,9000-9010`: one or more ports or inclusive ranges.
+fn port_list(value: &str) -> Result<Vec<(u16, u16)>, String> {
+    let bad = |why: &str| {
+        format!(
+            "{ENV_PREFIX}TCP_ALLOWED_PORTS={value:?}: {why} (expected ports or ranges such as \"8081,9000-9010\")"
+        )
+    };
+    let port = |text: &str| match text.trim().parse::<u16>() {
+        Ok(p) if p != 0 => Ok(p),
+        _ => Err(bad(&format!(
+            "{:?} is not a port from 1 to 65535",
+            text.trim()
+        ))),
+    };
+    value
+        .split(',')
+        .map(|item| match item.split_once('-') {
+            Some((a, b)) => {
+                let (a, b) = (port(a)?, port(b)?);
+                if a > b {
+                    return Err(bad(&format!("the range {a}-{b} runs backwards")));
+                }
+                Ok((a, b))
+            }
+            None => port(item).map(|p| (p, p)),
+        })
+        .collect()
+}
+
 impl Config {
+    /// Whether a TCP tunnel may reach `port`, under `TCP_ALLOWED_PORTS`.
+    pub fn tcp_port_allowed(&self, port: u16) -> bool {
+        self.tcp_allowed_ports
+            .as_ref()
+            .is_none_or(|ranges| ranges.iter().any(|&(a, b)| (a..=b).contains(&port)))
+    }
+
     /// Build the configuration from a lookup for the suffix of each `LAMBOX_INIT_` variable
     /// (for example `PORT`) and the process arguments after the program name.
     pub fn from_lookup(
@@ -155,6 +194,9 @@ impl Config {
         }
         if let Some(v) = get("TCP_MAX_TUNNELS") {
             config.tcp_max_tunnels = number("TCP_MAX_TUNNELS", &v)?;
+        }
+        if let Some(v) = get("TCP_ALLOWED_PORTS") {
+            config.tcp_allowed_ports = Some(port_list(&v)?);
         }
         if let Some(v) = get("HOOK_TIMEOUT_SEC") {
             config.hook_timeout = Duration::from_secs(number("HOOK_TIMEOUT_SEC", &v)?);
@@ -332,5 +374,50 @@ mod tests {
                 .ready_mode,
             ReadyMode::Hook
         );
+    }
+
+    #[test]
+    fn unset_tcp_allowed_ports_allows_every_port() {
+        let c = config(&[], &["x"]).unwrap();
+        assert_eq!(c.tcp_allowed_ports, None);
+        assert!(c.tcp_port_allowed(1) && c.tcp_port_allowed(65535));
+    }
+
+    #[test]
+    fn tcp_allowed_ports_take_ports_and_ranges() {
+        let c = config(&[("TCP_ALLOWED_PORTS", "8081, 9000-9010,443")], &["x"]).unwrap();
+        assert_eq!(
+            c.tcp_allowed_ports,
+            Some(vec![(8081, 8081), (9000, 9010), (443, 443)])
+        );
+        for port in [8081, 9000, 9005, 9010, 443] {
+            assert!(c.tcp_port_allowed(port), "{port}");
+        }
+        for port in [8080, 8082, 8999, 9011, 442, 444] {
+            assert!(!c.tcp_port_allowed(port), "{port}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_tcp_allowed_ports_fails_naming_the_variable() {
+        for bad in [
+            "",
+            "8081,",
+            ",8081",
+            "0",
+            "65536",
+            "http",
+            "9010-9000",
+            "9000-",
+            "-9000",
+            "1-2-3",
+            "80 81",
+        ] {
+            let err = config(&[("TCP_ALLOWED_PORTS", bad)], &["x"]).unwrap_err();
+            assert!(
+                err.contains("LAMBOX_INIT_TCP_ALLOWED_PORTS"),
+                "{bad:?}: {err}"
+            );
+        }
     }
 }
