@@ -547,9 +547,8 @@ impl Microvms {
         mut seen: impl FnMut(&ImageInfo, &[BuildInfo]),
     ) -> Result<ImageInfo> {
         let deadline = Instant::now() + timeout;
-        // The platform marks the image failed before it has written each build's reason, so a
-        // failed image is read again for a few polls until every failed build says why.
-        let mut reasons_until: Option<Instant> = None;
+        // Each build is FAILED with its reason before the image is `*_FAILED` (measured: no
+        // poll saw a failed build without `stateReason`), so a settled image is not read again.
         let mut last: Option<String> = None;
         loop {
             let info = self.get_image(image).await?;
@@ -574,15 +573,7 @@ impl Microvms {
                 last = Some(now);
             }
             if settled(&info.state) {
-                let missing = failed(&info.state)
-                    && (!builds.iter().any(|b| b.state == "FAILED")
-                        || builds
-                            .iter()
-                            .any(|b| b.state == "FAILED" && b.reason.is_none()));
-                let until = *reasons_until.get_or_insert(Instant::now() + every * 6);
-                if !missing || Instant::now() >= until {
-                    return Ok(info);
-                }
+                return Ok(info);
             } else if Instant::now() >= deadline {
                 return Err(Error::Invalid(format!(
                     "{} is still {} after {} s",

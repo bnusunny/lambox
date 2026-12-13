@@ -539,7 +539,8 @@ export class PortForward {
         .then(() => conn.end())
         .catch((e: unknown) => {
           forward?.errors.push(e instanceof Error ? e.message : String(e));
-          conn.destroy();
+          // Reset, so the local client sees the failure rather than a clean (short) end.
+          conn.resetAndDestroy();
         });
     });
     await new Promise<void>((resolve, reject) => {

@@ -190,6 +190,23 @@ fn build_line(b: &BuildInfo) -> String {
     }
 }
 
+/// The builds whose state or reason differs from what `printed` holds, which then holds them.
+/// A version's builds settle one at a time (graviton3 can fail seconds before graviton4, and
+/// the image fails after both; measured), so a poll can land between them. Printing every build
+/// on each change would repeat a failed build's reason; this prints each change once.
+fn changed_builds<'a>(
+    printed: &mut BTreeMap<(String, String), (String, Option<String>)>,
+    builds: &'a [BuildInfo],
+) -> Vec<&'a BuildInfo> {
+    builds
+        .iter()
+        .filter(|b| {
+            let now = (b.state.clone(), b.reason.clone());
+            printed.insert((b.version.clone(), b.chipset.clone()), now.clone()) != Some(now)
+        })
+        .collect()
+}
+
 pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32> {
     if !valid_name(&a.name) {
         return Err(Error::Invalid(format!(
@@ -295,6 +312,7 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
     }
 
     // 5: wait.
+    let mut printed = BTreeMap::new();
     let done = microvms
         .wait_image(&started.image.arn, Duration::from_secs(5), Duration::from_secs(45 * 60), |info, builds| {
             if json {
@@ -305,7 +323,7 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
                 println!("{}", serde_json::json!({"event": "state", "state": info.state, "builds": b}));
             } else {
                 eprintln!("lbx: {} {} ({:.0} s)", info.name, info.state, t0.elapsed().as_secs_f64());
-                for b in builds {
+                for b in changed_builds(&mut printed, builds) {
                     eprintln!("lbx:   {}", build_line(b));
                 }
             }
@@ -694,5 +712,42 @@ mod tests {
             ..b
         };
         assert_eq!(build_line(&ok), "version 2: build graviton3 SUCCESSFUL");
+    }
+
+    #[test]
+    fn each_build_change_is_printed_once_as_the_builds_fail_one_by_one() {
+        // ListMicrovmImageBuilds polled through a failed build (measured, lmv-e2e-badtest44):
+        // graviton3 failed with its reason while graviton4 ran, then both, then the image.
+        const WHY: &str = "MicroVM terminated during the ready lifecycle hook. Please check your CloudWatch logs for failure reason.";
+        let b = |g: &str, state: &str| BuildInfo {
+            version: "1.0".into(),
+            build_id: format!("id-{g}"),
+            state: state.into(),
+            architecture: "ARM_64".into(),
+            chipset: format!("graviton{g}"),
+            reason: (state == "FAILED").then(|| WHY.into()),
+            created_at: "t".into(),
+        };
+        let polls = [
+            vec![b("4", "IN_PROGRESS"), b("3", "IN_PROGRESS")],
+            vec![b("4", "IN_PROGRESS"), b("3", "FAILED")],
+            vec![b("4", "FAILED"), b("3", "FAILED")],
+            vec![b("4", "FAILED"), b("3", "FAILED")],
+        ];
+        let mut printed = BTreeMap::new();
+        let lines: Vec<String> = polls
+            .iter()
+            .flat_map(|p| changed_builds(&mut printed, p))
+            .map(build_line)
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "version 1.0: build graviton4 IN_PROGRESS".to_string(),
+                "version 1.0: build graviton3 IN_PROGRESS".into(),
+                format!("version 1.0: build graviton3 FAILED: {WHY}"),
+                format!("version 1.0: build graviton4 FAILED: {WHY}"),
+            ]
+        );
     }
 }

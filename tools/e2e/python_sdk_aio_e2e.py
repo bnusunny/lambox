@@ -29,13 +29,21 @@ def check(name: str, ok: bool, detail: str = "") -> None:
 
 
 async def http_get(port: int, path: str) -> bytes:
-    """A minimal HTTP/1.0 GET on 127.0.0.1:port; the body."""
+    """A minimal HTTP/1.0 GET on 127.0.0.1:port; the body. A reply without a whole header, or
+    a reset (the forward's tunnel failed), comes back as what was received, for the check."""
     reader, writer = await asyncio.open_connection("127.0.0.1", port)
     writer.write(f"GET {path} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode())
     await writer.drain()
-    response = await asyncio.wait_for(reader.read(), 30)
-    writer.close()
-    return response.split(b"\r\n\r\n", 1)[1]
+    response = b""
+    try:
+        while chunk := await asyncio.wait_for(reader.read(65536), 30):
+            response += chunk
+    except OSError as e:
+        return f"<{type(e).__name__} after {response!r}>".encode()
+    finally:
+        writer.close()
+    _, sep, body = response.partition(b"\r\n\r\n")
+    return body if sep else f"<no header end in {response!r}>".encode()
 
 
 async def main() -> int:
@@ -106,7 +114,8 @@ async def main() -> int:
 
         async with d.forward(9101) as fwd:
             bodies = await asyncio.gather(*(http_get(fwd.port, "/healthz") for _ in range(5)))
-            check("forward carries 5 connections at once to the app", bodies == [b"ok"] * 5, repr(bodies))
+            check("forward carries 5 connections at once to the app", bodies == [b"ok"] * 5,
+                  f"{bodies!r} errors={fwd.errors!r}")
             check("forward listens on loopback only", fwd._server.sockets[0].getsockname()[0] == "127.0.0.1")
             check("forward recorded no errors", fwd.errors == [], repr(fwd.errors))
 

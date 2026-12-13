@@ -15,6 +15,7 @@ import json
 import os
 import random
 import socket
+import struct
 import threading
 import time
 import urllib.error
@@ -246,6 +247,14 @@ def _tunnel_close_error(closed: ConnectionClosed) -> Optional[TransportError]:
     return TransportError(f"the guest connection failed: {reason}")
 
 
+def _reset(sock) -> None:
+    """Make the next close of a local forwarded connection a reset (RST), not a FIN."""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    except OSError:
+        pass
+
+
 def _command_request(argv, cwd, env, inherit_image_env, user, stdin: bool, timeout, session=None) -> t.ExecStartRequest:
     """The exec request `run` sends, under a fresh id."""
     return t.ExecStartRequest(
@@ -423,6 +432,11 @@ class Tunnel:
                 except ConnectionClosed as closed:
                     error = _tunnel_close_error(closed)
                     if error is not None:
+                        # Wake the sender's blocked recv, so the caller can reset `sock` now.
+                        try:
+                            sock.shutdown(socket.SHUT_RD)
+                        except OSError:
+                            pass
                         raise error from None
                     break
                 if isinstance(message, str):
@@ -467,6 +481,8 @@ class PortForward:
             self._daemon.tcp_open(self.remote_port).relay(conn)
         except LamboxError as e:
             self.errors.append(str(e))
+            # Reset, so the local client sees the failure rather than a clean (short) end.
+            _reset(conn)
         finally:
             conn.close()
 
