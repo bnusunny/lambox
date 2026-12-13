@@ -5,7 +5,7 @@ The `lambox` package for Node.js 22 or later is ESM, written in TypeScript, and 
 - `Microvms`: the control plane (run, get, list, suspend, resume, terminate), over the AWS SDK for JavaScript v3.
 - `Daemon`: the client for `lambox-init` in a VM: commands with output that follows reconnects, files and tar, and TCP port forwarding.
 
-It is not on npm yet. Build it from a checkout:
+From release 0.1.0 the package is on npm as `lambox`: `npm install lambox`. Until then, build it from a checkout:
 
 ```sh
 git clone https://github.com/bnusunny/lambox
