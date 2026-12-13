@@ -1,0 +1,589 @@
+//! `lbx image`: the binary against local stand-ins for the MicroVMs API, S3 and CloudWatch
+//! Logs.
+
+mod support;
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Value, json};
+use support::*;
+
+fn version(v: &str, state: &str, status: &str, reason: Option<&str>) -> Value {
+    json!({"imageArn": image_arn("demo"), "imageVersion": v, "state": state,
+           "status": status, "createdAt": 1_700_000_000, "stateReason": reason})
+}
+
+fn build(v: &str, state: &str, reason: Option<&str>) -> Value {
+    json!({"imageArn": image_arn("demo"), "imageVersion": v, "buildId": "b-1",
+           "buildState": state, "architecture": "ARM_64", "chipset": "GRAVITON",
+           "chipsetGeneration": "3", "stateReason": reason, "createdAt": 1_700_000_000})
+}
+
+/// What the service has: whether the image exists, and the state it settles in.
+struct World {
+    exists: bool,
+    settles: &'static str,
+    /// VMs running from the image, as `ListMicrovms` shows them.
+    vms: Vec<(&'static str, &'static str, &'static str)>,
+    log_lines: Vec<&'static str>,
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self {
+            exists: true,
+            settles: "CREATED",
+            vms: Vec::new(),
+            log_lines: vec!["step 1", "step 2"],
+        }
+    }
+}
+
+fn service(w: World) -> Stub {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let uploaded = Arc::new(Mutex::new(false));
+    let exists = Arc::new(Mutex::new(w.exists));
+    Stub::start(move |req| {
+        // S3 and CloudWatch Logs come first: they are not under the API's version prefix.
+        if req.target() == Some("FilterLogEvents") {
+            return Resp::ok(json!({"events": w.log_lines.iter()
+                .map(|m| json!({"message": m, "timestamp": 1})).collect::<Vec<_>>()}));
+        }
+        if req.path.starts_with("/bucket/") {
+            return match req.method.as_str() {
+                "HEAD" if *uploaded.lock().unwrap() => Resp::empty(200),
+                "HEAD" => Resp::empty(404),
+                _ => {
+                    *uploaded.lock().unwrap() = true;
+                    Resp::empty(200)
+                }
+            };
+        }
+        let imgs = format!("{API}/microvm-images");
+        let one = format!("{imgs}/{}", image_arn("demo"));
+        let vp = format!("{one}/versions");
+        match (req.method.as_str(), req.path.as_str()) {
+            ("GET", p) if p == imgs => {
+                if *exists.lock().unwrap() {
+                    Resp::ok(json!({"items": [image("demo", "CREATED")]}))
+                } else {
+                    Resp::ok(json!({"items": []}))
+                }
+            }
+            ("POST", p) if p == imgs => {
+                *exists.lock().unwrap() = true;
+                Resp::json(201, image("demo", "CREATING"))
+            }
+            ("PUT", p) if p == one => Resp::ok(image("demo", "UPDATING")),
+            ("GET", p) if p == one => {
+                let n = reads.fetch_add(1, Ordering::SeqCst);
+                let mut i = image("demo", if n == 0 { "CREATING" } else { w.settles });
+                if w.settles.ends_with("_FAILED") {
+                    i["latestFailedImageVersion"] = json!("2.0");
+                }
+                Resp::ok(i)
+            }
+            ("GET", p) if p == vp => Resp::ok(json!({"items": [
+                version("1.0", "SUCCESSFUL", "ACTIVE", None),
+                version("2.0", "FAILED", "INACTIVE", Some("bad Dockerfile")),
+            ]})),
+            ("GET", p) if p == format!("{vp}/2.0/builds") => {
+                Resp::ok(json!({"items": [build("2.0", "FAILED", Some("exit 1")),
+                                          build("2.0", "SUCCEEDED", None)]}))
+            }
+            ("PATCH", _) => Resp::ok(version("1.0", "SUCCESSFUL", "INACTIVE", None)),
+            ("DELETE", _) => Resp::json(202, json!({})),
+            ("GET", p) if p == format!("{API}/managed-microvm-images") => Resp::ok(
+                json!({"items": [{"imageArn": "arn:aws:lambda:us-west-2:aws:microvm-image:al2023-1",
+                                  "createdAt": 1, "updatedAt": 2}]}),
+            ),
+            ("GET", p) if p == format!("{API}/microvms") => Resp::ok(json!({"items": w.vms.iter()
+                .map(|(id, state, ver)| json!({"microvmId": id, "state": state,
+                    "imageArn": image_arn("demo"), "imageVersion": ver, "startedAt": 1}))
+                .collect::<Vec<_>>()})),
+            _ => Resp::error(404, "ResourceNotFoundException", &req.path),
+        }
+    })
+}
+
+/// A build context: a Dockerfile, a file, and a fake `lambox-init`.
+fn context(dockerfile: &str) -> (std::path::PathBuf, String) {
+    let dir = scratch("image-context");
+    std::fs::write(dir.join("Dockerfile"), dockerfile).unwrap();
+    std::fs::write(dir.join("app.txt"), "app").unwrap();
+    let init = scratch("image-init").join("lambox-init");
+    // The smallest static aarch64 ELF the packager accepts: a header with no program headers.
+    let mut elf = vec![0u8; 64];
+    elf[..4].copy_from_slice(b"\x7fELF");
+    elf[4] = 2;
+    elf[5] = 1;
+    elf[18..20].copy_from_slice(&183u16.to_le_bytes());
+    elf[54..56].copy_from_slice(&56u16.to_le_bytes());
+    std::fs::write(&init, elf).unwrap();
+    (dir, init.display().to_string())
+}
+
+fn build_args<'a>(dir: &'a str, init: &'a str) -> Vec<&'a str> {
+    vec![
+        "image",
+        "build",
+        dir,
+        "--name",
+        "demo",
+        "--build-role",
+        "arn:aws:iam::123456789012:role/build",
+        "--bucket",
+        "bucket",
+        "--lambox-init",
+        init,
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn init_writes_a_starter_dockerfile_once() {
+    let cp = service(World::default());
+    let dir = scratch("image-init-dir").join("new");
+    let arg = dir.display().to_string();
+    let out = lbx(&cp, &["image", "init", &arg]).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        std::fs::read_to_string(dir.join("Dockerfile"))
+            .unwrap()
+            .contains("lambox-init")
+    );
+    let out = lbx(&cp, &["image", "init", &arg]).run().await;
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("exists; not overwriting it"),
+        "{}",
+        out.stderr
+    );
+    assert!(cp.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_packages_uploads_creates_the_image_and_waits() {
+    let cp = service(World {
+        exists: false,
+        ..World::default()
+    });
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = build_args(&dir, &init);
+    args.extend([
+        "--env",
+        "A=1",
+        "--tag",
+        "t=v",
+        "--memory",
+        "1024",
+        "--privileged",
+        "--description",
+        "d",
+        "--base-image",
+        "arn:base",
+        "--base-image-version",
+        "2",
+        "--kms-key",
+        "arn:kms",
+        "--egress-connector",
+        "arn:nc",
+        "--prefix",
+        "/p/",
+    ]);
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout.trim(), image_arn("demo"));
+    for want in [
+        "packaged 3 files",
+        "uploaded s3://bucket/p/demo/",
+        "creating image demo (CREATING)",
+        "demo CREATED",
+        "built demo version 1.0",
+    ] {
+        assert!(out.stderr.contains(want), "{want}: {}", out.stderr);
+    }
+    let created = cp
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "POST")
+        .unwrap()
+        .json();
+    assert_eq!(created["environmentVariables"]["A"], "1");
+    assert_eq!(created["tags"]["t"], "v");
+    assert_eq!(created["resources"][0]["minimumMemoryInMiB"], 1024);
+    assert_eq!(created["additionalOsCapabilities"][0], "ALL");
+    assert_eq!(created["baseImageArn"], "arn:base");
+    assert_eq!(created["kmsKeyIdentifier"], "arn:kms");
+    assert!(
+        created["codeArtifact"]["uri"]
+            .as_str()
+            .unwrap()
+            .starts_with("s3://bucket/p/demo/")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_of_an_existing_image_in_json_mode_reports_each_step() {
+    let cp = service(World::default());
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = vec!["--json"];
+    args.extend(build_args(&dir, &init));
+    let first = lbx(&cp, &args).run().await;
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    let events: Vec<String> = first
+        .json_lines()
+        .iter()
+        .map(|v| v["event"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        events,
+        ["packaged", "uploaded", "requested", "state", "built"]
+    );
+    assert_eq!(first.json_lines()[2]["created"], false);
+    // The same context again is already in S3.
+    let again = lbx(&cp, &args).run().await;
+    assert_eq!(again.json_lines()[1]["new"], false);
+    assert!(cp.requests().iter().any(|r| r.method == "PUT"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_no_wait_returns_after_the_request() {
+    let cp = service(World::default());
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = build_args(&dir, &init);
+    args.push("--no-wait");
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+    assert!(
+        out.stderr.contains("building a new version of demo"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_build_prints_the_builds_and_the_log_tail() {
+    let cp = service(World {
+        settles: "UPDATE_FAILED",
+        ..World::default()
+    });
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let out = lbx(&cp, &build_args(&dir, &init)).run().await;
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(
+        out.stderr
+            .contains("version 2.0: build graviton3 FAILED: exit 1"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("the last 2 lines of the build log:"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("  | step 2"), "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("demo version 2.0 failed (UPDATE_FAILED)"),
+        "{}",
+        out.stderr
+    );
+    let mut args = vec!["--json"];
+    args.extend(build_args(&dir, &init));
+    let out = lbx(&cp, &args).run().await;
+    let last = out.json_lines().pop().unwrap();
+    assert_eq!(
+        (last["event"].as_str(), last["version"].as_str()),
+        (Some("failed"), Some("2.0"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_checks_its_arguments_before_calling_aws() {
+    let cp = service(World::default());
+    let (dir, init) = context("FROM base\n");
+    let dir = dir.display().to_string();
+    let with = |extra: &[&'static str]| {
+        let mut a = build_args(&dir, &init);
+        a.extend(extra);
+        a
+    };
+    let out = lbx(&cp, &with(&["--memory", "64"])).run().await;
+    assert!(
+        out.stderr.contains("--memory 64 is not 128 to 32768 MiB"),
+        "{}",
+        out.stderr
+    );
+    let out = lbx(&cp, &with(&["--env", "NOEQ"])).run().await;
+    assert!(
+        out.stderr.contains("--env \"NOEQ\" is not KEY=VALUE"),
+        "{}",
+        out.stderr
+    );
+    let out = lbx(&cp, &with(&["--tag", "=v"])).run().await;
+    assert!(
+        out.stderr.contains("--tag \"=v\" is not KEY=VALUE"),
+        "{}",
+        out.stderr
+    );
+    let mut bad_name = build_args(&dir, &init);
+    bad_name[4] = "bad name";
+    let out = lbx(&cp, &bad_name).run().await;
+    assert!(
+        out.stderr.contains("image name \"bad name\""),
+        "{}",
+        out.stderr
+    );
+    let out = lbx(
+        &cp,
+        &[
+            "image",
+            "build",
+            &dir,
+            "--name",
+            "demo",
+            "--build-role",
+            "arn:r",
+            "--bucket",
+            "bucket",
+            "--lambox-init",
+            "/nonexistent/init",
+        ],
+    )
+    .run()
+    .await;
+    assert!(
+        out.stderr.contains("cannot read /nonexistent/init"),
+        "{}",
+        out.stderr
+    );
+    assert!(cp.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn build_needs_lambox_init_unless_the_dockerfile_brings_it() {
+    let cp = service(World::default());
+    let (dir, _) = context("FROM base\nRUN something\n");
+    let dir = dir.display().to_string();
+    let base = [
+        "image",
+        "build",
+        dir.as_str(),
+        "--name",
+        "demo",
+        "--build-role",
+        "arn:r",
+        "--bucket",
+        "bucket",
+    ];
+    let out = lbx(&cp, &base).run().await;
+    assert!(
+        out.stderr.contains("give --lambox-init PATH"),
+        "{}",
+        out.stderr
+    );
+    let mut args = base.to_vec();
+    args.extend(["--no-lambox-init", "--no-wait"]);
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("does not mention lambox-init"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("packaged 2 files"), "{}", out.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn images_are_listed_shown_and_their_versions_listed() {
+    let cp = service(World::default());
+    let out = lbx(&cp, &["image", "list"]).run().await;
+    assert!(out.stdout.starts_with("demo"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("CREATED") && out.stdout.contains("active 1.0"),
+        "{}",
+        out.stdout
+    );
+    let out = lbx(&cp, &["--json", "image", "list"]).run().await;
+    assert_eq!(out.json_lines()[0]["imageArn"], image_arn("demo"));
+    let out = lbx(&cp, &["image", "list", "--managed"]).run().await;
+    assert_eq!(
+        out.stdout.trim(),
+        "arn:aws:lambda:us-west-2:aws:microvm-image:al2023-1"
+    );
+    let out = lbx(&cp, &["--json", "image", "list", "--managed"])
+        .run()
+        .await;
+    assert!(
+        out.json_lines()[0]["imageArn"]
+            .as_str()
+            .unwrap()
+            .ends_with("al2023-1")
+    );
+
+    let out = lbx(&cp, &["image", "get", "demo"]).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stdout
+            .contains("  version 2.0: build graviton3 FAILED: exit 1"),
+        "{}",
+        out.stdout
+    );
+    let out = lbx(&cp, &["--json", "image", "get", "demo"]).run().await;
+    let lines = out.json_lines();
+    assert_eq!(lines[0]["name"], "demo");
+    assert_eq!(lines[1]["chipset"], "graviton3");
+
+    let out = lbx(&cp, &["image", "versions", "demo"]).run().await;
+    assert!(out.stdout.contains("1.0   SUCCESSFUL"), "{}", out.stdout);
+    assert!(out.stdout.contains("bad Dockerfile"), "{}", out.stdout);
+    let out = lbx(&cp, &["--json", "image", "versions", "demo"])
+        .run()
+        .await;
+    assert_eq!(out.json_lines()[1]["reason"], "bad Dockerfile");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_print_the_build_log_once() {
+    let cp = service(World::default());
+    let out = lbx(
+        &cp,
+        &["image", "logs", "demo", "--since", "5", "--lines", "10"],
+    )
+    .run()
+    .await;
+    assert_eq!(out.stdout, "step 1\nstep 2\n");
+    let first = cp
+        .requests()
+        .into_iter()
+        .find(|r| r.target() == Some("FilterLogEvents"))
+        .unwrap()
+        .json();
+    assert_eq!(first["logGroupName"], "/aws/lambda-microvms/demo");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_follow_keeps_printing_new_lines_until_interrupted() {
+    let cp = service(World::default());
+    let mut child = lbx(&cp, &["image", "logs", "demo", "--follow"]).spawn();
+    let mut out = std::io::BufReader::new(child.take_stdout());
+    let mut line = String::new();
+    tokio::task::block_in_place(|| {
+        std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    });
+    assert_eq!(line, "step 1\n");
+    child.signal("INT");
+    assert_eq!(tokio::task::block_in_place(|| child.wait_code()), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retire_and_restore_change_a_versions_status() {
+    let cp = service(World::default());
+    let out = lbx(&cp, &["image", "retire", "demo", "1"]).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("demo version 1 is INACTIVE"),
+        "{}",
+        out.stderr
+    );
+    let out = lbx(&cp, &["image", "restore", "demo", "1"]).run().await;
+    assert!(
+        out.stderr.contains("demo version 1 is ACTIVE"),
+        "{}",
+        out.stderr
+    );
+    let patches: Vec<Value> = cp
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PATCH")
+        .map(|r| r.json())
+        .collect();
+    assert_eq!(patches[0]["status"], "INACTIVE");
+    assert_eq!(patches[1]["status"], "ACTIVE");
+    let out = lbx(&cp, &["image", "retire", "demo", "9"]).run().await;
+    assert!(
+        out.stderr.contains("has no version \"9\""),
+        "{}",
+        out.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_asks_first_and_names_the_vms_that_run_from_the_image() {
+    let cp = service(World {
+        vms: vec![
+            ("m-1", "RUNNING", "1.0"),
+            ("m-2", "TERMINATED", "1.0"),
+            ("m-3", "RUNNING", "2.0"),
+        ],
+        ..World::default()
+    });
+    let out = lbx(&cp, &["image", "delete", "demo"])
+        .stdin(b"n\n")
+        .run()
+        .await;
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr
+            .contains("VMs from the image demo and all its versions: m-1 (RUNNING), m-3 (RUNNING)"),
+        "{}",
+        out.stderr
+    );
+    assert!(out.stderr.contains("not deleted"), "{}", out.stderr);
+    assert!(!cp.requests().iter().any(|r| r.method == "DELETE"));
+
+    let out = lbx(&cp, &["image", "delete", "demo"])
+        .stdin(b"y\n")
+        .run()
+        .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("deleting the image demo and all its versions"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        cp.requests()
+            .iter()
+            .filter(|r| r.method == "DELETE")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delete_of_one_version_with_yes_skips_the_question() {
+    let cp = service(World {
+        vms: vec![("m-1", "RUNNING", "1.0"), ("m-3", "RUNNING", "2.0")],
+        ..World::default()
+    });
+    let out = lbx(&cp, &["image", "delete", "demo", "--version", "2", "--yes"])
+        .run()
+        .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("VMs from demo version 2.0: m-3 (RUNNING)"),
+        "{}",
+        out.stderr
+    );
+    assert!(
+        out.stderr.contains("deleting demo version 2.0"),
+        "{}",
+        out.stderr
+    );
+    let del = cp
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "DELETE")
+        .unwrap();
+    assert!(del.path.ends_with("/versions/2.0"), "{}", del.path);
+}
