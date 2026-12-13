@@ -1,6 +1,10 @@
 # lambox
 
-Python SDK for AWS Lambda MicroVMs. See the repository README.
+Python SDK for AWS Lambda MicroVMs. Documentation: <https://bnusunny.github.io/lambox/sdks/python.html>. Source: <https://github.com/bnusunny/lambox>.
+
+```sh
+pip install lambox
+```
 
 Python 3.10 or later. Two APIs with the same operations:
 

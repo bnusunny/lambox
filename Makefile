@@ -16,7 +16,7 @@ PY_VENV := sdks/python/.venv
 PROBE_VENV := tools/probe-driver/.venv
 
 .DEFAULT_GOAL := help
-.PHONY: help pr check fmt lint test generated lambox-init python node probe \
+.PHONY: help pr check versions fmt lint test generated lambox-init python node probe \
 	coverage coverage-rust coverage-python coverage-node docs
 
 help: ## List the targets
@@ -24,7 +24,7 @@ help: ## List the targets
 
 pr: check python node probe ## Everything main's required CI checks run
 
-check: fmt lint test generated ## Format, lints, workspace tests and generated files
+check: fmt lint test generated versions ## Format, lints, workspace tests, generated files and versions
 
 fmt: ## cargo fmt, checking only
 	cargo fmt --all --check
@@ -39,6 +39,9 @@ generated: ## Fail when a generated file differs from its source
 	cargo xtask schema --check
 	cargo xtask types --check
 	$(PYTHON) docs/book/cli_reference.py --check
+
+versions: ## Fail when an SDK version differs from the workspace version (tools/versions.py --write syncs them)
+	$(PYTHON) tools/versions.py
 
 # The SDK tests run against a real lambox-init.
 lambox-init:

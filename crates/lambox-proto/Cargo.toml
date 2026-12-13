@@ -4,8 +4,15 @@ description = "Wire types, error codes and version constants for the lambox-init
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+# The workspace default is `false`; only the SDK crates ship.
+publish = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme = "README.md"
+keywords = ["aws", "lambda", "microvm", "protocol"]
+categories = ["api-bindings", "encoding"]
+include = ["src/**", "examples/**", "README.md", "LICENSE"]
 
 [dependencies]
 schemars.workspace = true
