@@ -87,4 +87,28 @@ mod tests {
         assert_eq!(find_group(GROUP, "0"), Some(0));
         assert_eq!(find_group(GROUP, "wheel"), None);
     }
+
+    #[test]
+    fn short_and_non_numeric_rows_are_skipped() {
+        assert!(find_user("a:x:1:1:only:five", "a").is_none());
+        assert!(find_group("g:x", "g").is_none());
+        assert!(find_group("g:x:abc:", "g").is_none());
+    }
+
+    #[test]
+    fn the_guests_own_files_name_root() {
+        assert_eq!(lookup_user("root").unwrap().uid, 0);
+        assert_eq!(lookup_user("0").unwrap().name, "root");
+        assert!(
+            lookup_user("no-such-user-x")
+                .unwrap_err()
+                .contains("no user")
+        );
+        assert_eq!(lookup_group("root"), Ok(0));
+        assert!(
+            lookup_group("no-such-group-x")
+                .unwrap_err()
+                .contains("no group")
+        );
+    }
 }

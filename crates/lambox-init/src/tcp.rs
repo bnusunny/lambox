@@ -190,3 +190,20 @@ async fn relay(socket: WebSocket, stream: TcpStream, _slot: Slot) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn close_reasons_are_cut_to_the_protocol_limit() {
+        let Message::Close(Some(frame)) = close(1011, &"x".repeat(500)) else {
+            panic!("not a close frame");
+        };
+        assert_eq!((frame.code, frame.reason.len()), (1011, 123));
+        let Message::Close(Some(frame)) = close(1000, "") else {
+            panic!("not a close frame");
+        };
+        assert!(frame.reason.is_empty());
+    }
+}

@@ -582,4 +582,389 @@ mod tests {
         assert!(parse_mode(Some("rwx"), 0).is_err());
         assert!(parse_mode(Some("17777"), 0).is_err());
     }
+
+    // ------------------------------------------------------------------ errors and helpers
+
+    use std::sync::atomic::AtomicUsize;
+
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new() -> Tmp {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "lambox-fs-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Tmp(dir)
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.0.join(rel)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("chmod")
+                .args(["-R", "u+rwx"])
+                .arg(&self.0)
+                .status();
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn is_root() -> bool {
+        rustix::process::geteuid().as_raw() == 0
+    }
+
+    #[test]
+    fn io_errors_map_to_protocol_errors() {
+        let code = |kind: io::ErrorKind| {
+            let f = from_io(&io::Error::from(kind), Path::new("/p"));
+            (f.0, f.1)
+        };
+        assert_eq!(
+            code(io::ErrorKind::NotFound),
+            (StatusCode::NOT_FOUND, ErrorCode::FsNotFound)
+        );
+        assert_eq!(
+            code(io::ErrorKind::PermissionDenied),
+            (StatusCode::FORBIDDEN, ErrorCode::FsDenied)
+        );
+        assert_eq!(
+            code(io::ErrorKind::ReadOnlyFilesystem),
+            (StatusCode::FORBIDDEN, ErrorCode::FsDenied)
+        );
+        for kind in [
+            io::ErrorKind::IsADirectory,
+            io::ErrorKind::NotADirectory,
+            io::ErrorKind::AlreadyExists,
+        ] {
+            assert_eq!(code(kind), (StatusCode::BAD_REQUEST, ErrorCode::FsInvalid));
+        }
+        assert_eq!(
+            code(io::ErrorKind::BrokenPipe),
+            (StatusCode::INTERNAL_SERVER_ERROR, ErrorCode::FsIo)
+        );
+        assert!(
+            from_io(&io::Error::from(io::ErrorKind::NotFound), Path::new("/p"))
+                .2
+                .starts_with("/p: ")
+        );
+    }
+
+    #[test]
+    fn tar_errors_map_to_protocol_errors() {
+        let code = |kind: tarx::Kind| {
+            let f = from_tar(tarx::Error {
+                kind,
+                message: "m".into(),
+                written: tarx::Stats {
+                    members: 2,
+                    bytes: 9,
+                },
+            });
+            (f.0, f.1, f.2)
+        };
+        assert_eq!(
+            code(tarx::Kind::Invalid),
+            (
+                StatusCode::BAD_REQUEST,
+                ErrorCode::FsInvalid,
+                "m (after 2 members, 9 bytes)".to_string()
+            )
+        );
+        assert_eq!(code(tarx::Kind::Limit).0, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(code(tarx::Kind::Denied).1, ErrorCode::FsDenied);
+        assert_eq!(code(tarx::Kind::NotFound).1, ErrorCode::FsNotFound);
+        assert_eq!(code(tarx::Kind::Io).1, ErrorCode::FsIo);
+    }
+
+    #[test]
+    fn paths_must_be_absolute() {
+        assert!(absolute("/tmp/x").is_ok());
+        assert!(absolute("tmp/x").is_err());
+        assert!(absolute("/tmp/x\0y").is_err());
+        assert!(absolute("").is_err());
+    }
+
+    #[test]
+    fn the_owner_of_new_files_comes_from_the_request_or_the_default_user() {
+        let shared = Shared::new(crate::config::Config::default());
+        assert_eq!(owner(&shared, None).ok(), Some(None));
+        assert_eq!(
+            owner(&shared, Some("no-such-user-x")).unwrap_err().1,
+            ErrorCode::FsInvalid
+        );
+        // The daemon's own user needs no chown.
+        let me = rustix::process::getuid().as_raw().to_string();
+        assert_eq!(owner(&shared, Some(&me)).ok(), Some(None));
+        let configured = Shared::new(crate::config::Config {
+            default_user: Some(me.clone()),
+            ..Default::default()
+        });
+        assert_eq!(owner(&configured, None).ok(), Some(None));
+        // Another user is another uid: only root may hand files over.
+        let other = if me == "0" { "nobody" } else { "root" };
+        match owner(&shared, Some(other)) {
+            Ok(Some((_, _))) => assert!(is_root()),
+            Ok(None) => panic!("{other} is the daemon's own user"),
+            Err(f) => {
+                assert!(!is_root());
+                assert_eq!((f.0, f.1), (StatusCode::FORBIDDEN, ErrorCode::FsDenied));
+            }
+        }
+    }
+
+    #[test]
+    fn stat_names_every_kind_of_file() {
+        let tmp = Tmp::new();
+        std::fs::write(tmp.path("f"), "abc").unwrap();
+        std::fs::create_dir(tmp.path("d")).unwrap();
+        std::os::unix::fs::symlink("f", tmp.path("l")).unwrap();
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            tmp.path("p"),
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+        let kind = |n: &str| stat_path(&tmp.path(n)).unwrap();
+        assert_eq!(kind("f").kind, Some(FsType::File));
+        assert_eq!(kind("f").size, Some(3));
+        assert_eq!(kind("d").kind, Some(FsType::Dir));
+        assert_eq!(kind("l").kind, Some(FsType::Symlink));
+        assert_eq!(kind("l").target.as_deref(), Some("f"));
+        assert_eq!(kind("p").kind, Some(FsType::Other));
+        let missing = kind("nope");
+        assert!(!missing.exists);
+        assert!(missing.kind.is_none() && missing.mtime.is_none());
+        // A path through a file is not "missing": the error is reported.
+        assert!(stat_path(&tmp.path("f/x")).is_err());
+    }
+
+    #[test]
+    fn an_atomic_write_checks_its_target_and_cleans_up() {
+        let tmp = Tmp::new();
+        let write = |target: &Path, data: &[u8], make_dirs: bool, max: u64| {
+            write_atomically(target, data, 0o640, make_dirs, None, max)
+        };
+        assert_eq!(write(&tmp.path("a"), b"hello", false, 100).ok(), Some(5));
+        assert_eq!(
+            std::fs::metadata(tmp.path("a"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640
+        );
+        assert_eq!(
+            write(Path::new("/"), b"", false, 1).unwrap_err().1,
+            ErrorCode::FsInvalid
+        );
+        assert_eq!(
+            write(Path::new("rel"), b"", false, 1).unwrap_err().1,
+            ErrorCode::FsInvalid
+        );
+        std::fs::create_dir(tmp.path("dir")).unwrap();
+        assert!(
+            write(&tmp.path("dir"), b"", false, 1)
+                .unwrap_err()
+                .2
+                .contains("is a directory")
+        );
+        assert_eq!(
+            write(&tmp.path("x/y/z"), b"1", false, 9).unwrap_err().1,
+            ErrorCode::FsNotFound
+        );
+        assert_eq!(write(&tmp.path("x/y/z"), b"1", true, 9).ok(), Some(1));
+        // An existing directory path with make_dirs is fine.
+        assert_eq!(write(&tmp.path("x/y/w"), b"12", true, 9).ok(), Some(2));
+
+        let big = write(&tmp.path("big"), b"0123456789", false, 4).unwrap_err();
+        assert_eq!(
+            (big.0, big.1),
+            (StatusCode::PAYLOAD_TOO_LARGE, ErrorCode::FsLimit)
+        );
+        // A refused write leaves no temporary file and no target.
+        assert!(!tmp.path("big").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(&tmp.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        struct Broken;
+        impl io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("connection reset"))
+            }
+        }
+        let cut = write_atomically(&tmp.path("cut"), Broken, 0o644, false, None, 10).unwrap_err();
+        assert_eq!((cut.0, cut.1), (StatusCode::BAD_REQUEST, ErrorCode::FsIo));
+        assert!(cut.2.contains("ended early"), "{}", cut.2);
+
+        if !is_root() {
+            std::fs::set_permissions(tmp.path("dir"), std::fs::Permissions::from_mode(0o500))
+                .unwrap();
+            let denied = write(&tmp.path("dir/f"), b"x", false, 9).unwrap_err();
+            assert_eq!(denied.1, ErrorCode::FsDenied);
+            let denied = write(&tmp.path("dir/sub/f"), b"x", true, 9).unwrap_err();
+            assert_eq!(denied.1, ErrorCode::FsDenied);
+        }
+    }
+
+    #[test]
+    fn missing_directories_are_made_with_the_owner() {
+        let tmp = Tmp::new();
+        let me = (
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw(),
+        );
+        mkdirs(&tmp.path("a/b/c"), Some(me)).unwrap();
+        assert!(tmp.path("a/b/c").is_dir());
+        mkdirs(&tmp.path("a/b/c"), Some(me)).unwrap();
+    }
+
+    #[test]
+    fn a_closed_client_ends_the_tar_writer() {
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let mut w = ChannelWriter {
+            tx,
+            buf: Vec::new(),
+        };
+        io::Write::flush(&mut w).unwrap();
+        io::Write::write_all(&mut w, b"abc").unwrap();
+        io::Write::flush(&mut w).unwrap();
+        drop(rx);
+        io::Write::write_all(&mut w, b"def").unwrap();
+        let e = io::Write::flush(&mut w).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+        // A full chunk is sent on its own, and fails the same way.
+        let e = io::Write::write_all(&mut w, &vec![0u8; CHUNK]).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+    }
+
+    async fn status_of(response: Response) -> StatusCode {
+        response.status()
+    }
+
+    #[tokio::test]
+    async fn routes_refuse_relative_paths_and_odd_targets() {
+        let tmp = Tmp::new();
+        let rel = || PathQuery { path: "rel".into() };
+        assert_eq!(
+            status_of(stat(Query(rel())).await).await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status_of(download(Query(rel()), HeaderMap::new()).await).await,
+            StatusCode::BAD_REQUEST
+        );
+        let shared = Arc::new(Shared::new(crate::config::Config::default()));
+        assert_eq!(
+            status_of(tar_download(State(shared.clone()), Query(rel())).await).await,
+            StatusCode::BAD_REQUEST
+        );
+        let dir = PathQuery {
+            path: tmp.0.to_string_lossy().into_owned(),
+        };
+        // A directory is not a file to download.
+        assert_eq!(
+            status_of(download(Query(dir), HeaderMap::new()).await).await,
+            StatusCode::BAD_REQUEST
+        );
+        let missing = PathQuery {
+            path: tmp.path("nope").to_string_lossy().into_owned(),
+        };
+        assert_eq!(
+            status_of(tar_download(State(shared.clone()), Query(missing)).await).await,
+            StatusCode::NOT_FOUND
+        );
+        let put = |path: &str| PutQuery {
+            path: path.into(),
+            mode: None,
+            mkdirs: None,
+            user: None,
+        };
+        let refused = |q: PutQuery| {
+            let shared = shared.clone();
+            async move { status_of(upload(State(shared), Query(q), Body::empty()).await).await }
+        };
+        assert_eq!(refused(put("rel")).await, StatusCode::BAD_REQUEST);
+        let mut bad_mode = put("/tmp/x");
+        bad_mode.mode = Some("rwx".into());
+        assert_eq!(refused(bad_mode).await, StatusCode::BAD_REQUEST);
+        let mut bad_user = put("/tmp/x");
+        bad_user.user = Some("no-such-user-x".into());
+        assert_eq!(refused(bad_user).await, StatusCode::BAD_REQUEST);
+        let tar = |path: &str, user: Option<&str>| TarQuery {
+            path: path.into(),
+            mkdirs: None,
+            user: user.map(String::from),
+        };
+        assert_eq!(
+            status_of(
+                tar_upload(
+                    State(shared.clone()),
+                    Query(tar("rel", None)),
+                    Body::empty()
+                )
+                .await
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            status_of(
+                tar_upload(
+                    State(shared.clone()),
+                    Query(tar("/tmp", Some("no-such-user-x"))),
+                    Body::empty()
+                )
+                .await
+            )
+            .await,
+            StatusCode::BAD_REQUEST
+        );
+        // mkdirs under a file fails before any extraction starts.
+        std::fs::write(tmp.path("file"), "").unwrap();
+        let mut under_file = tar(&tmp.path("file/sub").to_string_lossy(), None);
+        under_file.mkdirs = Some("1".into());
+        let status =
+            status_of(tar_upload(State(shared.clone()), Query(under_file), Body::empty()).await)
+                .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_file_is_forbidden() {
+        if is_root() {
+            return;
+        }
+        let tmp = Tmp::new();
+        std::fs::write(tmp.path("secret"), "x").unwrap();
+        std::fs::set_permissions(tmp.path("secret"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        let q = PathQuery {
+            path: tmp.path("secret").to_string_lossy().into_owned(),
+        };
+        assert_eq!(
+            status_of(download(Query(q), HeaderMap::new()).await).await,
+            StatusCode::FORBIDDEN
+        );
+        // A directory the daemon cannot search hides what is beneath it.
+        std::fs::create_dir(tmp.path("closed")).unwrap();
+        std::fs::set_permissions(tmp.path("closed"), std::fs::Permissions::from_mode(0o000))
+            .unwrap();
+        let q = PathQuery {
+            path: tmp.path("closed/x").to_string_lossy().into_owned(),
+        };
+        assert_eq!(status_of(stat(Query(q)).await).await, StatusCode::FORBIDDEN);
+    }
 }

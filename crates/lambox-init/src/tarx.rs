@@ -571,4 +571,572 @@ mod tests {
         ));
         assert!(!link_target_beneath(Path::new("link"), Path::new("/etc")));
     }
+
+    // --------------------------------------------------------------- extract and archive
+
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const NO_LIMIT: Limits = Limits {
+        members: 1_000,
+        bytes: 1 << 30,
+    };
+
+    /// A scratch directory that goes away with it.
+    struct Tmp(PathBuf);
+
+    impl Tmp {
+        fn new() -> Tmp {
+            static N: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "lambox-tarx-{}-{}",
+                std::process::id(),
+                N.fetch_add(1, Ordering::Relaxed)
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Tmp(dir)
+        }
+
+        fn path(&self, rel: &str) -> PathBuf {
+            self.0.join(rel)
+        }
+    }
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            // Directories the tests made read-only must be writable to be removed.
+            let _ = std::process::Command::new("chmod")
+                .args(["-R", "u+rwx"])
+                .arg(&self.0)
+                .status();
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn is_root() -> bool {
+        rustix::process::geteuid().as_raw() == 0
+    }
+
+    /// A header whose name and link name are written as given, with none of the library's
+    /// checks on `..` or absolute paths, as a hostile archive would have them.
+    fn header(name: &str, kind: tar::EntryType, size: u64, link: Option<&str>) -> tar::Header {
+        let mut h = tar::Header::new_gnu();
+        h.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        if let Some(link) = link {
+            h.as_old_mut().linkname[..link.len()].copy_from_slice(link.as_bytes());
+        }
+        h.set_entry_type(kind);
+        h.set_size(size);
+        h.set_mode(if kind.is_dir() { 0o755 } else { 0o644 });
+        h.set_mtime(1_700_000_000);
+        h.set_cksum();
+        h
+    }
+
+    #[allow(clippy::large_enum_variant)]
+    enum Member<'a> {
+        File(&'a str, &'a [u8]),
+        FileMode(&'a str, u32, &'a [u8]),
+        Dir(&'a str, u32),
+        Symlink(&'a str, &'a str),
+        Hardlink(&'a str, &'a str),
+        Raw(tar::Header),
+    }
+
+    fn tarball(members: &[Member]) -> Vec<u8> {
+        let mut b = tar::Builder::new(Vec::new());
+        for m in members {
+            match m {
+                Member::File(n, data) => {
+                    b.append(
+                        &header(n, tar::EntryType::Regular, data.len() as u64, None),
+                        *data,
+                    )
+                    .unwrap();
+                }
+                Member::FileMode(n, mode, data) => {
+                    let mut h = header(n, tar::EntryType::Regular, data.len() as u64, None);
+                    h.set_mode(*mode);
+                    h.set_cksum();
+                    b.append(&h, *data).unwrap();
+                }
+                Member::Dir(n, mode) => {
+                    let mut h = header(n, tar::EntryType::Directory, 0, None);
+                    h.set_mode(*mode);
+                    h.set_cksum();
+                    b.append(&h, std::io::empty()).unwrap();
+                }
+                Member::Symlink(n, t) => {
+                    b.append(
+                        &header(n, tar::EntryType::Symlink, 0, Some(t)),
+                        std::io::empty(),
+                    )
+                    .unwrap();
+                }
+                Member::Hardlink(n, t) => {
+                    b.append(
+                        &header(n, tar::EntryType::Link, 0, Some(t)),
+                        std::io::empty(),
+                    )
+                    .unwrap();
+                }
+                Member::Raw(h) => b.append(h, std::io::empty()).unwrap(),
+            }
+        }
+        b.into_inner().unwrap()
+    }
+
+    fn unpack(
+        root: &Path,
+        members: &[Member],
+        owner: Owner,
+        limits: Limits,
+    ) -> Result<Stats, Error> {
+        extract(root, &tarball(members)[..], owner, limits)
+    }
+
+    fn refused(result: Result<Stats, Error>) -> Error {
+        match result {
+            Err(e) => e,
+            Ok(stats) => panic!("extracted {stats:?}"),
+        }
+    }
+
+    #[test]
+    fn a_tree_extracts_with_modes_times_and_replaced_names() {
+        let tmp = Tmp::new();
+        std::fs::write(tmp.path("old"), "old").unwrap();
+        symlink("/etc/hostname", tmp.path("viaduct")).unwrap();
+        let stats = unpack(
+            &tmp.0,
+            &[
+                Member::Dir("./", 0o755),
+                Member::Dir("src/", 0o500),
+                Member::File("src/a.txt", b"hello"),
+                Member::FileMode("run.sh", 0o4755, b"#!/bin/sh\n"),
+                Member::File("old", b"new"),
+                // A symlink in the way is replaced, not written through.
+                Member::File("viaduct", b"mine"),
+                Member::Symlink("src/up", "../old"),
+                Member::Hardlink("src/hard", "old"),
+                Member::Symlink("src/up", "../run.sh"),
+            ],
+            None,
+            NO_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(stats.members, 8);
+        assert_eq!(stats.bytes, 5 + 10 + 3 + 4);
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("src/a.txt")).unwrap(),
+            "hello"
+        );
+        assert_eq!(std::fs::read_to_string(tmp.path("old")).unwrap(), "new");
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("viaduct")).unwrap(),
+            "mine"
+        );
+        assert_eq!(
+            std::fs::read_to_string(tmp.path("src/hard")).unwrap(),
+            "new"
+        );
+        assert_eq!(
+            std::fs::read_link(tmp.path("src/up")).unwrap(),
+            Path::new("../run.sh")
+        );
+        let run = std::fs::metadata(tmp.path("run.sh")).unwrap();
+        assert_eq!(run.mode() & 0o7777, 0o755, "set-id bits are dropped");
+        assert_eq!(run.mtime(), 1_700_000_000);
+        // The directory's own mode is applied after its members were written.
+        assert_eq!(
+            std::fs::metadata(tmp.path("src")).unwrap().mode() & 0o7777,
+            0o500
+        );
+    }
+
+    #[test]
+    fn extracted_files_can_be_given_to_an_owner() {
+        let tmp = Tmp::new();
+        let (uid, gid) = (
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw(),
+        );
+        let owner = Some((uid, gid));
+        unpack(
+            &tmp.0,
+            &[
+                Member::File("deep/er/file", b"x"),
+                Member::Dir("made/", 0o755),
+                Member::Symlink("deep/link", "er/file"),
+            ],
+            owner,
+            NO_LIMIT,
+        )
+        .unwrap();
+        let meta = std::fs::symlink_metadata(tmp.path("deep/link")).unwrap();
+        assert_eq!((meta.uid(), meta.gid()), (uid, gid));
+        assert!(tmp.path("made").is_dir());
+    }
+
+    #[test]
+    fn a_bad_root_or_stream_is_refused() {
+        let tmp = Tmp::new();
+        let e = refused(extract(
+            &tmp.path("missing"),
+            &tarball(&[])[..],
+            None,
+            NO_LIMIT,
+        ));
+        assert_eq!(e.kind, Kind::NotFound);
+        std::fs::write(tmp.path("plain"), "").unwrap();
+        let e = refused(extract(
+            &tmp.path("plain"),
+            &tarball(&[])[..],
+            None,
+            NO_LIMIT,
+        ));
+        assert_eq!(e.kind, Kind::Invalid);
+
+        let junk = vec![0x41u8; 2048];
+        let e = refused(extract(&tmp.0, &junk[..], None, NO_LIMIT));
+        assert_eq!(e.kind, Kind::Invalid);
+        assert!(e.message.contains("tar"), "{}", e.message);
+        // An empty archive is a valid, empty upload.
+        assert_eq!(
+            extract(&tmp.0, &tarball(&[])[..], None, NO_LIMIT).unwrap(),
+            Stats::default()
+        );
+    }
+
+    #[test]
+    fn members_that_could_escape_or_are_not_files_are_refused() {
+        let tmp = Tmp::new();
+        let cases: Vec<(Vec<Member>, &str)> = vec![
+            (vec![Member::File("../x", b"")], "'..'"),
+            (vec![Member::File("/etc/x", b"")], "absolute"),
+            (vec![Member::Symlink("l", "../out")], "leaves the target"),
+            (vec![Member::Symlink("l", "/etc")], "leaves the target"),
+            (
+                vec![Member::Raw(header("l", tar::EntryType::Symlink, 0, None))],
+                "no link target",
+            ),
+            (
+                vec![Member::Raw(header("l", tar::EntryType::Link, 0, None))],
+                "no link target",
+            ),
+            (vec![Member::Hardlink("h", "../x")], "hard link target"),
+            (vec![Member::Hardlink("h", "./")], "empty target"),
+            (
+                vec![Member::Raw(header("d", tar::EntryType::Char, 0, None))],
+                "device or FIFO",
+            ),
+            (
+                vec![Member::Raw(header("f", tar::EntryType::Fifo, 0, None))],
+                "device or FIFO",
+            ),
+            (
+                vec![Member::Raw(header("x", tar::EntryType::new(b'Z'), 0, None))],
+                "unsupported member type",
+            ),
+            (
+                vec![Member::Raw(header("./", tar::EntryType::Regular, 0, None))],
+                "has no name",
+            ),
+        ];
+        for (members, why) in cases {
+            let e = refused(unpack(&tmp.0, &members, None, NO_LIMIT));
+            assert_eq!(e.kind, Kind::Invalid, "{why}: {}", e.message);
+            assert!(e.message.contains(why), "{why}: {}", e.message);
+        }
+        // Nothing the refused archives named was created.
+        assert_eq!(std::fs::read_dir(&tmp.0).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_hard_link_needs_an_existing_source() {
+        let tmp = Tmp::new();
+        let e = refused(unpack(
+            &tmp.0,
+            &[Member::Hardlink("h", "nope/file")],
+            None,
+            NO_LIMIT,
+        ));
+        assert_eq!(e.kind, Kind::NotFound);
+        unpack(
+            &tmp.0,
+            &[
+                Member::File("sub/src", b"data"),
+                Member::Hardlink("copy", "./sub/src"),
+            ],
+            None,
+            NO_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.path("copy")).unwrap(), "data");
+    }
+
+    #[test]
+    fn a_symlink_already_in_the_way_is_never_followed() {
+        let tmp = Tmp::new();
+        let outside = Tmp::new();
+        symlink(&outside.0, tmp.path("exit")).unwrap();
+        let e = refused(unpack(
+            &tmp.0,
+            &[Member::File("exit/pwned", b"x")],
+            None,
+            NO_LIMIT,
+        ));
+        assert_eq!(e.kind, Kind::Invalid);
+        assert!(!outside.path("pwned").exists());
+        // A directory member where a symlink is.
+        let e = refused(unpack(
+            &tmp.0,
+            &[Member::Dir("exit/", 0o755)],
+            None,
+            NO_LIMIT,
+        ));
+        assert_eq!(e.kind, Kind::Invalid);
+        // A directory member where a file is: mkdir says it exists, open says not a directory.
+        std::fs::write(tmp.path("file"), "").unwrap();
+        let e = refused(unpack(
+            &tmp.0,
+            &[Member::Dir("file/", 0o755)],
+            None,
+            NO_LIMIT,
+        ));
+        assert_eq!(e.kind, Kind::Invalid);
+    }
+
+    #[test]
+    fn limits_stop_an_upload_and_report_what_was_written() {
+        let tmp = Tmp::new();
+        let members = [
+            Member::File("a", b"12345"),
+            Member::File("b", b"12345"),
+            Member::File("c", b"12345"),
+        ];
+        let e = refused(unpack(
+            &tmp.0,
+            &members,
+            None,
+            Limits {
+                members: 2,
+                bytes: 1 << 20,
+            },
+        ));
+        assert_eq!(e.kind, Kind::Limit);
+        assert_eq!(
+            e.written,
+            Stats {
+                members: 2,
+                bytes: 10
+            }
+        );
+        let e = refused(unpack(
+            &tmp.0,
+            &members,
+            None,
+            Limits {
+                members: 10,
+                bytes: 12,
+            },
+        ));
+        assert_eq!(e.kind, Kind::Limit);
+        assert_eq!(e.written.members, 2);
+    }
+
+    #[test]
+    fn a_read_only_target_is_denied() {
+        if is_root() {
+            return;
+        }
+        let tmp = Tmp::new();
+        std::fs::set_permissions(&tmp.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let e = refused(unpack(&tmp.0, &[Member::File("a", b"x")], None, NO_LIMIT));
+        assert_eq!(e.kind, Kind::Denied);
+        let e = refused(unpack(&tmp.0, &[Member::Dir("d/", 0o755)], None, NO_LIMIT));
+        assert_eq!(e.kind, Kind::Denied);
+        let e = refused(unpack(&tmp.0, &[Member::File("d/a", b"x")], None, NO_LIMIT));
+        assert_eq!(e.kind, Kind::Denied);
+        let e = refused(unpack(&tmp.0, &[Member::Symlink("s", "a")], None, NO_LIMIT));
+        assert_eq!(e.kind, Kind::Denied);
+    }
+
+    #[test]
+    fn errors_map_to_kinds() {
+        let kind = |errno: Errno| io_kind(&io::Error::from_raw_os_error(errno.raw_os_error()));
+        assert_eq!(kind(Errno::ACCESS), Kind::Denied);
+        assert_eq!(kind(Errno::ROFS), Kind::Denied);
+        assert_eq!(kind(Errno::PERM), Kind::Denied);
+        assert_eq!(kind(Errno::NOENT), Kind::NotFound);
+        assert_eq!(kind(Errno::LOOP), Kind::Invalid);
+        assert_eq!(kind(Errno::IO), Kind::Io);
+        assert_eq!(
+            io_kind(&io::Error::new(io::ErrorKind::InvalidInput, "x")),
+            Kind::Invalid
+        );
+        assert_eq!(io_kind(&io::Error::other("x")), Kind::Io);
+    }
+
+    fn archive_to_vec(path: &Path, limits: Limits) -> Result<(Stats, Vec<u8>), Error> {
+        let mut out = Vec::new();
+        archive(path, &mut out, limits).map(|stats| (stats, out))
+    }
+
+    fn names_in(bytes: &[u8]) -> Vec<String> {
+        tar::Archive::new(bytes)
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap().path().unwrap().display().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_directory_archives_relative_to_itself_and_a_file_by_name() {
+        let tmp = Tmp::new();
+        std::fs::create_dir_all(tmp.path("tree/sub")).unwrap();
+        std::fs::write(tmp.path("tree/sub/b.txt"), "bb").unwrap();
+        std::fs::write(tmp.path("tree/a.txt"), "a").unwrap();
+        symlink("a.txt", tmp.path("tree/link")).unwrap();
+        // Sockets and FIFOs are left out.
+        rustix::fs::mknodat(
+            CWD,
+            tmp.path("tree/fifo"),
+            rustix::fs::FileType::Fifo,
+            Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+        let (stats, bytes) = archive_to_vec(&tmp.path("tree"), NO_LIMIT).unwrap();
+        assert_eq!(
+            stats,
+            Stats {
+                members: 4,
+                bytes: 3
+            }
+        );
+        assert_eq!(names_in(&bytes), ["a.txt", "link", "sub", "sub/b.txt"]);
+
+        let (stats, bytes) = archive_to_vec(&tmp.path("tree/a.txt"), NO_LIMIT).unwrap();
+        assert_eq!(
+            stats,
+            Stats {
+                members: 1,
+                bytes: 1
+            }
+        );
+        assert_eq!(names_in(&bytes), ["a.txt"]);
+        // And what it wrote extracts back to the same tree.
+        let back = Tmp::new();
+        let (_, bytes) = archive_to_vec(&tmp.path("tree"), NO_LIMIT).unwrap();
+        extract(&back.0, &bytes[..], None, NO_LIMIT).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(back.path("sub/b.txt")).unwrap(),
+            "bb"
+        );
+    }
+
+    #[test]
+    fn archive_limits_and_failures_are_reported() {
+        let tmp = Tmp::new();
+        std::fs::create_dir_all(tmp.path("tree")).unwrap();
+        std::fs::write(tmp.path("tree/a"), "12345").unwrap();
+        std::fs::write(tmp.path("tree/b"), "12345").unwrap();
+        let e = archive_to_vec(
+            &tmp.path("tree"),
+            Limits {
+                members: 1,
+                bytes: 1 << 20,
+            },
+        )
+        .unwrap_err();
+        assert_eq!((e.kind, e.written.members), (Kind::Limit, 1));
+        let e = archive_to_vec(
+            &tmp.path("tree"),
+            Limits {
+                members: 10,
+                bytes: 7,
+            },
+        )
+        .unwrap_err();
+        assert_eq!((e.kind, e.written.bytes), (Kind::Limit, 5));
+        let e = archive_to_vec(&tmp.path("missing"), NO_LIMIT).unwrap_err();
+        assert_eq!(e.kind, Kind::NotFound);
+    }
+
+    #[test]
+    fn unreadable_sources_are_denied() {
+        if is_root() {
+            return;
+        }
+        let tmp = Tmp::new();
+        std::fs::create_dir_all(tmp.path("tree/closed")).unwrap();
+        std::fs::write(tmp.path("tree/secret"), "x").unwrap();
+        std::fs::set_permissions(
+            tmp.path("tree/secret"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let e = archive_to_vec(&tmp.path("tree"), NO_LIMIT).unwrap_err();
+        assert_eq!(e.kind, Kind::Denied);
+        std::fs::remove_file(tmp.path("tree/secret")).unwrap();
+        std::fs::set_permissions(
+            tmp.path("tree/closed"),
+            std::fs::Permissions::from_mode(0o000),
+        )
+        .unwrap();
+        let e = archive_to_vec(&tmp.path("tree"), NO_LIMIT).unwrap_err();
+        assert_eq!(e.kind, Kind::Denied);
+    }
+
+    /// A sink that fails after `ok` bytes.
+    struct Failing {
+        ok: usize,
+        flush: bool,
+    }
+
+    impl Write for Failing {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.ok == 0 {
+                return Err(io::Error::other("sink full"));
+            }
+            let n = buf.len().min(self.ok);
+            self.ok -= n;
+            Ok(n)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            if self.flush {
+                Err(io::Error::other("flush failed"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn a_sink_that_fails_fails_the_archive() {
+        let tmp = Tmp::new();
+        std::fs::write(tmp.path("f"), "data").unwrap();
+        let e = archive(
+            &tmp.path("f"),
+            Failing {
+                ok: 0,
+                flush: false,
+            },
+            NO_LIMIT,
+        )
+        .unwrap_err();
+        assert_eq!(e.kind, Kind::Io);
+        let e = archive(
+            &tmp.path("f"),
+            Failing {
+                ok: 1 << 20,
+                flush: true,
+            },
+            NO_LIMIT,
+        )
+        .unwrap_err();
+        assert!(e.message.contains("finishing the tar"), "{}", e.message);
+    }
 }

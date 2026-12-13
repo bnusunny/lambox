@@ -655,3 +655,222 @@ async fn an_ack_followed_at_once_by_a_close_still_releases() {
         }
     }
 }
+
+// ------------------------------------------------------------ signals, kill, users, retention
+
+fn own_uid() -> u32 {
+    rustix::process::getuid().as_raw()
+}
+
+/// The daemon's own user, when the guest's `/etc/passwd` has a row for it.
+fn own_passwd_row() -> Option<String> {
+    let text = std::fs::read_to_string("/etc/passwd").ok()?;
+    text.lines()
+        .find(|l| l.split(':').nth(2).and_then(|u| u.parse().ok()) == Some(own_uid()))
+        .map(String::from)
+}
+
+#[tokio::test]
+async fn the_signal_route_checks_its_request_and_its_target() {
+    let d = daemon().await;
+    d.start(sh("sig", "sleep 30")).await;
+    let path = "/v1/exec/sig/signal";
+    let (status, body) = d.raw("POST", path, "not json").await;
+    assert_eq!((status, body.contains("E_BAD_REQUEST")), (400, true));
+    let (status, body) = d.raw("POST", path, r#"{"sig":"SEGV"}"#).await;
+    assert_eq!((status, body.contains("unsupported signal")), (400, true));
+    let (status, _) = d
+        .call("POST", "/v1/exec/nope/signal", json!({"sig": "TERM"}))
+        .await;
+    assert_eq!(status, 404);
+    let (status, info) = d.call("POST", path, json!({"sig": "TERM"})).await;
+    assert_eq!(status, 200, "{info}");
+    let done = d.wait_done("sig").await;
+    assert_eq!(done["result"]["signal"], "TERM");
+    // The exec has finished: there is nothing to signal.
+    let (status, body) = d.call("POST", path, json!({"sig": "TERM"})).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (409, Some("E_EXEC_CONFLICT"))
+    );
+}
+
+#[tokio::test]
+async fn kill_of_a_finished_exec_returns_it_and_of_an_unknown_one_is_404() {
+    let d = daemon().await;
+    d.start(sh("k", "true")).await;
+    d.wait_done("k").await;
+    let (status, info) = d.call("POST", "/v1/exec/k/kill", Value::Null).await;
+    assert_eq!((status, info["state"].as_str()), (200, Some("exited")));
+    assert_eq!(
+        d.call("POST", "/v1/exec/nope/kill", Value::Null).await.0,
+        404
+    );
+    assert_eq!(
+        d.call("POST", "/v1/exec/nope/ack", Value::Null).await.0,
+        404
+    );
+}
+
+#[tokio::test]
+async fn an_exec_can_name_the_daemons_own_user_and_never_another_without_root() {
+    let d = daemon().await;
+    if let Some(row) = own_passwd_row() {
+        let mut fields = row.split(':');
+        let name = fields.next().unwrap().to_string();
+        let home = row.split(':').nth(5).unwrap();
+        for who in [name.clone(), own_uid().to_string()] {
+            let id = format!("me-{who}");
+            let (status, info) = d
+                .start(json!({
+                    "id": id, "argv": ["/bin/sh", "-c", "printf '%s %s' \"$USER\" \"$HOME\""],
+                    "user": who,
+                }))
+                .await;
+            assert_eq!(status, 201, "{info}");
+            d.wait_done(&id).await;
+            let t = read_all(d.connect(&id, "").await).await;
+            assert_eq!(String::from_utf8_lossy(&t.stdout), format!("{name} {home}"));
+        }
+        // A group the daemon already has needs no privilege either.
+        let gid = row.split(':').nth(3).unwrap();
+        let (status, info) = d
+            .start(json!({"id": "grp", "argv": ["true"], "group": gid}))
+            .await;
+        assert_eq!(status, 201, "{info}");
+    }
+    if own_uid() != 0 {
+        let (status, body) = d
+            .start(json!({"id": "other", "argv": ["true"], "user": "root"}))
+            .await;
+        assert_eq!(status, 400);
+        assert!(
+            body["message"].as_str().unwrap().contains("not root"),
+            "{body}"
+        );
+        let (status, body) = d
+            .start(json!({"id": "othergroup", "argv": ["true"], "group": "root"}))
+            .await;
+        assert_eq!(status, 400);
+        assert!(
+            body["message"].as_str().unwrap().contains("group"),
+            "{body}"
+        );
+    }
+    let (status, body) = d
+        .start(json!({"id": "nogroup", "argv": ["true"], "group": "no-such-group-x"}))
+        .await;
+    assert_eq!((status, body["code"].as_str()), (400, Some("E_EXEC_START")));
+}
+
+#[tokio::test]
+async fn a_default_user_applies_to_execs_that_name_none() {
+    let Some(row) = own_passwd_row() else { return };
+    let name = row.split(':').next().unwrap().to_string();
+    let d = daemon_with(Config {
+        default_user: Some(name.clone()),
+        ..Config::default()
+    })
+    .await;
+    d.start(json!({"id": "u", "argv": ["/bin/sh", "-c", "printf %s \"$USER\""]}))
+        .await;
+    d.wait_done("u").await;
+    let t = read_all(d.connect("u", "").await).await;
+    assert_eq!(String::from_utf8_lossy(&t.stdout), name);
+}
+
+#[tokio::test]
+async fn a_session_that_does_not_exist_cannot_run_an_exec() {
+    let d = daemon().await;
+    let (status, body) = d
+        .start(json!({"id": "s", "argv": ["true"], "session": "ghost"}))
+        .await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (404, Some("E_SESSION_NOT_FOUND"))
+    );
+}
+
+#[tokio::test]
+async fn finished_execs_past_the_retention_cap_are_evicted_oldest_first() {
+    let d = daemon().await;
+    let total = lambox_init::exec::RETAIN_MAX + 4;
+    for i in 0..total {
+        let id = format!("e{i:03}");
+        assert_eq!(d.start(sh(&id, "true")).await.0, 201);
+        d.wait_done(&id).await;
+    }
+    let (status, body) = d.call("GET", "/v1/exec/e000", Value::Null).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (404, Some("E_EXEC_EVICTED"))
+    );
+    let (status, body) = d.call("POST", "/v1/exec/e001/ack", Value::Null).await;
+    assert_eq!(
+        (status, body["code"].as_str()),
+        (404, Some("E_EXEC_EVICTED"))
+    );
+    let last = format!("e{:03}", total - 1);
+    assert_eq!(
+        d.call("GET", &format!("/v1/exec/{last}"), Value::Null)
+            .await
+            .0,
+        200
+    );
+    // Starting an evicted id again is allowed and forgets that it was evicted.
+    assert_eq!(d.start(sh("e000", "true")).await.0, 201);
+    d.wait_done("e000").await;
+    assert_eq!(d.call("GET", "/v1/exec/e000", Value::Null).await.0, 200);
+}
+
+#[tokio::test]
+async fn control_frames_signal_the_process_and_junk_frames_are_ignored() {
+    let d = daemon().await;
+    d.start(json!({"id": "c", "argv": ["/bin/sh", "-c", "sleep 30"], "stdin": true}))
+        .await;
+    let mut ws = d.connect("c", "").await;
+    for message in [
+        Message::Text("a text frame".into()),
+        Message::Binary(Vec::new().into()),
+        Message::Binary(vec![9u8, 1, 2].into()),
+        Message::Binary(vec![5u8, b'{'].into()),
+        control(json!({"op": "mystery"})),
+        control(json!({"op": "signal", "sig": "SEGV"})),
+        control(json!({"op": "signal"})),
+        control(json!({"op": "stdin_close"})),
+        control(json!({"op": "signal", "sig": "TERM"})),
+    ] {
+        ws.send(message).await.unwrap();
+    }
+    let t = read_all(ws).await;
+    assert_eq!(t.exit()["result"]["signal"], "TERM");
+}
+
+#[tokio::test]
+async fn a_client_that_leaves_mid_stream_does_not_stop_the_exec() {
+    let d = daemon().await;
+    d.start(sh("big", "head -c 3000000 /dev/zero; sleep 1; printf done"))
+        .await;
+    let mut ws = d.connect("big", "").await;
+    let first = ws.next().await.unwrap().unwrap();
+    assert!(first.is_binary());
+    drop(ws);
+    let done = d.wait_done("big").await;
+    assert_eq!(done["result"]["code"], 0);
+}
+
+#[tokio::test]
+async fn a_second_stream_on_a_finished_exec_replays_it() {
+    let d = daemon().await;
+    d.start(sh("r", "printf hello")).await;
+    d.wait_done("r").await;
+    let t = read_all(d.connect("r", "").await).await;
+    assert_eq!(t.stdout, b"hello");
+    let t = read_all(d.connect("r", "?stdout=2").await).await;
+    assert_eq!(t.stdout, b"llo");
+    // An unknown exec is refused before the upgrade.
+    let request = format!("ws://127.0.0.1:{}/v1/exec/nope/stream", d.port)
+        .into_client_request()
+        .unwrap();
+    assert!(tokio_tungstenite::connect_async(request).await.is_err());
+}

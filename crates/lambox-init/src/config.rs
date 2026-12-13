@@ -257,4 +257,80 @@ mod tests {
         let err = config(&[("PORT", "9100"), ("APP_HOOK_PORT", "9100")], &["x"]).unwrap_err();
         assert!(err.contains("forward hooks to itself"));
     }
+
+    #[test]
+    fn every_setting_is_read_from_its_variable() {
+        let c = config(
+            &[
+                ("BIND", "0.0.0.0"),
+                ("PORT", "9200"),
+                ("CREDS_PORT", "9280"),
+                ("DEFAULT_USER", "agent"),
+                ("EXEC_RING_BYTES", "1024"),
+                ("FS_MAX_MEMBERS", "10"),
+                ("FS_MAX_BYTES", " 2048 "),
+                ("EXEC_MAX", "3"),
+                ("TCP_MAX_TUNNELS", "4"),
+                ("HOOK_TIMEOUT_SEC", "20"),
+                ("READY_MODE", "tcp"),
+            ],
+            &["x"],
+        )
+        .unwrap();
+        assert_eq!(
+            (c.bind.as_str(), c.port, c.creds_port),
+            ("0.0.0.0", 9200, 9280)
+        );
+        assert_eq!(c.default_user.as_deref(), Some("agent"));
+        assert_eq!(
+            (c.exec_ring_bytes, c.fs_max_members, c.fs_max_bytes),
+            (1024, 10, 2048)
+        );
+        assert_eq!((c.exec_max, c.tcp_max_tunnels), (3, 4));
+        assert_eq!(c.hook_timeout, Duration::from_secs(20));
+        assert_eq!(c.effective_ready_mode(), ReadyMode::Tcp);
+        assert_eq!(c.ready_mode, ReadyMode::Tcp);
+        // An empty default user means none.
+        assert_eq!(
+            config(&[("DEFAULT_USER", "")], &["x"])
+                .unwrap()
+                .default_user,
+            None
+        );
+    }
+
+    #[test]
+    fn bad_numbers_name_their_variable() {
+        for name in [
+            "CREDS_PORT",
+            "APP_HOOK_PORT",
+            "READY_TCP_PORT",
+            "EXEC_RING_BYTES",
+            "FS_MAX_MEMBERS",
+            "FS_MAX_BYTES",
+            "EXEC_MAX",
+            "TCP_MAX_TUNNELS",
+            "HOOK_TIMEOUT_SEC",
+        ] {
+            let err = config(&[(name, "many")], &["x"]).unwrap_err();
+            assert!(err.contains(name), "{name}: {err}");
+        }
+        assert!(
+            config(&[("EXEC_RING_BYTES", "0")], &["x"])
+                .unwrap_err()
+                .contains("above 0")
+        );
+        assert_eq!(
+            config(&[("READY_MODE", "none")], &["x"])
+                .unwrap()
+                .ready_mode,
+            ReadyMode::None
+        );
+        assert_eq!(
+            config(&[("READY_MODE", "hook")], &["x"])
+                .unwrap()
+                .ready_mode,
+            ReadyMode::Hook
+        );
+    }
 }

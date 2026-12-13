@@ -1019,4 +1019,112 @@ mod tests {
         // SAFETY: geteuid has no preconditions and cannot fail.
         unsafe { libc::geteuid() == 0 }
     }
+
+    // ------------------------------------------------ the system-call wrappers, unprivileged
+
+    /// A map handle backed by files that are not BPF maps: every map operation on it reaches
+    /// the kernel and fails, which is what the argument checks and error paths are for.
+    fn not_a_map() -> AllowMap {
+        let fd = || OwnedFd::from(File::open("/dev/null").unwrap());
+        AllowMap {
+            lpm: fd(),
+            orig: fd(),
+        }
+    }
+
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lambox-bpf-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn const_helpers_encode_what_the_programs_use() {
+        assert_eq!(ja(3), insn(JA, 0, 0, 3, 0));
+        assert_eq!(word(169, 254, 169, 254), METADATA);
+        assert_eq!(word(1, 0, 0, 0), 1);
+    }
+
+    #[test]
+    fn a_fence_names_its_hooks() {
+        let hooks = |f: Fence| f.programs().iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(hooks(Fence::DenyMetadata), [Hook::Connect4, Hook::Connect6]);
+        assert_eq!(
+            hooks(Fence::LoopbackOnly),
+            [
+                Hook::Connect4,
+                Hook::Connect6,
+                Hook::Sendmsg4,
+                Hook::Sendmsg6
+            ]
+        );
+    }
+
+    #[test]
+    fn allow_list_entries_are_checked_before_the_kernel_sees_them() {
+        let map = not_a_map();
+        let addr = std::net::Ipv4Addr::new(10, 0, 0, 1);
+        let invalid = |r: io::Result<()>| r.unwrap_err().kind() == io::ErrorKind::InvalidInput;
+        // A port belongs to a single address, not a network.
+        assert!(invalid(map.allow(addr, 24, Some(443))));
+        assert!(invalid(map.allow(addr, 33, None)));
+        // The shapes that are valid reach the kernel, which refuses a file that is no map.
+        assert!(map.allow(addr, 32, Some(443)).is_err());
+        assert!(map.allow(addr, 8, None).is_err());
+        assert!(map.remove(addr, 32, Some(443)).is_err());
+        assert!(map.remove(addr, 40, None).is_err());
+        assert_ne!(map.fd(), map.orig_fd());
+    }
+
+    #[test]
+    fn maps_cannot_be_made_without_privilege() {
+        if is_root() {
+            return;
+        }
+        assert!(AllowMap::new().is_err());
+    }
+
+    #[test]
+    fn fences_do_not_attach_without_a_cgroup_or_privilege() {
+        let missing = Path::new("/nonexistent/cgroup");
+        assert_eq!(
+            attach(missing, Fence::DenyMetadata).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            attach_allow(missing, &not_a_map(), 5353)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::NotFound
+        );
+        assert_eq!(
+            attached(missing, Hook::Connect4).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        // A plain directory is no cgroup: whatever stops first, nothing is attached.
+        let dir = scratch_dir("attach");
+        assert!(attach(&dir, Fence::LoopbackOnly).is_err());
+        assert!(attach_allow(&dir, &not_a_map(), 5353).is_err());
+        assert!(attached(&dir, Hook::Connect4).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_program_the_kernel_refuses_reports_why() {
+        // No instructions at all: refused for any caller, with or without privilege.
+        let err = load(&[], Hook::Connect4, "a-name-longer-than-fifteen").unwrap_err();
+        assert!(!err.to_string().is_empty());
+        // Missing r0 on exit: as root the verifier says so in its log.
+        if is_root() {
+            let err = load(&[exit()], Hook::Connect4, "lambox_bad").unwrap_err();
+            assert!(err.to_string().contains("verifier"), "{err}");
+        }
+    }
+
+    #[test]
+    fn the_probe_returns_instead_of_panicking() {
+        // Privileged runners may or may not allow BPF (seccomp, lockdown): only the
+        // unprivileged answer is certain, and it is checked in another test.
+        let _ = probe();
+    }
 }
