@@ -11,7 +11,7 @@ case "$arch" in
 esac
 region=${AWS_REGION:-us-west-2}
 account=$(aws sts get-caller-identity --query Account --output text)
-bucket=${LAMBOX_PROBE_BUCKET:-lambox-probe-$account-$region}
+bucket=${LAMBOX_PROBE_BUCKET:-lmv-probe-$account-$region}
 role=arn:aws:iam::$account:role/lmv-probe-build-role
 name=${2:-lambox-probe-$arch}
 # The zip in the bucket. Variants are made by build-variants.sh, for example
