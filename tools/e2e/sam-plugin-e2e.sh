@@ -35,12 +35,15 @@ host() { # sam microvm <args>, the way SAM CLI would run it
 
 cleanup() {
   [ -n "${bg:-}" ] && kill "$bg" 2>/dev/null
-  if [ -n "$id" ]; then "$lbx" --region "$region" terminate "$id" >/dev/null 2>&1 || true; fi
+  if [ -n "$id" ]; then timeout -k 5 120 "$lbx" --region "$region" terminate "$id" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
 
-account=$(aws sts get-caller-identity --query Account --output text)
+# The AWS CLI gets a connect and a read limit per call, and 60 s overall, so a hang ends the call.
+awsb() { timeout -k 5 60 aws --cli-connect-timeout 10 --cli-read-timeout 30 "$@"; }
+
+account=$(awsb sts get-caller-identity --query Account --output text)
 mkdir -p "$work/app/sandbox"
 cat >"$work/app/template.yaml" <<EOF
 AWSTemplateFormatVersion: "2010-09-09"
@@ -73,7 +76,7 @@ check "run exits 0" test "$status" = 0
 id=$(sed -n 's/.*"microvmId":"\([^"]*\)".*/\1/p' "$work/run.out" | head -1)
 check "run emits a ready event for the template's image" sh -c "grep -q '\"event\":\"ready\"' '$work/run.out' && grep -q '\"logicalId\":\"Sandbox\"' '$work/run.out'"
 [ -n "$id" ] || { echo "no VM id; stopping"; exit 1; }
-policy=$(aws lambda-microvms get-microvm --region "$region" --microvm-identifier "$id" \
+policy=$(awsb lambda-microvms get-microvm --region "$region" --microvm-identifier "$id" \
   --query '[idlePolicy.maxIdleDurationSeconds, maximumDurationInSeconds]' --output text)
 check "samconfig set idle 120 s and max 900 s on the VM" test "$(echo $policy)" = "120 900"
 
@@ -94,7 +97,7 @@ status=$?
 bg=""
 check "SIGTERM ends lbx exec with 143" test "$status" = 143
 check "and within 15 s" test $(($(date +%s) - started)) -le 15
-left=$("$lbx" --region "$region" exec "$id" -- /bin/sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <$p/cmdline 2>/dev/null; echo; done' | grep -c '^sleep 300')
+left=$(timeout -k 5 120 "$lbx" --region "$region" exec "$id" -- /bin/sh -c 'for p in /proc/[0-9]*; do tr "\0" " " <$p/cmdline 2>/dev/null; echo; done' | grep -c '^sleep 300')
 check "the sleep is no longer running in the VM" test "$left" = 0
 
 # 4. A failure in json mode is an error event on stdout.

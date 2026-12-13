@@ -10,8 +10,16 @@
 set -uo pipefail
 
 image=${1:?usage: cli-e2e.sh <image-name> [lbx-binary]}
-lbx=${2:-target/release/lbx}
+real_lbx=${2:-target/release/lbx}
 work=$(mktemp -d)
+# Every lbx call is bounded, so a hang ends that call (exit 124) instead of the whole job. The
+# slowest call is the 30 s exec across a suspend and resume; 300 s is generous for all of them.
+lbx=$work/lbx
+printf '#!/bin/sh\nexec timeout -k 5 300 "%s" "$@"\n' "$(cd "$(dirname "$real_lbx")" && pwd)/$(basename "$real_lbx")" >"$lbx"
+chmod +x "$lbx"
+# The AWS CLI gets the same: a connect and a read limit per call, and 60 s overall.
+awsb() { timeout -k 5 60 aws --cli-connect-timeout 10 --cli-read-timeout 30 "$@"; }
+step() { echo "STEP  $*"; }
 failures=0
 id=""
 
@@ -30,6 +38,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
+step "run $image"
 started=$(date +%s)
 id=$("$lbx" run "$image" 2>"$work/run.err")
 echo "run: ${id:-none} in $(($(date +%s) - started)) s ($(tail -1 "$work/run.err"))"
@@ -51,6 +60,7 @@ check "exec -e sets the environment" test "$out" = hello
 "$lbx" exec "$id" --timeout 1 -- sleep 30
 check "exec --timeout exits 124" test $? = 124
 
+step "cp"
 mkdir -p "$work/tree/src/deep"
 echo readme >"$work/tree/README"
 head -c 1048576 /dev/urandom >"$work/tree/src/deep/blob.bin"
@@ -63,6 +73,7 @@ check "the tree is in the VM" test "$out" = "$(printf 'src/deep/blob.bin\n104857
 check "cp downloads it identically" diff -r "$work/tree" "$work/back"
 echo "cp: $(tail -1 "$work/cp-up.err") / $(tail -1 "$work/cp-down.err")"
 
+step "port-forward"
 "$lbx" port-forward "$id" 0:9101 2>"$work/pf.err" &
 pf_pid=$!
 for _ in $(seq 1 50); do grep -q Forwarding "$work/pf.err" && break; sleep 0.2; done
@@ -73,6 +84,7 @@ check "port-forward reaches the app in the VM" test "$out" = ok
 kill "$pf_pid" 2>/dev/null
 pf_pid=""
 
+step "exec across suspend and resume"
 # An exec that outlives a suspend and resume: its output arrives complete.
 "$lbx" exec "$id" -- /bin/sh -c 'i=1; while [ $i -le 30 ]; do echo $i; i=$((i+1)); sleep 1; done' >"$work/long.out" 2>"$work/long.err" &
 exec_pid=$!
@@ -85,6 +97,7 @@ check "a long exec survives suspend and resume" test "$status" = 0
 check "its output is complete and in order" test "$(tr '\n' ' ' <"$work/long.out")" = "$(seq 1 30 | tr '\n' ' ')"
 echo "long exec: $(cat "$work/long.err")"
 
+step "peer check as nobody"
 # The daemon serves no unprivileged process in the guest. A second probe runs as nobody on
 # 9200 and calls the daemon from inside; the app (root, on 9101) makes the same call.
 "$lbx" exec "$id" --user nobody -- /usr/local/bin/lambox-probe --port 9200 >/dev/null 2>&1 &
@@ -111,22 +124,26 @@ pf2_pid=""
 kill "$exec_pid" 2>/dev/null
 exec_pid=""
 
+step "terminate"
 "$lbx" terminate "$id"
 check "terminate ends the VM" sh -c "sleep 3; '$lbx' get '$id' | grep -Eq 'TERMINAT'"
 id=""
 
 # A VM started without lbx (the AWS CLI, no run hook payload) is just as usable.
+step "start a VM with the AWS CLI"
 region=${AWS_REGION:-us-west-2}
-account=$(aws sts get-caller-identity --query Account --output text)
-other=$(aws lambda-microvms run-microvm --region "$region" \
+account=$(awsb sts get-caller-identity --query Account --output text)
+other=$(awsb lambda-microvms run-microvm --region "$region" \
   --image-identifier "arn:aws:lambda:$region:$account:microvm-image:$image" \
   --ingress-network-connectors "arn:aws:lambda:$region:aws:network-connector:aws-network-connector:HTTP_INGRESS" \
   --maximum-duration-in-seconds 600 --query microvmId --output text)
 id=$other
 # RUNNING is the platform's state; lambox-init may still be starting, so wait for its health.
 for _ in $(seq 1 90); do "$lbx" health "$id" >/dev/null 2>&1 && break; sleep 1; done
+step "exec on the VM the AWS CLI started"
 out=$("$lbx" exec "$id" -- echo started-elsewhere 2>&1)
 check "lbx exec works on a VM the AWS CLI started" test "$out" = started-elsewhere
+step "terminate the second VM"
 "$lbx" terminate "$id"
 id=""
 echo "failures: $failures"

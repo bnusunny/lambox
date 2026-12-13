@@ -535,7 +535,10 @@ impl Microvms {
         mut seen: impl FnMut(&ImageInfo, &[BuildInfo]),
     ) -> Result<ImageInfo> {
         let deadline = Instant::now() + timeout;
-        let mut last: Option<(String, Vec<(String, String)>)> = None;
+        // The platform marks the image failed before it has written each build's reason, so a
+        // failed image is read again for a few polls until every failed build says why.
+        let mut reasons_until: Option<Instant> = None;
+        let mut last: Option<String> = None;
         loop {
             let info = self.get_image(image).await?;
             // The version being built: the newest that is not done, else the newest.
@@ -546,21 +549,29 @@ impl Microvms {
                     .unwrap_or_default(),
                 None => Vec::new(),
             };
-            let now = (
-                info.state.clone(),
+            let now = format!(
+                "{} {:?}",
+                info.state,
                 builds
                     .iter()
-                    .map(|b| (b.chipset.clone(), b.state.clone()))
-                    .collect::<Vec<_>>(),
+                    .map(|b| (&b.chipset, &b.state, &b.reason))
+                    .collect::<Vec<_>>()
             );
             if last.as_ref() != Some(&now) {
                 seen(&info, &builds);
                 last = Some(now);
             }
             if settled(&info.state) {
-                return Ok(info);
-            }
-            if Instant::now() >= deadline {
+                let missing = failed(&info.state)
+                    && (!builds.iter().any(|b| b.state == "FAILED")
+                        || builds
+                            .iter()
+                            .any(|b| b.state == "FAILED" && b.reason.is_none()));
+                let until = *reasons_until.get_or_insert(Instant::now() + every * 6);
+                if !missing || Instant::now() >= until {
+                    return Ok(info);
+                }
+            } else if Instant::now() >= deadline {
                 return Err(Error::Invalid(format!(
                     "{} is still {} after {} s",
                     info.name,
