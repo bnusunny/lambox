@@ -20,10 +20,6 @@ pub const PROTO_VERSION: u32 = 1;
 /// Request header that carries the protocol major version.
 pub const PROTO_HEADER: &str = "X-Lambox-Proto";
 
-/// Prefix of the WebSocket subprotocol that carries the daemon bearer credential when the
-/// ingress proxy does not forward an `Authorization` header on an upgrade (open item T1).
-pub const WS_AUTH_SUBPROTOCOL_PREFIX: &str = "lambox.token.";
-
 /// The daemon's lifecycle as reported by `GET /v1/health`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]

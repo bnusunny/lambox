@@ -13,7 +13,7 @@ The installer:
 
 | Variable | Effect |
 |---|---|
-| `LAMBOX_VERSION=v0.0.1` | Install that release instead of the latest. |
+| `LAMBOX_VERSION=v0.1.0` | Install that release instead of the latest. |
 | `LAMBOX_INSTALL_DIR=DIR` | Install into `DIR`. |
 
 Check the install:
@@ -38,7 +38,7 @@ A release also carries `lambox-init-aarch64-unknown-linux-musl.tar.gz`, the gues
 
 ```sh
 git clone https://github.com/bnusunny/lambox
-cd lbx
+cd lambox
 cargo install --path crates/lbx --locked
 ```
 

@@ -187,7 +187,7 @@ enum Command {
 
 #[derive(Debug, Subcommand)]
 enum AgentCommand {
-    /// Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the
+    /// Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the
     /// repository cloned when --repo is given), stream what it does, then push its branch or
     /// save its changes as a patch, and terminate the VM.
     Run(Box<agent::AgentRunArgs>),
@@ -636,6 +636,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             }
             return Ok(if outcome.ok { 0 } else { 1 });
         }
+        Command::Image(image::ImageCommand::Init { dir }) => image::write_starter(&dir)?,
         Command::Image(cmd) => return image::dispatch(&control(s).await?, cmd, s.json).await,
         Command::Ssh {
             id,

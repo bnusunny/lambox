@@ -6,6 +6,7 @@
 
 - [Install](install.md)
 - [Quickstart](quickstart.md)
+- [Upgrading from 0.0.1](upgrading.md)
 
 # Guides
 

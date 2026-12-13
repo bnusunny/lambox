@@ -21,7 +21,7 @@ When SAM CLI launches lbx as a plugin it sets `SAM_CONTEXT_FILE`, `SAM_OUTPUT_MO
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `LAMBOX_VERSION` | the latest release | The release to install, for example `v0.0.1`. |
+| `LAMBOX_VERSION` | the latest release | The release to install, for example `v0.1.0`. |
 | `LAMBOX_INSTALL_DIR` | `~/.local/bin` | Where to install `lbx`. |
 | `LAMBOX_BASE_URL` | the GitHub release | Where to download from, for a mirror or a local test. |
 

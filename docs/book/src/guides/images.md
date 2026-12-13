@@ -25,13 +25,13 @@ Building again with the same `--name` makes a new version. Versions are named `1
 
 The image must run `lambox-init` as its entrypoint. There are two ways:
 
-- **From the base image.** `FROM ghcr.io/bnusunny/lambox-base:<version>` and build with `--no-lambox-init`. See [The base image](base-image.md).
+- **From the base image.** `FROM ghcr.io/bnusunny/lambox-base:<version>` and build as usual: lbx knows the base image has the daemon, so it needs no `--lambox-init` and prints no warning. See [The base image](base-image.md).
 - **Copied in by lbx.** The Dockerfile from `lbx image init` has `COPY lambox-init /usr/local/bin/lambox-init`. `lbx image build` puts the binary into the build context from `--lambox-init PATH` or `LAMBOX_INIT_BIN`. Download it from a release (`lambox-init-aarch64-unknown-linux-musl.tar.gz`). lbx checks that it is a static aarch64 build, because anything else cannot run in the guest.
 
 ## What `build` does
 
 1. Reads the directory, honouring `.dockerignore`. Symbolic links are refused, and the context may be at most 512 MiB.
-2. Adds `lambox-init`, unless `--no-lambox-init`.
+2. Adds `lambox-init`, unless `--no-lambox-init` or the Dockerfile is `FROM lambox-base`.
 3. Zips it the same way every time and uploads it to `s3://BUCKET/PREFIX/NAME/<sha256>.zip`. An identical upload is skipped.
 4. Creates the image, or a new version of it, with `lambox-init`'s lifecycle hooks on port 9100.
 5. Waits for both Graviton builds. On a failure it prints each build's reason and the end of the build log.

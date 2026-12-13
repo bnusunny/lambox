@@ -9,7 +9,7 @@ RUN dnf install -y git python3 && dnf clean all
 CMD ["/app/server"]
 ```
 
-Build with `lbx image build ... --no-lambox-init`, since the image already has the daemon.
+Build it with `lbx image build`. lbx sees the `FROM lambox-base` line and does not add the daemon, which the image already has.
 
 ## Tags
 
@@ -17,7 +17,7 @@ Each release pushes:
 
 | Tag | Points at |
 |---|---|
-| `0.0.1` | That release. Never moves. |
+| `0.1.0` | That release. Never moves. |
 | `0.0` | The newest `0.0.x`. |
 | `0` | The newest `0.x`. |
 | `latest` | The newest release. |

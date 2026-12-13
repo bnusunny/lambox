@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "lambox"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-config",
  "aws-sdk-cloudwatchlogs",
@@ -1776,14 +1776,14 @@ dependencies = [
 
 [[package]]
 name = "lambox-bpf"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "lambox-init"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aws-config",
  "aws-sdk-lambda",
@@ -1804,7 +1804,7 @@ dependencies = [
 
 [[package]]
 name = "lambox-plugin"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -1813,7 +1813,7 @@ dependencies = [
 
 [[package]]
 name = "lambox-probe"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "lambox-proto"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "schemars",
  "serde",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "lambox-testkit"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "jsonschema",
  "lambox-proto",
@@ -1845,7 +1845,7 @@ dependencies = [
 
 [[package]]
 name = "lbx"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "axum",
  "bytes",
@@ -3479,7 +3479,7 @@ checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "lambox-proto",
  "schemars",
