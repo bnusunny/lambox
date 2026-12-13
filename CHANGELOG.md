@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.0.2](https://github.com/bnusunny/lmv/compare/v0.0.1...v0.0.2) - 2026-12-13
+
+### Added
+
+- start and stream an exec over one WebSocket
+- *(cli)* lmv run --execution-role
+
+### Fixed
+
+- *(cli)* report a failed start, not the stdin send it broke
+- refuse an inactive image version before RunMicrovm, and report the execution role
+- *(sdk)* retry the endpoint's rate limit and stalled attempts
+
+### Other
+
+- add an mdBook documentation site published to GitHub Pages
+
 ## [0.0.1](https://github.com/bnusunny/lmv/releases/tag/v0.0.1) - 2026-12-12
 
 ### Added

@@ -1752,7 +1752,7 @@ dependencies = [
 
 [[package]]
 name = "lambda-microvm"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "aws-config",
  "aws-sdk-cloudwatchlogs",
@@ -1776,7 +1776,7 @@ dependencies = [
 
 [[package]]
 name = "lambda-microvm-proto"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "schemars",
  "serde",
@@ -1803,7 +1803,7 @@ checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
 name = "lmv"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "bytes",
  "clap",
@@ -1821,14 +1821,14 @@ dependencies = [
 
 [[package]]
 name = "lmv-bpf"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "lmv-init"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "aws-config",
  "aws-sdk-lambda",
@@ -1849,7 +1849,7 @@ dependencies = [
 
 [[package]]
 name = "lmv-plugin"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "jsonschema",
  "serde",
@@ -1858,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "lmv-probe"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "axum",
  "clap",
@@ -1871,7 +1871,7 @@ dependencies = [
 
 [[package]]
 name = "lmv-testkit"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "jsonschema",
  "lambda-microvm-proto",
@@ -3478,7 +3478,7 @@ checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "lambda-microvm-proto",
  "schemars",
