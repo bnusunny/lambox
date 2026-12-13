@@ -6,6 +6,66 @@ use lambox_proto::{ApiError, ErrorCode};
 
 use crate::ProtoMismatch;
 
+/// What an AWS control-plane failure was, from the service's error code or the way the call
+/// failed. `lbx` turns it into an exit code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AwsKind {
+    /// No credentials were found at all.
+    NoCredentials,
+    /// Credentials were found but are expired, invalid or could not be loaded.
+    BadCredentials,
+    /// The caller is not allowed to do this.
+    AccessDenied,
+    /// The service is limiting the request rate.
+    Throttled,
+    /// The named resource does not exist.
+    NotFound,
+    /// The service failed (HTTP 5xx).
+    Platform,
+    /// Anything else, for example a rejected parameter.
+    Other,
+}
+
+impl AwsKind {
+    /// The kind for an AWS error code, as `ErrorMetadata::code` reports it.
+    pub fn from_code(code: &str) -> Self {
+        match code {
+            "AccessDeniedException" | "AccessDenied" | "UnauthorizedOperation" => {
+                Self::AccessDenied
+            }
+            "ExpiredTokenException"
+            | "ExpiredToken"
+            | "UnrecognizedClientException"
+            | "InvalidClientTokenId"
+            | "InvalidSignatureException"
+            | "SignatureDoesNotMatch"
+            | "IncompleteSignature"
+            | "MissingAuthenticationToken"
+            | "InvalidAccessKeyId"
+            | "InvalidToken" => Self::BadCredentials,
+            "ThrottlingException"
+            | "Throttling"
+            | "ThrottledException"
+            | "TooManyRequestsException"
+            | "RequestLimitExceeded"
+            | "SlowDown"
+            | "RequestThrottled" => Self::Throttled,
+            "ResourceNotFoundException"
+            | "NotFoundException"
+            | "NoSuchKey"
+            | "NoSuchBucket"
+            | "NoSuchEntity" => Self::NotFound,
+            "InternalServerException"
+            | "InternalFailure"
+            | "InternalError"
+            | "ServiceException"
+            | "ServiceUnavailable"
+            | "ServiceUnavailableException" => Self::Platform,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// The daemon answered with its error body.
@@ -20,12 +80,21 @@ pub enum Error {
     },
     /// The request did not complete: connection, TLS, timeout.
     Transport(String),
-    /// The AWS control plane refused or failed.
-    Aws(String),
+    /// The AWS control plane refused or failed. `message` is the service's `Code: message`.
+    Aws {
+        kind: AwsKind,
+        message: String,
+    },
     Proto(ProtoMismatch),
     Io(std::io::Error),
     /// The VM, its token or a response was not what this client needs.
     Invalid(String),
+    /// The caller's arguments or settings are wrong.
+    Usage(String),
+    /// A named image, version or VM does not exist.
+    NotFound(String),
+    /// A wait ran out of time.
+    Timeout(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -39,6 +108,8 @@ impl Error {
             // when the VM's endpoint is over its request rate (PLATFORM-FINDINGS.md).
             Error::Http { status, .. } => matches!(status, 429 | 502..=504),
             Error::Transport(_) => true,
+            // The AWS SDK has already retried these; the service may still recover.
+            Error::Aws { kind, .. } => matches!(kind, AwsKind::Throttled | AwsKind::Platform),
             _ => false,
         }
     }
@@ -66,10 +137,12 @@ impl fmt::Display for Error {
                 write!(f, "HTTP {status}: {body}")
             }
             Error::Transport(m) => write!(f, "connection failed: {m}"),
-            Error::Aws(m) => write!(f, "{m}"),
+            Error::Aws { message, .. } => write!(f, "{message}"),
             Error::Proto(e) => write!(f, "{e}"),
             Error::Io(e) => write!(f, "{e}"),
-            Error::Invalid(m) => write!(f, "{m}"),
+            Error::Invalid(m) | Error::Usage(m) | Error::NotFound(m) | Error::Timeout(m) => {
+                write!(f, "{m}")
+            }
         }
     }
 }
@@ -113,19 +186,62 @@ impl From<tokio_tungstenite::tungstenite::Error> for Error {
 pub(crate) fn aws<E, R>(e: aws_sdk_lambdamicrovms::error::SdkError<E, R>) -> Error
 where
     E: std::error::Error + aws_sdk_lambdamicrovms::error::ProvideErrorMetadata + 'static,
-    R: fmt::Debug,
+    R: fmt::Debug + 'static,
 {
+    use aws_sdk_lambdamicrovms::error::SdkError;
     match &e {
-        aws_sdk_lambdamicrovms::error::SdkError::ServiceError(service) => {
+        SdkError::ServiceError(service) => {
             let err = service.err();
-            Error::Aws(format!(
-                "{}: {}",
-                err.code().unwrap_or("error"),
-                err.message().unwrap_or("no message")
-            ))
+            let code = err.code().unwrap_or("error");
+            Error::Aws {
+                kind: AwsKind::from_code(code),
+                message: format!("{code}: {}", err.message().unwrap_or("no message")),
+            }
         }
-        _ => Error::Aws(aws_sdk_lambdamicrovms::error::DisplayErrorContext(&e).to_string()),
+        SdkError::TimeoutError(_) => {
+            Error::Transport(aws_sdk_lambdamicrovms::error::DisplayErrorContext(&e).to_string())
+        }
+        SdkError::DispatchFailure(failure) if failure.is_io() || failure.is_timeout() => {
+            Error::Transport(aws_sdk_lambdamicrovms::error::DisplayErrorContext(&e).to_string())
+        }
+        _ => match credentials_failure(&e) {
+            Some(failure) => failure,
+            None => Error::Aws {
+                kind: AwsKind::Other,
+                message: aws_sdk_lambdamicrovms::error::DisplayErrorContext(&e).to_string(),
+            },
+        },
     }
+}
+
+/// `Some` when a credentials provider failure sits anywhere in the error's source chain.
+/// The SDK's own text is a dump of every provider tried, so the message is short and the first
+/// line of the provider's answer.
+fn credentials_failure(e: &(dyn std::error::Error + 'static)) -> Option<Error> {
+    use aws_credential_types::provider::error::CredentialsError;
+    let mut cur = Some(e);
+    while let Some(err) = cur {
+        if let Some(c) = err.downcast_ref::<CredentialsError>() {
+            let first = c.to_string();
+            let first = first
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches(':');
+            return Some(match c {
+                CredentialsError::CredentialsNotLoaded(_) => Error::Aws {
+                    kind: AwsKind::NoCredentials,
+                    message: "no AWS credentials found".into(),
+                },
+                _ => Error::Aws {
+                    kind: AwsKind::BadCredentials,
+                    message: format!("AWS credentials could not be used: {first}"),
+                },
+            });
+        }
+        cur = err.source();
+    }
+    None
 }
 
 #[cfg(test)]
@@ -159,7 +275,14 @@ mod tests {
             Error::Transport("reset".into()).to_string(),
             "connection failed: reset"
         );
-        assert_eq!(Error::Aws("Denied: no".into()).to_string(), "Denied: no");
+        assert_eq!(
+            Error::Aws {
+                kind: AwsKind::Other,
+                message: "Denied: no".into()
+            }
+            .to_string(),
+            "Denied: no"
+        );
         assert_eq!(Error::Invalid("bad".into()).to_string(), "bad");
         let io: Error = std::io::Error::other("disk").into();
         assert_eq!(io.to_string(), "disk");
@@ -195,7 +318,16 @@ mod tests {
             );
         }
         assert!(Error::Transport(String::new()).retryable());
-        for e in [Error::Aws(String::new()), Error::Invalid(String::new())] {
+        for e in [
+            Error::Aws {
+                kind: AwsKind::AccessDenied,
+                message: String::new(),
+            },
+            Error::Invalid(String::new()),
+            Error::Usage(String::new()),
+            Error::NotFound(String::new()),
+            Error::Timeout(String::new()),
+        ] {
             assert!(!e.retryable());
         }
     }
@@ -240,7 +372,7 @@ mod tests {
         let e: SdkError<GetMicrovmError, ()> = SdkError::construction_failure("no identifier");
         let e = aws(e);
         assert!(
-            matches!(&e, Error::Aws(m) if m.contains("no identifier")),
+            matches!(&e, Error::Aws { kind: AwsKind::Other, message } if message.contains("no identifier")),
             "{e}"
         );
     }

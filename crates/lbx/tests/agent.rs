@@ -617,7 +617,7 @@ async fn kiro_needs_its_api_key_and_gets_it_only_in_the_agents_environment() {
         "kiro",
     ];
     let out = lbx(&cp, &args).run().await;
-    assert_eq!(out.code, 1);
+    assert_eq!(out.code, 2, "a usage error");
     assert!(
         out.stderr.contains("--agent kiro needs KIRO_API_KEY"),
         "{}",
@@ -671,7 +671,9 @@ async fn the_arguments_are_checked_before_a_vm_starts() {
     ];
     for (args, want) in cases {
         let out = lbx(&cp, &args).run().await;
-        assert_eq!(out.code, 1, "{args:?}");
+        // A file that cannot be read is an I/O failure; the rest are usage errors.
+        let status = if want == "No such file" { 1 } else { 2 };
+        assert_eq!(out.code, status, "{args:?}");
         assert!(out.stderr.contains(want), "{want}: {}", out.stderr);
     }
     assert!(!cp.requests().iter().any(|r| r.method == "POST"));
@@ -884,7 +886,7 @@ async fn a_batch_with_a_failing_task_exits_1_and_checks_everything_first() {
     ] {
         std::fs::write(&tasks, text).unwrap();
         let out = lbx(&cp, &base).run().await;
-        assert_eq!(out.code, 1, "{text}");
+        assert_eq!(out.code, 2, "{text}");
         assert!(out.stderr.contains(want), "{want}: {}", out.stderr);
     }
 }

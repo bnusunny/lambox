@@ -158,7 +158,7 @@ async fn run_takes_its_settings_from_a_plugin_context() {
 
     std::fs::write(&ctx, "{\"schema\": 2}").unwrap();
     let out = lbx(&cp, &["--context", &ctx_arg, "list"]).run().await;
-    assert_eq!(out.code, 1);
+    assert_eq!(out.code, 2);
     assert!(out.stderr.contains("schema 1"), "{}", out.stderr);
     std::fs::write(
         &ctx,
@@ -255,7 +255,7 @@ async fn exec_refuses_a_malformed_environment_pair() {
     let out = lbx(&cp, &["exec", "m-1", "-e", "NOEQUALS", "--", "true"])
         .run()
         .await;
-    assert_eq!(out.code, 1);
+    assert_eq!(out.code, 2);
     assert!(out.stderr.contains("is not KEY=VALUE"), "{}", out.stderr);
 }
 

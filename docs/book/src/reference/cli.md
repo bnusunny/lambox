@@ -29,10 +29,25 @@ Commands:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
   -V, --version            Print version
+
+Exit codes:
+  0  success
+  1  failure with no more specific code
+  2  usage: the command line or a setting is wrong
+  3  AWS credentials missing, expired or invalid
+  4  access denied
+  5  throttled: wait and run it again
+  6  not found: the VM, image, version or path does not exist
+  7  timed out waiting for a state
+  8  the platform or the VM's daemon failed or could not be reached
+
+`exec` and `agent run` exit with the remote command's own status when it ran
+(124 for --timeout), so a status above can also be the command's. With --json an
+`lbx` failure is one JSON object on stderr: code, message, retryable, hint.
 ```
 
 ### `lbx run`
@@ -50,7 +65,7 @@ Options:
       --region <REGION>                AWS region. Defaults to the AWS configuration
       --idle-timeout <IDLE_TIMEOUT>    Seconds without outside traffic before the VM suspends [default: 900]
       --profile <PROFILE>              AWS profile
-      --json                           Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json                           Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --suspended-for <SUSPENDED_FOR>  Seconds a suspended VM is kept before it ends [default: 300]
       --context <FILE>                 A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --no-auto-resume                 Do not resume a suspended VM when a request arrives
@@ -72,7 +87,7 @@ Usage: lbx list [OPTIONS]
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -90,7 +105,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -108,7 +123,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -127,7 +142,7 @@ Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --wait               
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -146,7 +161,7 @@ Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --wait               
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -164,7 +179,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -186,7 +201,7 @@ Options:
       --cwd <CWD>          
       --profile <PROFILE>  AWS profile
   -e, --env <KEY=VALUE>    KEY=VALUE, added to an otherwise empty environment. Repeatable
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --inherit-env        Start from the image's environment instead of an empty one
   -u, --user <USER>        
@@ -209,7 +224,7 @@ Options:
   -p, --parents            Create missing parent directories of a file's destination in the VM
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -228,7 +243,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -247,7 +262,7 @@ Commands:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -284,7 +299,7 @@ Options:
           The task: the prompt the agent gets
 
       --json
-          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
 
       --task-file <FILE>
           Read the task from a file
@@ -390,7 +405,7 @@ Commands:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -408,7 +423,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -429,7 +444,7 @@ Options:
       --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LAMBOX_BUILD_ROLE=]
       --profile <PROFILE>             AWS profile
       --bucket <BUCKET>               The S3 bucket the build context goes to [env: LAMBOX_IMAGE_BUCKET=]
-      --json                          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json                          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --prefix <PREFIX>               The key prefix in the bucket [default: lambox-images]
       --arch <ARCH>                   The CPU architecture to build the image for. --lambox-init must be a static build for it [default: arm64] [possible values: arm64, x86_64]
@@ -459,7 +474,7 @@ Options:
       --managed            
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -477,7 +492,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -495,7 +510,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -516,7 +531,7 @@ Options:
       --lines <LINES>      Lines at most [default: 200]
       --profile <PROFILE>  AWS profile
       --follow             Keep printing new lines until interrupted
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -535,7 +550,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -554,7 +569,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -574,7 +589,7 @@ Options:
       --version <VERSION>  
       --profile <PROFILE>  AWS profile
       --yes                Do not ask first
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
@@ -596,7 +611,7 @@ Options:
       --port <PORT>        The guest port sshd listens on, on 127.0.0.1 [default: 2222]
       --profile <PROFILE>  AWS profile
       --config             Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH) instead of connecting. Its key, in ~/.lambox/ssh/ID/, stays authorized until --revoke
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --revoke             Remove the --config key from the VM and delete it here
   -h, --help               Print help
@@ -612,7 +627,7 @@ Usage: lbx plugin-manifest [OPTIONS]
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```

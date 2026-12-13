@@ -787,46 +787,46 @@ fn check_with(a: &AgentRunArgs, kiro_env: Option<String>) -> Result<(String, Opt
     let task = match (&a.task, &a.task_file) {
         (Some(t), _) => t.clone(),
         (None, Some(f)) => std::fs::read_to_string(f)?,
-        (None, None) => return Err(Error::Invalid("give --task or --task-file".into())),
+        (None, None) => return Err(Error::Usage("give --task or --task-file".into())),
     };
     if task.trim().is_empty() {
-        return Err(Error::Invalid("the task is empty".into()));
+        return Err(Error::Usage("the task is empty".into()));
     }
     if let Some(repo) = &a.repo {
         if !valid_repo(repo) {
-            return Err(Error::Invalid(format!("--repo {repo:?} is not OWNER/NAME")));
+            return Err(Error::Usage(format!("--repo {repo:?} is not OWNER/NAME")));
         }
         if a.git_vendor.is_none() {
-            return Err(Error::Invalid(
+            return Err(Error::Usage(
                 "--repo needs --git-vendor (or LAMBOX_GIT_VENDOR)".into(),
             ));
         }
     } else if a.push || a.pr || a.branch.is_some() || a.patch.is_some() {
-        return Err(Error::Invalid(
+        return Err(Error::Usage(
             "--push, --pr, --branch and --patch need --repo".into(),
         ));
     }
     if let Some(b) = &a.branch
         && !valid_branch(b)
     {
-        return Err(Error::Invalid(format!(
+        return Err(Error::Usage(format!(
             "--branch {b:?} is not a branch name lbx accepts"
         )));
     }
     if let Some(m) = &a.model
         && !valid_model(m)
     {
-        return Err(Error::Invalid(format!("--model {m:?} is not a model id")));
+        return Err(Error::Usage(format!("--model {m:?} is not a model id")));
     }
     if a.agent.uses_bedrock() && a.session_role.is_none() {
-        return Err(Error::Invalid(format!(
+        return Err(Error::Usage(format!(
             "--agent {} uses Bedrock: give --session-role (or LAMBOX_SESSION_ROLE)",
             a.agent.program()
         )));
     }
     let kiro_key = match a.agent {
         AgentKind::Kiro => Some(kiro_env.filter(|k| !k.trim().is_empty()).ok_or_else(|| {
-            Error::Invalid(
+            Error::Usage(
                 "--agent kiro needs KIRO_API_KEY in this environment (a Kiro API key, paid plans)"
                     .into(),
             )
@@ -1108,9 +1108,7 @@ fn valid_name(name: &str) -> bool {
 pub fn parse_tasks(text: &str) -> Result<Vec<TaskSpec>> {
     let mut tasks: Vec<TaskSpec> = if text.trim_start().starts_with('[') {
         serde_json::from_str::<Vec<TaskEntry>>(text)
-            .map_err(|e| {
-                Error::Invalid(format!("the task file is not a JSON array of tasks: {e}"))
-            })?
+            .map_err(|e| Error::Usage(format!("the task file is not a JSON array of tasks: {e}")))?
             .into_iter()
             .map(|e| match e {
                 TaskEntry::Text(task) => TaskSpec {
@@ -1137,7 +1135,7 @@ pub fn parse_tasks(text: &str) -> Result<Vec<TaskSpec>> {
             .collect()
     };
     if tasks.is_empty() {
-        return Err(Error::Invalid("the task file has no tasks".into()));
+        return Err(Error::Usage("the task file has no tasks".into()));
     }
     let mut seen = std::collections::BTreeSet::new();
     for (i, t) in tasks.iter_mut().enumerate() {
@@ -1145,13 +1143,13 @@ pub fn parse_tasks(text: &str) -> Result<Vec<TaskSpec>> {
             t.name = format!("t{}", i + 1);
         }
         if !valid_name(&t.name) {
-            return Err(Error::Invalid(format!(
+            return Err(Error::Usage(format!(
                 "task name {:?}: 1 to 32 of A-Z, a-z, 0-9, '-' or '_'",
                 t.name
             )));
         }
         if !seen.insert(t.name.clone()) {
-            return Err(Error::Invalid(format!(
+            return Err(Error::Usage(format!(
                 "task name {:?} is used twice",
                 t.name
             )));
@@ -1194,21 +1192,21 @@ pub async fn run_batch(
     let path = shared
         .tasks
         .clone()
-        .ok_or_else(|| Error::Invalid("no --tasks".into()))?;
+        .ok_or_else(|| Error::Usage("no --tasks".into()))?;
     let tasks = parse_tasks(&std::fs::read_to_string(&path)?)?;
     let runs: Vec<(String, AgentRunArgs)> = tasks
         .iter()
         .map(|t| (t.name.clone(), task_args(&shared, t)))
         .collect();
     for (name, a) in &runs {
-        check(a).map_err(|e| Error::Invalid(format!("task {name}: {e}")))?;
+        check(a).map_err(|e| Error::Usage(format!("task {name}: {e}")))?;
     }
     let mut branches = std::collections::BTreeSet::new();
     for (name, a) in &runs {
         if let Some(b) = &a.branch
             && !branches.insert(b.clone())
         {
-            return Err(Error::Invalid(format!(
+            return Err(Error::Usage(format!(
                 "task {name}: branch {b} is used by another task"
             )));
         }

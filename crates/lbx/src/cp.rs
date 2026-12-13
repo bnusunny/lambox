@@ -116,9 +116,42 @@ fn counted_body(rx: mpsc::Receiver<io::Result<Bytes>>, progress: Progress) -> re
 
 // ------------------------------------------------------------------------- upload
 
-pub async fn upload(daemon: &Daemon, local: &Path, remote: &str, parents: bool) -> Result<()> {
-    let meta = std::fs::metadata(local)
-        .map_err(|e| Error::Invalid(format!("{}: {e}", local.display())))?;
+/// What a finished copy moved, for `--json`.
+#[derive(Debug, PartialEq)]
+pub struct Copied {
+    pub direction: &'static str,
+    pub source: String,
+    /// The path the data landed at, on the receiving side.
+    pub target: String,
+    pub bytes: u64,
+    pub seconds: f64,
+    /// Archive members written, for a directory upload.
+    pub members: Option<u64>,
+}
+
+impl Copied {
+    pub fn json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "event": "copied",
+            "direction": self.direction,
+            "source": self.source,
+            "target": self.target,
+            "bytes": self.bytes,
+            "seconds": self.seconds,
+            "members": self.members,
+        })
+    }
+}
+
+pub async fn upload(daemon: &Daemon, local: &Path, remote: &str, parents: bool) -> Result<Copied> {
+    let meta = std::fs::metadata(local).map_err(|e| {
+        let message = format!("{}: {e}", local.display());
+        if e.kind() == io::ErrorKind::NotFound {
+            Error::NotFound(message)
+        } else {
+            Error::Invalid(message)
+        }
+    })?;
     let local_name = local
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -132,6 +165,7 @@ pub async fn upload(daemon: &Daemon, local: &Path, remote: &str, parents: bool) 
     };
 
     let progress = Progress::start(format!("{} -> {target}", local.display()));
+    let mut members = None;
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(8);
     let body = counted_body(rx, progress.clone());
     if meta.is_dir() {
@@ -156,7 +190,7 @@ pub async fn upload(daemon: &Daemon, local: &Path, remote: &str, parents: bool) 
         let produced = producer.await.map_err(|e| Error::Invalid(e.to_string()))?;
         produced.map_err(|e| Error::Invalid(format!("reading {}: {e}", local.display())))?;
         let result = outcome?;
-        progress.finish();
+        members = Some(result.members as u64);
         eprintln!("{} members into {target}", result.members);
     } else {
         let source = local.to_path_buf();
@@ -185,17 +219,24 @@ pub async fn upload(daemon: &Daemon, local: &Path, remote: &str, parents: bool) 
             .map_err(|e| Error::Invalid(e.to_string()))?
             .map_err(|e| Error::Invalid(format!("reading {}: {e}", local.display())))?;
         outcome?;
-        progress.finish();
     }
-    Ok(())
+    let (bytes, seconds) = progress.finish();
+    Ok(Copied {
+        direction: "upload",
+        source: local.display().to_string(),
+        target,
+        bytes,
+        seconds,
+        members,
+    })
 }
 
 // ----------------------------------------------------------------------- download
 
-pub async fn download(daemon: &Daemon, remote: &str, local: &Path) -> Result<()> {
+pub async fn download(daemon: &Daemon, remote: &str, local: &Path) -> Result<Copied> {
     let stat = daemon.stat(remote).await?;
     if !stat.exists {
-        return Err(Error::Invalid(format!(
+        return Err(Error::NotFound(format!(
             "{remote}: no such file or directory in the VM"
         )));
     }
@@ -273,8 +314,15 @@ pub async fn download(daemon: &Daemon, remote: &str, local: &Path) -> Result<()>
         }
         result?;
     }
-    progress.finish();
-    Ok(())
+    let (bytes, seconds) = progress.finish();
+    Ok(Copied {
+        direction: "download",
+        source: remote.to_string(),
+        target: target.display().to_string(),
+        bytes,
+        seconds,
+        members: None,
+    })
 }
 
 /// The file's permission bits, sent so the VM copy keeps them. Windows has none to send, so

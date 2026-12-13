@@ -103,9 +103,10 @@ impl Microvms {
     /// Use an AWS configuration that is already loaded (for example one with a custom
     /// endpoint). It must name a region.
     pub fn from_config(config: aws_config::SdkConfig) -> Result<Self> {
-        let region = config.region().map(|r| r.to_string()).ok_or_else(|| {
-            Error::Invalid("no AWS region: pass --region or set AWS_REGION".into())
-        })?;
+        let region = config
+            .region()
+            .map(|r| r.to_string())
+            .ok_or_else(|| Error::Usage("no AWS region: pass --region or set AWS_REGION".into()))?;
         Ok(Self {
             client: aws_sdk_lambdamicrovms::Client::new(&config),
             config,
@@ -151,7 +152,7 @@ impl Microvms {
             }
             next = page.next_token;
             if next.is_none() {
-                return Err(Error::Invalid(format!(
+                return Err(Error::NotFound(format!(
                     "no MicroVM image named {image:?} in {}",
                     self.region
                 )));
@@ -166,7 +167,7 @@ impl Microvms {
         if let Some(p) = &options.app_payload
             && p.len() > RUN_HOOK_PAYLOAD_MAX
         {
-            return Err(Error::Invalid(format!(
+            return Err(Error::Usage(format!(
                 "the run hook payload is {} bytes; the platform accepts {RUN_HOOK_PAYLOAD_MAX}",
                 p.len()
             )));
@@ -307,7 +308,7 @@ impl Microvms {
                 return Err(Error::Invalid(format!("{id} terminated: {why}")));
             }
             if Instant::now() >= deadline {
-                return Err(Error::Invalid(format!(
+                return Err(Error::Timeout(format!(
                     "{id} is still {} after {}s",
                     info.state,
                     timeout.as_secs()

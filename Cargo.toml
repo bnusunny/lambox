@@ -23,6 +23,7 @@ tokio-util = { version = "0.7", features = ["io", "io-util"] }
 # Header parsing only: lambox-init does its own extraction (openat2, RESOLVE_BENEATH).
 tar = { version = "0.4", default-features = false }
 aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-credential-types = "1"
 aws-sdk-lambdamicrovms = "1.26"
 aws-sdk-sts = "1"
 aws-sdk-lambda = "1"

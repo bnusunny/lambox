@@ -1755,6 +1755,7 @@ name = "lambox"
 version = "0.1.0"
 dependencies = [
  "aws-config",
+ "aws-credential-types",
  "aws-sdk-cloudwatchlogs",
  "aws-sdk-lambdamicrovms",
  "aws-sdk-s3",

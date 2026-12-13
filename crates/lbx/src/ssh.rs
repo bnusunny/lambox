@@ -268,10 +268,10 @@ async fn prepare(
 
 fn check(a: &SshArgs) -> Result<()> {
     if !valid_user(&a.user) {
-        return Err(Error::Invalid(format!("{:?} is not a user name", a.user)));
+        return Err(Error::Usage(format!("{:?} is not a user name", a.user)));
     }
     if !valid_id(&a.id) {
-        return Err(Error::Invalid(format!("{:?} is not a MicroVM id", a.id)));
+        return Err(Error::Usage(format!("{:?} is not a MicroVM id", a.id)));
     }
     Ok(())
 }
@@ -357,7 +357,7 @@ pub fn host_entry(alias: &str, user: &str, dir: &Path, proxy: &str) -> String {
 /// `lbx ssh ID --config`: authorize a lasting key for the VM and print a `Host` entry that
 /// `ssh`, `scp` and editors (VS Code Remote-SSH) can use. The key stays authorized until
 /// `--revoke` or the VM ends.
-pub async fn config(daemon: &Daemon, a: SshArgs) -> Result<i32> {
+pub async fn config(daemon: &Daemon, a: SshArgs, json: bool) -> Result<i32> {
     check(&a)?;
     need("ssh-keygen")?;
     let dir = config_dir(&home()?, &a.id);
@@ -373,15 +373,24 @@ pub async fn config(daemon: &Daemon, a: SshArgs) -> Result<i32> {
     let alias = format!("lambox-{}", a.id);
     prepare(daemon, &a, &public, &dir, &alias).await?;
     let exe = std::env::current_exe()?;
-    print!(
-        "{}",
-        host_entry(
-            &alias,
-            &a.user,
-            &dir,
-            &proxy_command(&exe, &a.global, &a.id, a.port)
-        )
+    let entry = host_entry(
+        &alias,
+        &a.user,
+        &dir,
+        &proxy_command(&exe, &a.global, &a.id, a.port),
     );
+    if json {
+        let line = serde_json::json!({
+            "event": "ssh-config",
+            "microvmId": a.id,
+            "host": alias,
+            "keyDir": dir.display().to_string(),
+            "config": entry,
+        });
+        println!("{line}");
+    } else {
+        print!("{entry}");
+    }
     eprintln!(
         "lbx: add this to ~/.ssh/config, then `ssh {alias}` (or connect to {alias} in VS Code Remote-SSH). \
          The key stays authorized until `lbx ssh {} --revoke` or the VM ends.",
@@ -390,15 +399,23 @@ pub async fn config(daemon: &Daemon, a: SshArgs) -> Result<i32> {
     Ok(0)
 }
 
+fn print_revoked(json: bool, id: &str, had_key: bool) {
+    if json {
+        let line = serde_json::json!({"event": "revoked", "microvmId": id, "hadKey": had_key});
+        println!("{line}");
+    }
+}
+
 /// `lbx ssh ID --revoke`: remove the `--config` key from the VM (when it is still reachable)
 /// and delete it here.
-pub async fn revoke(daemon: Option<&Daemon>, a: SshArgs) -> Result<i32> {
+pub async fn revoke(daemon: Option<&Daemon>, a: SshArgs, json: bool) -> Result<i32> {
     check(&a)?;
     let dir = config_dir(&home()?, &a.id);
     let public = match std::fs::read_to_string(dir.join("key.pub")) {
         Ok(k) => k.trim().to_string(),
         Err(_) => {
             eprintln!("lbx: no --config key for {}", a.id);
+            print_revoked(json, &a.id, false);
             return Ok(0);
         }
     };
@@ -418,6 +435,7 @@ pub async fn revoke(daemon: Option<&Daemon>, a: SshArgs) -> Result<i32> {
     }
     std::fs::remove_dir_all(&dir)?;
     eprintln!("lbx: deleted {}", dir.display());
+    print_revoked(json, &a.id, true);
     Ok(0)
 }
 

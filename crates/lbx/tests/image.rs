@@ -716,3 +716,71 @@ async fn delete_of_one_version_with_yes_skips_the_question() {
         .unwrap();
     assert!(del.path.ends_with("/versions/2.0"), "{}", del.path);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_remaining_image_commands_print_json_events() {
+    let cp = service(World {
+        vms: vec![("m-1", "RUNNING", "1.0")],
+        ..World::default()
+    });
+    let lines = |out: &Output| -> Vec<Value> {
+        out.stdout
+            .lines()
+            .map(|l| serde_json::from_str(l).expect(l))
+            .collect()
+    };
+    let dir = scratch("image-init-json").join("new");
+    let arg = dir.display().to_string();
+    let out = lbx(&cp, &["--json", "image", "init", &arg]).run().await;
+    assert_eq!(
+        lines(&out),
+        [json!({"event": "initialized", "dockerfile": format!("{arg}/Dockerfile")})]
+    );
+    let out = lbx(&cp, &["--json", "image", "retire", "demo", "1"])
+        .run()
+        .await;
+    assert_eq!(
+        lines(&out),
+        [json!({"event": "retired", "image": "demo", "version": "1"})]
+    );
+    let out = lbx(&cp, &["--json", "image", "restore", "demo", "1"])
+        .run()
+        .await;
+    assert_eq!(
+        lines(&out),
+        [json!({"event": "restored", "image": "demo", "version": "1"})]
+    );
+    let out = lbx(&cp, &["--json", "image", "logs", "demo"]).run().await;
+    assert_eq!(
+        lines(&out),
+        [
+            json!({"event": "log", "line": "step 1"}),
+            json!({"event": "log", "line": "step 2"})
+        ]
+    );
+    let out = lbx(&cp, &["--json", "image", "delete", "demo", "--yes"])
+        .run()
+        .await;
+    assert_eq!(
+        lines(&out),
+        [json!({"event": "deleting", "image": "demo", "version": null})]
+    );
+    // Declined: exit 1 with the error object on stderr and nothing on stdout.
+    let out = lbx(&cp, &["--json", "image", "delete", "demo"])
+        .stdin(b"n\n")
+        .run()
+        .await;
+    assert_eq!((out.code, out.stdout.as_str()), (1, ""));
+    let err = out.stderr.lines().last().unwrap();
+    let v: Value = serde_json::from_str(err).expect(err);
+    assert_eq!(
+        (v["code"].as_str(), v["message"].as_str()),
+        (Some("E_INVALID"), Some("not deleted"))
+    );
+    // A version that does not exist is a not-found.
+    let out = lbx(&cp, &["--json", "image", "retire", "demo", "9"])
+        .run()
+        .await;
+    assert_eq!(out.code, 6, "{}", out.stderr);
+    assert_eq!(out.stdout, "");
+}

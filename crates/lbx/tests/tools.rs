@@ -86,7 +86,7 @@ async fn cp_with_parents_creates_the_missing_directories() {
     let to = format!("m-1:{}/new/deeper/f", remote.display());
     let src = local.join("f").display().to_string();
     let out = lbx(&cp, &["cp", &src, &to]).run().await;
-    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert_eq!(out.code, 6, "a missing parent is not found: {}", out.stdout);
     let out = lbx(&cp, &["cp", "-p", &src, &to]).run().await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert_eq!(
@@ -99,7 +99,7 @@ async fn cp_with_parents_creates_the_missing_directories() {
 async fn cp_needs_one_remote_side() {
     let cp = control_plane("http://127.0.0.1:1".into());
     let out = lbx(&cp, &["cp", "a", "b"]).run().await;
-    assert_eq!(out.code, 1);
+    assert_eq!(out.code, 2);
     assert!(
         out.stderr.contains("one side of cp must be ID:/path"),
         "{}",
@@ -467,4 +467,51 @@ async fn ssh_config_without_a_home_is_an_error() {
         .await;
     assert_eq!(out.code, 1);
     assert!(out.stderr.contains("HOME is not set"), "{}", out.stderr);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ssh_config_and_revoke_print_json() {
+    let vm = ssh_vm().await;
+    let cp = control_plane(vm.endpoint());
+    let (_dir, path) = fake_tools();
+    let home = scratch("ssh-json");
+    let home_arg = home.display().to_string();
+    let out = lbx(&cp, &["--json", "ssh", "m-1", "--config"])
+        .env("PATH", &path)
+        .env("HOME", &home_arg)
+        .run()
+        .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout.lines().count(), 1, "{}", out.stdout);
+    let v: serde_json::Value = serde_json::from_str(&out.stdout).unwrap();
+    assert_eq!(
+        (
+            v["event"].as_str(),
+            v["microvmId"].as_str(),
+            v["host"].as_str()
+        ),
+        (Some("ssh-config"), Some("m-1"), Some("lambox-m-1"))
+    );
+    assert!(
+        v["config"]
+            .as_str()
+            .unwrap()
+            .starts_with("Host lambox-m-1\n")
+    );
+    assert_eq!(
+        v["keyDir"],
+        home.join(".lambox/ssh/m-1").display().to_string()
+    );
+    for had_key in [true, false] {
+        let out = lbx(&cp, &["--json", "ssh", "m-1", "--revoke"])
+            .env("PATH", &path)
+            .env("HOME", &home_arg)
+            .run()
+            .await;
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&out.stdout).unwrap(),
+            serde_json::json!({"event": "revoked", "microvmId": "m-1", "hadKey": had_key})
+        );
+    }
 }

@@ -10,6 +10,7 @@
 //! image from the template's `microvm_images`. A flag typed on the command line always wins.
 
 mod agent;
+mod contract;
 mod cp;
 mod exec;
 mod forward;
@@ -27,8 +28,30 @@ use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand}
 use lambox::{Daemon, Error, Info, Microvms, Result, RunOptions};
 use lambox_plugin::Context;
 
+/// The footer of `lbx --help`; `docs/book/src/reference/exit-codes.md` has the full table.
+const EXIT_CODES: &str = "\
+Exit codes:
+  0  success
+  1  failure with no more specific code
+  2  usage: the command line or a setting is wrong
+  3  AWS credentials missing, expired or invalid
+  4  access denied
+  5  throttled: wait and run it again
+  6  not found: the VM, image, version or path does not exist
+  7  timed out waiting for a state
+  8  the platform or the VM's daemon failed or could not be reached
+
+`exec` and `agent run` exit with the remote command's own status when it ran
+(124 for --timeout), so a status above can also be the command's. With --json an
+`lbx` failure is one JSON object on stderr: code, message, retryable, hint.";
+
 #[derive(Debug, Parser)]
-#[command(name = "lbx", version, about = "CLI for AWS Lambda MicroVMs")]
+#[command(
+    name = "lbx",
+    version,
+    about = "CLI for AWS Lambda MicroVMs",
+    after_help = EXIT_CODES
+)]
 struct Cli {
     #[command(flatten)]
     global: Global,
@@ -44,7 +67,8 @@ struct Global {
     /// AWS profile.
     #[arg(long, global = true)]
     profile: Option<String>,
-    /// Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`.
+    /// Print JSON instead of text: results as one JSON object per line on stdout, a failure
+    /// as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`.
     #[arg(long, global = true)]
     json: bool,
     /// A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI
@@ -220,18 +244,18 @@ fn manifest_json() -> String {
 fn int(key: &str, v: &serde_json::Value) -> Result<i32> {
     v.as_i64()
         .and_then(|n| i32::try_from(n).ok())
-        .ok_or_else(|| Error::Invalid(format!("samconfig {key} = {v} is not a whole number")))
+        .ok_or_else(|| Error::Usage(format!("samconfig {key} = {v} is not a whole number")))
 }
 
 fn boolean(key: &str, v: &serde_json::Value) -> Result<bool> {
     v.as_bool()
-        .ok_or_else(|| Error::Invalid(format!("samconfig {key} = {v} is not true or false")))
+        .ok_or_else(|| Error::Usage(format!("samconfig {key} = {v} is not true or false")))
 }
 
 fn text(key: &str, v: &serde_json::Value) -> Result<String> {
     v.as_str()
         .map(String::from)
-        .ok_or_else(|| Error::Invalid(format!("samconfig {key} = {v} is not a string")))
+        .ok_or_else(|| Error::Usage(format!("samconfig {key} = {v} is not a string")))
 }
 
 /// Fill `run` settings the user did not type from samconfig's `[*.microvm_run.parameters]`.
@@ -305,7 +329,7 @@ fn resolve_run(
         apply_samconfig(&ctx.samconfig, &typed, &mut run)?;
     }
     let choice = lambox_plugin::select_image(ctx, run.image.as_deref(), &read_file)
-        .map_err(|e| Error::Invalid(e.0))?;
+        .map_err(|e| Error::Usage(e.0))?;
     if !typed("egress_connector") && run.egress_connector.is_empty() {
         run.egress_connector = choice.egress_network_connectors.clone();
     }
@@ -359,6 +383,26 @@ fn print_info(info: &Info, json: bool) {
     }
 }
 
+/// The `--json` line of `suspend`, `resume` and `terminate`. `state` is the state the wait
+/// ended in, or `null` when the call did not wait. Text mode prints nothing, as before.
+fn print_lifecycle(json: bool, event: &str, id: &str, state: Option<String>) {
+    if json {
+        let line = serde_json::json!({
+            "event": event,
+            "microvmId": id,
+            "waited": state.is_some(),
+            "state": state,
+        });
+        println!("{line}");
+    }
+}
+
+fn print_copied(json: bool, done: &cp::Copied) {
+    if json {
+        println!("{}", done.json());
+    }
+}
+
 /// Settings every command shares, after the context is applied.
 struct Settings {
     region: Option<String>,
@@ -395,22 +439,6 @@ async fn daemon_for(s: &Settings, id: &str) -> Result<Daemon> {
     control(s).await?.daemon(id).await
 }
 
-/// A stable name for an error, for `{"event":"error"}` lines.
-fn error_code(e: &Error) -> String {
-    match e {
-        Error::Api { error, .. } => serde_json::to_value(error.code)
-            .ok()
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_else(|| "E_API".into()),
-        Error::Http { .. } => "E_HTTP".into(),
-        Error::Transport(_) => "E_TRANSPORT".into(),
-        Error::Aws(_) => "E_AWS".into(),
-        Error::Proto(_) => "E_PROTOCOL".into(),
-        Error::Io(_) => "E_IO".into(),
-        Error::Invalid(_) => "E_INVALID".into(),
-    }
-}
-
 fn parse_env(pairs: &[String]) -> Result<Vec<(String, String)>> {
     pairs
         .iter()
@@ -418,7 +446,7 @@ fn parse_env(pairs: &[String]) -> Result<Vec<(String, String)>> {
             p.split_once('=')
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .filter(|(k, _)| !k.is_empty())
-                .ok_or_else(|| Error::Invalid(format!("{p:?} is not KEY=VALUE")))
+                .ok_or_else(|| Error::Usage(format!("{p:?} is not KEY=VALUE")))
         })
         .collect()
 }
@@ -450,7 +478,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         return Ok(0);
     }
     let context =
-        lambox_plugin::load(cli.global.context.as_deref()).map_err(|e| Error::Invalid(e.0))?;
+        lambox_plugin::load(cli.global.context.as_deref()).map_err(|e| Error::Usage(e.0))?;
     let s = &Settings::new(
         &cli.global,
         context,
@@ -537,23 +565,32 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         Command::Suspend { id, wait } => {
             let microvms = control(s).await?;
             microvms.suspend(&id).await?;
-            if wait {
-                microvms
+            let state = if wait {
+                let info = microvms
                     .wait(&id, &["SUSPENDED"], Duration::from_secs(300))
                     .await?;
-            }
+                Some(info.state)
+            } else {
+                None
+            };
+            print_lifecycle(s.json, "suspend", &id, state);
         }
         Command::Resume { id, wait } => {
             let microvms = control(s).await?;
             microvms.resume(&id).await?;
-            if wait {
-                microvms
+            let state = if wait {
+                let info = microvms
                     .wait(&id, &["RUNNING"], Duration::from_secs(300))
                     .await?;
-            }
+                Some(info.state)
+            } else {
+                None
+            };
+            print_lifecycle(s.json, "resume", &id, state);
         }
         Command::Terminate { id } => {
             control(s).await?.terminate(&id).await?;
+            print_lifecycle(s.json, "terminate", &id, None);
         }
         Command::Exec {
             id,
@@ -574,6 +611,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 user,
                 timeout,
                 stdin: interactive,
+                json: s.json,
             };
             return exec::run(&daemon, args).await;
         }
@@ -583,13 +621,15 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             parents,
         } => match (cp::parse(&source), cp::parse(&destination)) {
             (cp::Location::Local(local), cp::Location::Remote { id, path }) => {
-                cp::upload(&daemon_for(s, &id).await?, &local, &path, parents).await?;
+                let done = cp::upload(&daemon_for(s, &id).await?, &local, &path, parents).await?;
+                print_copied(s.json, &done);
             }
             (cp::Location::Remote { id, path }, cp::Location::Local(local)) => {
-                cp::download(&daemon_for(s, &id).await?, &path, &local).await?;
+                let done = cp::download(&daemon_for(s, &id).await?, &path, &local).await?;
+                print_copied(s.json, &done);
             }
             _ => {
-                return Err(Error::Invalid(
+                return Err(Error::Usage(
                     "one side of cp must be ID:/path and the other a local path".into(),
                 ));
             }
@@ -636,7 +676,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             }
             return Ok(if outcome.ok { 0 } else { 1 });
         }
-        Command::Image(image::ImageCommand::Init { dir }) => image::write_starter(&dir)?,
+        Command::Image(image::ImageCommand::Init { dir }) => image::write_starter(&dir, s.json)?,
         Command::Image(cmd) => return image::dispatch(&control(s).await?, cmd, s.json).await,
         Command::Ssh {
             id,
@@ -663,11 +703,11 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             if revoke {
                 // A VM that has ended has no key to remove; the local one still goes.
                 let daemon = daemon_for(s, &id).await.ok();
-                return ssh::revoke(daemon.as_ref(), args).await;
+                return ssh::revoke(daemon.as_ref(), args, s.json).await;
             }
             let daemon = daemon_for(s, &id).await?;
             if config {
-                return ssh::config(&daemon, args).await;
+                return ssh::config(&daemon, args, s.json).await;
             }
             return ssh::run(&daemon, args).await;
         }
@@ -676,30 +716,63 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         }
         Command::PortForward { id, ports } => {
             let (local, remote) = forward::parse(&ports)?;
-            forward::run(daemon_for(s, &id).await?, local, remote).await?;
+            forward::run(daemon_for(s, &id).await?, &id, local, remote, s.json).await?;
         }
     }
     Ok(0)
 }
 
+/// Whether `--json` (or the output-mode variables) was given, read from the raw command
+/// line, for a command line clap could not parse. Words after `--` belong to the command.
+fn json_requested(args: &[String], env: impl Fn(&str) -> Option<String>) -> bool {
+    args.iter()
+        .skip(1)
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--json")
+        || lambox_plugin::output_is_json(env)
+}
+
+/// Report a failure: with `--json` one object on stderr, else the message and its hint.
+fn report(json: bool, failure: &contract::Failure, message: &str) {
+    if json {
+        eprintln!("{}", failure.json(message));
+    } else {
+        eprintln!("{}", failure.text(message));
+    }
+}
+
+/// A command line clap refused. Help and version go to stdout as before; every other
+/// refusal exits 2, as a JSON error with `--json`.
+fn usage_error(e: clap::Error) -> ExitCode {
+    if !e.use_stderr() {
+        e.exit();
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if json_requested(&args, |k| std::env::var(k).ok()) {
+        report(true, &contract::usage(), e.to_string().trim_end());
+        ExitCode::from(contract::exit::USAGE)
+    } else {
+        e.exit()
+    }
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    let matches = Cli::command().get_matches();
+    let matches = match Cli::command().try_get_matches() {
+        Ok(m) => m,
+        Err(e) => return usage_error(e),
+    };
     let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
-        Err(e) => e.exit(),
+        Err(e) => return usage_error(e),
     };
     let json = cli.global.json || lambox_plugin::output_is_json(|k| std::env::var(k).ok());
     match dispatch(cli, &matches).await {
         Ok(status) => ExitCode::from(u8::try_from(status.clamp(0, 255)).unwrap_or(1)),
         Err(e) => {
-            eprintln!("lbx: {e}");
-            if json {
-                // Machine readers get the failure on stdout too (plugin-system design 3.6).
-                let line = serde_json::json!({"event": "error", "code": error_code(&e), "message": e.to_string()});
-                println!("{line}");
-            }
-            ExitCode::from(1)
+            let failure = contract::classify(&e);
+            report(json, &failure, &e.to_string());
+            ExitCode::from(failure.exit)
         }
     }
 }
@@ -918,6 +991,24 @@ mod tests {
         assert_eq!(o.egress_connectors, ["arn:c"]);
         assert_eq!(o.app_payload.as_deref(), Some("p"));
         assert!(!o.auto_resume);
+    }
+
+    #[test]
+    fn json_is_read_from_a_command_line_clap_refused() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let none = |_: &str| None;
+        assert!(json_requested(&args(&["lbx", "--json", "exec"]), none));
+        assert!(json_requested(&args(&["lbx", "exec", "--json"]), none));
+        assert!(!json_requested(&args(&["lbx", "exec"]), none));
+        // After `--` the words belong to the remote command.
+        assert!(!json_requested(
+            &args(&["lbx", "exec", "m-1", "--", "--json"]),
+            none
+        ));
+        // The program name is not a flag.
+        assert!(!json_requested(&args(&["--json"]), none));
+        let env = |k: &str| (k == "LAMBOX_OUTPUT_MODE").then(|| "json".to_string());
+        assert!(json_requested(&args(&["lbx", "exec"]), env));
     }
 
     #[test]

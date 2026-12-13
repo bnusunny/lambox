@@ -50,10 +50,10 @@ async fn suspend_resume_and_terminate_change_the_state() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_aws_error_is_reported_and_in_json_mode_also_on_stdout() {
+async fn an_aws_error_is_reported_and_in_json_mode_is_an_object_on_stderr() {
     let cp = Stub::start(|_| Resp::error(403, "AccessDeniedException", "not allowed"));
     let out = lbx(&cp, &["get", "m-1"]).run().await;
-    assert_eq!(out.code, 1);
+    assert_eq!(out.code, 4);
     assert!(
         out.stderr
             .contains("lbx: AccessDeniedException: not allowed"),
@@ -64,7 +64,8 @@ async fn an_aws_error_is_reported_and_in_json_mode_also_on_stdout() {
         .env("LAMBOX_OUTPUT_MODE", "json")
         .run()
         .await;
-    let line = &out.json_lines()[0];
+    assert_eq!(out.stdout, "", "stdout is for results only");
+    let line: serde_json::Value = serde_json::from_str(out.stderr.trim()).unwrap();
     assert_eq!(line["event"], "error");
-    assert_eq!(line["code"], "E_AWS");
+    assert_eq!(line["code"], "E_ACCESS_DENIED");
 }

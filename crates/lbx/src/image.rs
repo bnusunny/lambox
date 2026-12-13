@@ -405,7 +405,7 @@ fn confirm(question: &str) -> bool {
 
 pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Result<i32> {
     match cmd {
-        ImageCommand::Init { dir } => write_starter(&dir)?,
+        ImageCommand::Init { dir } => write_starter(&dir, json)?,
         ImageCommand::Build(a) => return build(microvms, *a, json).await,
         ImageCommand::List { managed: true } => {
             for arn in microvms.list_managed_images().await? {
@@ -472,7 +472,11 @@ pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Res
                 let now = SystemTime::now();
                 for l in microvms.image_logs(&name, from, lines).await? {
                     if seen.insert(l.clone()) {
-                        println!("{l}");
+                        if json {
+                            println!("{}", serde_json::json!({"event": "log", "line": l}));
+                        } else {
+                            println!("{l}");
+                        }
                     }
                 }
                 if !follow {
@@ -490,12 +494,14 @@ pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Res
                 .set_image_version_active(&name, &version, false)
                 .await?;
             eprintln!("lbx: {name} version {version} is INACTIVE");
+            print_version_event(json, "retired", &name, &version);
         }
         ImageCommand::Restore { name, version } => {
             microvms
                 .set_image_version_active(&name, &version, true)
                 .await?;
             eprintln!("lbx: {name} version {version} is ACTIVE");
+            print_version_event(json, "restored", &name, &version);
         }
         ImageCommand::Delete { name, version, yes } => {
             let arn = microvms.image_arn(&name).await?;
@@ -521,24 +527,49 @@ pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Res
                 eprintln!("lbx: VMs from {what}: {}", running.join(", "));
             }
             if !yes && !confirm(&format!("Delete {what}?")) {
-                eprintln!("lbx: not deleted");
-                return Ok(1);
+                if json {
+                    // The prompt left the line open; the error object gets its own line.
+                    eprintln!();
+                }
+                return Err(Error::Invalid("not deleted".into()));
             }
             match &version {
                 Some(v) => microvms.delete_image_version(&name, v).await?,
                 None => microvms.delete_image(&name).await?,
             }
             eprintln!("lbx: deleting {what}");
+            if json {
+                println!(
+                    "{}",
+                    serde_json::json!({"event": "deleting", "image": name, "version": version})
+                );
+            }
         }
     }
     Ok(0)
 }
 
+fn print_version_event(json: bool, event: &str, name: &str, version: &str) {
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"event": event, "image": name, "version": version})
+        );
+    }
+}
+
 /// `lbx image init`: writes a file, so it needs no AWS region or credentials; `main` runs it
 /// before it builds the API client.
-pub fn write_starter(dir: &Path) -> Result<()> {
+pub fn write_starter(dir: &Path, json: bool) -> Result<()> {
     init(dir)?;
-    eprintln!("lbx: wrote {}", dir.join("Dockerfile").display());
+    let path = dir.join("Dockerfile");
+    eprintln!("lbx: wrote {}", path.display());
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"event": "initialized", "dockerfile": path.display().to_string()})
+        );
+    }
     Ok(())
 }
 
