@@ -8,7 +8,7 @@ name: e2e
 # trusts that environment alone.
 #
 # The two builds run side by side; the CLI and SDK suites run one after another against one
-# image built from this commit, and the lmv image suite, which builds its own images, runs
+# image built from this commit, and the lbx image suite, which builds its own images, runs
 # beside them. cleanup runs last, whatever failed.
 on:
   schedule:
@@ -29,7 +29,7 @@ env:
   GUEST: target/aarch64-unknown-linux-musl/release
 
 jobs:
-  # lmv-init and lmv-probe from this commit, so the tests cover the daemon as it is now.
+  # lambox-init and lambox-probe from this commit, so the tests cover the daemon as it is now.
   build-guest:
     runs-on: ubuntu-latest
     steps:
@@ -39,13 +39,13 @@ jobs:
         with:
           version: 0.14.1
       - run: cargo install cargo-zigbuild --version 0.23.4 --locked
-      - run: cargo zigbuild --release --locked -p lmv-init -p lmv-probe --target aarch64-unknown-linux-musl
+      - run: cargo zigbuild --release --locked -p lambox-init -p lambox-probe --target aarch64-unknown-linux-musl
       - uses: actions/upload-artifact@v4
         with:
           name: guest
           path: |
-            ${{ env.GUEST }}/lmv-init
-            ${{ env.GUEST }}/lmv-probe
+            ${{ env.GUEST }}/lambox-init
+            ${{ env.GUEST }}/lambox-probe
           if-no-files-found: error
 
   build-cli:
@@ -56,14 +56,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install
-      - run: cargo build --locked -p lmv
+      - run: cargo build --locked -p lbx
       - uses: actions/upload-artifact@v4
         with:
           name: cli
-          path: target/debug/lmv
+          path: target/debug/lbx
           if-no-files-found: error
 
-  # One image for the CLI and SDK suites: lmv-init as the entrypoint, lmv-probe as the app on 9101.
+  # One image for the CLI and SDK suites: lambox-init as the entrypoint, lambox-probe as the app on 9101.
   image:
     needs: [build-guest, build-cli]
     runs-on: ubuntu-latest
@@ -82,21 +82,21 @@ jobs:
         with:
           name: cli
           path: target/debug
-      - run: chmod +x target/debug/lmv "$GUEST/lmv-init" "$GUEST/lmv-probe"
+      - run: chmod +x target/debug/lbx "$GUEST/lambox-init" "$GUEST/lambox-probe"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.LMV_E2E_ROLE_ARN }}
+          role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 3600
       - env:
-          LMV_BUILD_ROLE: ${{ vars.LMV_E2E_BUILD_ROLE_ARN }}
-          LMV_IMAGE_BUCKET: ${{ vars.LMV_E2E_BUCKET }}
+          LAMBOX_BUILD_ROLE: ${{ vars.LAMBOX_E2E_BUILD_ROLE_ARN }}
+          LAMBOX_IMAGE_BUCKET: ${{ vars.LAMBOX_E2E_BUCKET }}
         run: |
           stage="$RUNNER_TEMP/image"
           mkdir -p "$stage"
-          cp image/probe/variants/init/Dockerfile "$GUEST/lmv-probe" "$stage/"
-          target/debug/lmv image build "$stage" --name "$IMAGE" --prefix probe/lmv-images \
-            --lmv-init "$GUEST/lmv-init"
+          cp image/probe/variants/init/Dockerfile "$GUEST/lambox-probe" "$stage/"
+          target/debug/lbx image build "$stage" --name "$IMAGE" --prefix probe/lmv-images \
+            --lambox-init "$GUEST/lambox-init"
 
   suite:
     needs: image
@@ -121,7 +121,7 @@ jobs:
         with:
           name: cli
           path: target/debug
-      - run: chmod +x target/debug/lmv
+      - run: chmod +x target/debug/lbx
       - if: startsWith(matrix.suite, 'python')
         uses: actions/setup-python@v5
         with:
@@ -139,14 +139,14 @@ jobs:
         working-directory: sdks/node
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.LMV_E2E_ROLE_ARN }}
+          role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 3600
       - env:
           SUITE: ${{ matrix.suite }}
         run: |
           case "$SUITE" in
-            cli) tools/e2e/cli-e2e.sh "$IMAGE" target/debug/lmv ;;
+            cli) tools/e2e/cli-e2e.sh "$IMAGE" target/debug/lbx ;;
             python) sdks/python/.venv/bin/python tools/e2e/python_sdk_e2e.py "$IMAGE" ;;
             python-aio) sdks/python/.venv/bin/python tools/e2e/python_sdk_aio_e2e.py "$IMAGE" ;;
             node) node tools/e2e/node_sdk_e2e.mjs "$IMAGE" ;;
@@ -171,10 +171,10 @@ jobs:
         with:
           name: cli
           path: target/debug
-      - run: chmod +x target/debug/lmv "$GUEST/lmv-init" "$GUEST/lmv-probe"
+      - run: chmod +x target/debug/lbx "$GUEST/lambox-init" "$GUEST/lambox-probe"
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.LMV_E2E_ROLE_ARN }}
+          role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 3600
       - run: python3 tools/e2e/image_probe.py --region "$AWS_REGION"
@@ -195,10 +195,10 @@ jobs:
         with:
           name: cli
           path: target/debug
-      - run: chmod +x target/debug/lmv
+      - run: chmod +x target/debug/lbx
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: ${{ vars.LMV_E2E_ROLE_ARN }}
+          role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 3600
-      - run: python3 tools/e2e/ci_cleanup.py target/debug/lmv --image "$IMAGE"
+      - run: python3 tools/e2e/ci_cleanup.py target/debug/lbx --image "$IMAGE"

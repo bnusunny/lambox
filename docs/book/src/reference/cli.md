@@ -1,13 +1,13 @@
 # CLI reference
 
-Generated from `lmv --help` by `docs/book/cli_reference.py`; do not edit by hand.
+Generated from `lbx --help` by `docs/book/cli_reference.py`; do not edit by hand.
 
-## `lmv`
+## `lbx`
 
 ```text
 CLI for AWS Lambda MicroVMs
 
-Usage: lmv [OPTIONS] <COMMAND>
+Usage: lbx [OPTIONS] <COMMAND>
 
 Commands:
   run              Start a MicroVM from an image and wait until its daemon is ready. Prints the id
@@ -18,7 +18,7 @@ Commands:
   resume           Resume a suspended MicroVM
   terminate        Terminate a MicroVM
   exec             Run a command in a MicroVM. Exits with the command's status
-  cp               Copy files or directories: `lmv cp ./src ID:/workspace` or `lmv cp ID:/out ./out`
+  cp               Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
   image            Build and manage MicroVM images
@@ -29,18 +29,18 @@ Commands:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
   -V, --version            Print version
 ```
 
-### `lmv run`
+### `lbx run`
 
 ```text
 Start a MicroVM from an image and wait until its daemon is ready. Prints the id
 
-Usage: lmv run [OPTIONS] [IMAGE]
+Usage: lbx run [OPTIONS] [IMAGE]
 
 Arguments:
   [IMAGE]  Image name or ARN, or in plugin mode the template's logical ID. Optional when the template has exactly one MicroVM image
@@ -50,39 +50,39 @@ Options:
       --region <REGION>                AWS region. Defaults to the AWS configuration
       --idle-timeout <IDLE_TIMEOUT>    Seconds without outside traffic before the VM suspends [default: 900]
       --profile <PROFILE>              AWS profile
-      --json                           Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+      --json                           Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --suspended-for <SUSPENDED_FOR>  Seconds a suspended VM is kept before it ends [default: 300]
-      --context <FILE>                 A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --context <FILE>                 A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --no-auto-resume                 Do not resume a suspended VM when a request arrives
       --max-duration <MAX_DURATION>    Most seconds the VM may live [default: 3600]
       --egress-connector <ARN>         A network connector ARN for outbound traffic. Repeatable. In plugin mode, defaults to the connectors the template's image declares
-      --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LMV_EXECUTION_ROLE=]
+      --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LAMBOX_EXECUTION_ROLE=]
       --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
       --image-version <VERSION>        The image version to start. Default: the image's latest active version
   -h, --help                           Print help
 ```
 
-### `lmv list`
+### `lbx list`
 
 ```text
 List MicroVMs in the region
 
-Usage: lmv list [OPTIONS]
+Usage: lbx list [OPTIONS]
 
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv get`
+### `lbx get`
 
 ```text
 Show one MicroVM
 
-Usage: lmv get [OPTIONS] <ID>
+Usage: lbx get [OPTIONS] <ID>
 
 Arguments:
   <ID>  
@@ -90,17 +90,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv health`
+### `lbx health`
 
 ```text
 Report the daemon's health and protocol version
 
-Usage: lmv health [OPTIONS] <ID>
+Usage: lbx health [OPTIONS] <ID>
 
 Arguments:
   <ID>  
@@ -108,17 +108,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv suspend`
+### `lbx suspend`
 
 ```text
 Suspend a MicroVM
 
-Usage: lmv suspend [OPTIONS] <ID>
+Usage: lbx suspend [OPTIONS] <ID>
 
 Arguments:
   <ID>  
@@ -127,17 +127,17 @@ Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --wait               
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv resume`
+### `lbx resume`
 
 ```text
 Resume a suspended MicroVM
 
-Usage: lmv resume [OPTIONS] <ID>
+Usage: lbx resume [OPTIONS] <ID>
 
 Arguments:
   <ID>  
@@ -146,17 +146,17 @@ Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --wait               
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv terminate`
+### `lbx terminate`
 
 ```text
 Terminate a MicroVM
 
-Usage: lmv terminate [OPTIONS] <ID>
+Usage: lbx terminate [OPTIONS] <ID>
 
 Arguments:
   <ID>  
@@ -164,17 +164,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv exec`
+### `lbx exec`
 
 ```text
 Run a command in a MicroVM. Exits with the command's status
 
-Usage: lmv exec [OPTIONS] <ID> -- <COMMAND>...
+Usage: lbx exec [OPTIONS] <ID> -- <COMMAND>...
 
 Arguments:
   <ID>          
@@ -186,20 +186,20 @@ Options:
       --cwd <CWD>          
       --profile <PROFILE>  AWS profile
   -e, --env <KEY=VALUE>    KEY=VALUE, added to an otherwise empty environment. Repeatable
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --inherit-env        Start from the image's environment instead of an empty one
   -u, --user <USER>        
       --timeout <TIMEOUT>  Seconds before the daemon stops the command
   -h, --help               Print help
 ```
 
-### `lmv cp`
+### `lbx cp`
 
 ```text
-Copy files or directories: `lmv cp ./src ID:/workspace` or `lmv cp ID:/out ./out`
+Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
 
-Usage: lmv cp [OPTIONS] <SOURCE> <DESTINATION>
+Usage: lbx cp [OPTIONS] <SOURCE> <DESTINATION>
 
 Arguments:
   <SOURCE>       
@@ -209,17 +209,17 @@ Options:
   -p, --parents            Create missing parent directories of a file's destination in the VM
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv port-forward`
+### `lbx port-forward`
 
 ```text
 Forward a port on this machine's loopback to a port inside the MicroVM
 
-Usage: lmv port-forward [OPTIONS] <ID> <PORTS>
+Usage: lbx port-forward [OPTIONS] <ID> <PORTS>
 
 Arguments:
   <ID>     
@@ -228,17 +228,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv agent`
+### `lbx agent`
 
 ```text
 Run a coding agent on a task in a fresh MicroVM
 
-Usage: lmv agent [OPTIONS] <COMMAND>
+Usage: lbx agent [OPTIONS] <COMMAND>
 
 Commands:
   run   Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
@@ -247,21 +247,21 @@ Commands:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv agent run`
+#### `lbx agent run`
 
 ```text
 Start a VM, run Claude Code on Bedrock on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
 
-Usage: lmv agent run [OPTIONS] --execution-role <ARN> <IMAGE>
+Usage: lbx agent run [OPTIONS] --execution-role <ARN> <IMAGE>
 
 Arguments:
   <IMAGE>
-          Image name or ARN: one with lmv-init and git, created with `additionalOsCapabilities: ["ALL"]` so the daemon can fence a session. An agent the image lacks is installed first (npm, or Kiro's installer)
+          Image name or ARN: one with lambox-init and git, created with `additionalOsCapabilities: ["ALL"]` so the daemon can fence a session. An agent the image lacks is installed first (npm, or Kiro's installer)
 
 Options:
       --agent <AGENT>
@@ -284,13 +284,13 @@ Options:
           The task: the prompt the agent gets
 
       --json
-          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
+          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
 
       --task-file <FILE>
           Read the task from a file
 
       --context <FILE>
-          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
 
       --tasks <FILE>
           Run many tasks, each in its own VM: a JSON array of tasks (a string, or an object with `task` and optional `name`, `branch`, `agent`, `model`), or a text file with one task per line (`#` lines skipped). The other options apply to every task
@@ -306,10 +306,10 @@ Options:
       --git-vendor <FUNCTION>
           The token vendor for github.com: a Lambda function name or ARN. Needed with --repo
           
-          [env: LMV_GIT_VENDOR=]
+          [env: LAMBOX_GIT_VENDOR=]
 
       --branch <BRANCH>
-          The branch the agent works on, created from the default branch. Default `lmv/agent-<VM id prefix>`
+          The branch the agent works on, created from the default branch. Default `lbx/agent-<VM id prefix>`
 
       --push
           Commit the agent's changes and push the branch. The session's token then gets `contents: write`; otherwise read only, and the changes are saved as a patch
@@ -318,17 +318,17 @@ Options:
           Push the branch and open a pull request against the repository's default branch, with the task and the agent's summary as its description. The session's token gets `pull_requests: write` too, so the GitHub App behind --git-vendor needs that permission; the pull request is opened by the App
 
       --patch <FILE>
-          Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lmv-agent-5bb53452.patch`
+          Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lambox-agent-5bb53452.patch`
 
       --execution-role <ARN>
           The VM's execution role. It must be allowed to assume --session-role and to invoke --git-vendor
           
-          [env: LMV_EXECUTION_ROLE=]
+          [env: LAMBOX_EXECUTION_ROLE=]
 
       --session-role <ARN>
           The role the agent's AWS calls use. Narrowed to Bedrock InvokeModel unless --session-policy is given. Needed for the Bedrock agents (claude, codex)
           
-          [env: LMV_SESSION_ROLE=]
+          [env: LAMBOX_SESSION_ROLE=]
 
       --session-policy <FILE>
           An IAM policy document (JSON file) that narrows --session-role instead
@@ -368,15 +368,15 @@ Options:
           Print help (see a summary with '-h')
 ```
 
-### `lmv image`
+### `lbx image`
 
 ```text
 Build and manage MicroVM images
 
-Usage: lmv image [OPTIONS] <COMMAND>
+Usage: lbx image [OPTIONS] <COMMAND>
 
 Commands:
-  init      Write a starter Dockerfile for an lmv image into DIR
+  init      Write a starter Dockerfile for an lbx image into DIR
   build     Build DIR (a Dockerfile and its build context) into an image, or a new version of it
   list      List the account's images, or with --managed the platform's base images
   get       Show one image and the builds of its latest version
@@ -390,17 +390,17 @@ Commands:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image init`
+#### `lbx image init`
 
 ```text
-Write a starter Dockerfile for an lmv image into DIR
+Write a starter Dockerfile for an lbx image into DIR
 
-Usage: lmv image init [OPTIONS] <DIR>
+Usage: lbx image init [OPTIONS] <DIR>
 
 Arguments:
   <DIR>  
@@ -408,17 +408,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image build`
+#### `lbx image build`
 
 ```text
 Build DIR (a Dockerfile and its build context) into an image, or a new version of it
 
-Usage: lmv image build [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
+Usage: lbx image build [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
 
 Arguments:
   <DIR>  The directory with the Dockerfile; its contents are the build context
@@ -426,16 +426,16 @@ Arguments:
 Options:
       --name <NAME>                   The image's name. An existing image of this name gets a new version
       --region <REGION>               AWS region. Defaults to the AWS configuration
-      --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LMV_BUILD_ROLE=]
+      --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LAMBOX_BUILD_ROLE=]
       --profile <PROFILE>             AWS profile
-      --bucket <BUCKET>               The S3 bucket the build context goes to [env: LMV_IMAGE_BUCKET=]
-      --json                          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
-      --prefix <PREFIX>               The key prefix in the bucket [default: lmv-images]
-      --lmv-init <PATH>               The lmv-init binary to add to the build context, as ./lmv-init: a static aarch64 build [env: LMV_INIT_BIN=]
-      --no-lmv-init                   Add no lmv-init: the Dockerfile gets it itself. Wins over --lmv-init and LMV_INIT_BIN
+      --bucket <BUCKET>               The S3 bucket the build context goes to [env: LAMBOX_IMAGE_BUCKET=]
+      --json                          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --prefix <PREFIX>               The key prefix in the bucket [default: lambox-images]
+      --lambox-init <PATH>            The lambox-init binary to add to the build context, as ./lambox-init: a static aarch64 build [env: LAMBOX_INIT_BIN=]
+      --no-lambox-init                Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN
       --memory <MEMORY>               Minimum memory, in MiB [default: 512]
-      --privileged                    additionalOsCapabilities ["ALL"]: lmv-init's root may then fence sessions (`lmv agent run` needs it)
+      --privileged                    additionalOsCapabilities ["ALL"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)
       --env <KEY=VALUE>               KEY=VALUE baked into the image. Repeatable
       --egress-connector <ARN>        A network connector ARN for the image's egress. Repeatable
       --base-image <ARN>              The base image. Default: the platform's Amazon Linux 2023 base
@@ -447,28 +447,28 @@ Options:
   -h, --help                          Print help
 ```
 
-#### `lmv image list`
+#### `lbx image list`
 
 ```text
 List the account's images, or with --managed the platform's base images
 
-Usage: lmv image list [OPTIONS]
+Usage: lbx image list [OPTIONS]
 
 Options:
       --managed            
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image get`
+#### `lbx image get`
 
 ```text
 Show one image and the builds of its latest version
 
-Usage: lmv image get [OPTIONS] <NAME>
+Usage: lbx image get [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  
@@ -476,17 +476,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image versions`
+#### `lbx image versions`
 
 ```text
 List an image's versions
 
-Usage: lmv image versions [OPTIONS] <NAME>
+Usage: lbx image versions [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  
@@ -494,17 +494,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image logs`
+#### `lbx image logs`
 
 ```text
 Print an image's build log from CloudWatch
 
-Usage: lmv image logs [OPTIONS] <NAME>
+Usage: lbx image logs [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  
@@ -515,17 +515,17 @@ Options:
       --lines <LINES>      Lines at most [default: 200]
       --profile <PROFILE>  AWS profile
       --follow             Keep printing new lines until interrupted
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image retire`
+#### `lbx image retire`
 
 ```text
 Mark a version INACTIVE
 
-Usage: lmv image retire [OPTIONS] <NAME> <VERSION>
+Usage: lbx image retire [OPTIONS] <NAME> <VERSION>
 
 Arguments:
   <NAME>     
@@ -534,17 +534,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image restore`
+#### `lbx image restore`
 
 ```text
 Mark a version ACTIVE again
 
-Usage: lmv image restore [OPTIONS] <NAME> <VERSION>
+Usage: lbx image restore [OPTIONS] <NAME> <VERSION>
 
 Arguments:
   <NAME>     
@@ -553,17 +553,17 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-#### `lmv image delete`
+#### `lbx image delete`
 
 ```text
 Delete an image, or one of its versions
 
-Usage: lmv image delete [OPTIONS] <NAME>
+Usage: lbx image delete [OPTIONS] <NAME>
 
 Arguments:
   <NAME>  
@@ -573,17 +573,17 @@ Options:
       --version <VERSION>  
       --profile <PROFILE>  AWS profile
       --yes                Do not ask first
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```
 
-### `lmv ssh`
+### `lbx ssh`
 
 ```text
 Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
 
-Usage: lmv ssh [OPTIONS] <ID> [-- <SSH_ARGS>...]
+Usage: lbx ssh [OPTIONS] <ID> [-- <SSH_ARGS>...]
 
 Arguments:
   <ID>           
@@ -594,24 +594,24 @@ Options:
   -u, --user <USER>        The user to log in as [default: root]
       --port <PORT>        The guest port sshd listens on, on 127.0.0.1 [default: 2222]
       --profile <PROFILE>  AWS profile
-      --config             Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH) instead of connecting. Its key, in ~/.lmv/ssh/ID/, stays authorized until --revoke
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --config             Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH) instead of connecting. Its key, in ~/.lambox/ssh/ID/, stays authorized until --revoke
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --revoke             Remove the --config key from the VM and delete it here
   -h, --help               Print help
 ```
 
-### `lmv plugin-manifest`
+### `lbx plugin-manifest`
 
 ```text
 Print the plugin manifest SAM CLI reads before it launches this binary
 
-Usage: lmv plugin-manifest [OPTIONS]
+Usage: lbx plugin-manifest [OPTIONS]
 
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LMV_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LMV_CONTEXT_FILE` also works
+      --json               Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
 ```

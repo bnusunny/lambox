@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "lambda-microvms"
+name = "lambox"
 version = "0.0.1"
-description = "Python SDK for AWS Lambda MicroVMs: control plane and the lmv-init daemon client"
+description = "Python SDK for AWS Lambda MicroVMs: control plane and the lambox-init daemon client"
 readme = "README.md"
 license = "Apache-2.0"
 # boto3 1.43.35, the first with lambda-microvms, needs Python 3.10.

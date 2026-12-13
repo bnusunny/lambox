@@ -1,8 +1,8 @@
-"""Sessions in lmv-init (docs/design/CREDENTIAL-BROKER.md §5) against real MicroVMs.
+"""Sessions in lambox-init (docs/design/CREDENTIAL-BROKER.md §5) against real MicroVMs.
 
 In a VM of the privileged image (`ALL` capabilities, image/probe/variants/priv) it checks:
 - health advertises `sessions`;
-- a session's execs run in its cgroup, as its user, with LMV_SESSION set;
+- a session's execs run in its cgroup, as its user, with LAMBOX_SESSION set;
 - `egress: open` refuses the metadata service and keeps other egress and DNS;
 - `egress: none` refuses everything but loopback;
 - a process in a session can neither leave the cgroup, nor detach the fence, nor drive the daemon;
@@ -24,7 +24,7 @@ import argparse
 import threading
 import time
 
-from lambda_microvms import ApiError, Daemon, Microvms, types
+from lambox import ApiError, Daemon, Microvms, types
 
 failures = 0
 MD_TOKEN = ("curl -s -m 3 -o /dev/null -w '%{http_code}' -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "
@@ -61,15 +61,15 @@ def privileged(vms: Microvms, image: str) -> None:
         check("health advertises sessions", "sessions" in d.health().features, str(d.health().features))
 
         s = d.session_put("s-open", "nobody")
-        check("PUT creates a session", (s.user, s.uid, s.egress, s.cgroup) == ("nobody", 65534, types.Egress.OPEN, "/sys/fs/cgroup/lmv/s-open"), repr(s))
+        check("PUT creates a session", (s.user, s.uid, s.egress, s.cgroup) == ("nobody", 65534, types.Egress.OPEN, "/sys/fs/cgroup/lambox/s-open"), repr(s))
         check("PUT again with the same spec returns it", d.session_put("s-open", "nobody") == s)
         check("PUT with a different spec conflicts",
               expect_api_error(lambda: d.session_put("s-open", "nobody", egress="none"), types.ErrorCode.E_SESSION_CONFLICT) == "ok")
         check("GET and list show it", d.session_get("s-open") == s and [x.id for x in d.session_list()] == ["s-open"])
 
-        who = out(d, "id -u; cut -d: -f3 /proc/self/cgroup; echo $LMV_SESSION; grep NoNewPrivs /proc/self/status", session="s-open")
-        check("a session exec runs as its user, in its cgroup, with LMV_SESSION", who.split() == ["65534", "/lmv/s-open", "s-open", "NoNewPrivs:", "1"], repr(who))
-        check("so do its children", out(d, "sh -c 'cut -d: -f3 /proc/self/cgroup'", session="s-open") == "/lmv/s-open")
+        who = out(d, "id -u; cut -d: -f3 /proc/self/cgroup; echo $LAMBOX_SESSION; grep NoNewPrivs /proc/self/status", session="s-open")
+        check("a session exec runs as its user, in its cgroup, with LAMBOX_SESSION", who.split() == ["65534", "/lambox/s-open", "s-open", "NoNewPrivs:", "1"], repr(who))
+        check("so do its children", out(d, "sh -c 'cut -d: -f3 /proc/self/cgroup'", session="s-open") == "/lambox/s-open")
         check("a different user in a session exec is refused",
               expect_api_error(lambda: d.run(["true"], user="root", session="s-open"), types.ErrorCode.E_EXEC_START) == "ok")
 
@@ -82,12 +82,12 @@ def privileged(vms: Microvms, image: str) -> None:
         plain = out(d, MD_TOKEN, user="nobody")
         check("outside any session, the same user still reaches the metadata service", plain == "200 exit=0", plain)
 
-        esc = out(d, "echo $$ > /sys/fs/cgroup/cgroup.procs; echo leave=$?; bpf-fence detach /sys/fs/cgroup/lmv/s-open >/dev/null 2>&1; echo detach=$?", session="s-open")
+        esc = out(d, "echo $$ > /sys/fs/cgroup/cgroup.procs; echo leave=$?; bpf-fence detach /sys/fs/cgroup/lambox/s-open >/dev/null 2>&1; echo detach=$?", session="s-open")
         check("a session process cannot leave its cgroup or detach the fence", "leave=1" in esc and "detach=1" in esc, repr(esc))
         ping = out(d, "curl -s -m 3 http://127.0.0.1:9100/v1/ping", session="s-open")
         check("a session process cannot drive the daemon", "E_FORBIDDEN_PEER" in ping, ping)
         check("the fence's programs are attached",
-              out(d, "bpf-fence query /sys/fs/cgroup/lmv/s-open").split() == ["connect4", "programs:", "1", "connect6", "programs:", "1"])
+              out(d, "bpf-fence query /sys/fs/cgroup/lambox/s-open").split() == ["connect4", "programs:", "1", "connect6", "programs:", "1"])
 
         d.session_put("s-none", "nobody", egress="none")
         ip = out(d, BY_ADDRESS, session="s-none")
@@ -118,7 +118,7 @@ def privileged(vms: Microvms, image: str) -> None:
         check("DELETE kills the session's running exec", r is not None and r.kind == types.ExecResultKind.SIGNALED and r.signal == "KILL", repr(r))
         check("and returns within a few seconds", time.monotonic() - t0 < 6, f"{time.monotonic() - t0:.1f} s")
         check("the session is gone", expect_api_error(lambda: d.session_get("s-open"), types.ErrorCode.E_SESSION_NOT_FOUND) == "ok")
-        check("its cgroup is removed", out(d, "test -e /sys/fs/cgroup/lmv/s-open; echo $?") == "1")
+        check("its cgroup is removed", out(d, "test -e /sys/fs/cgroup/lambox/s-open; echo $?") == "1")
         check("an exec in a deleted session is refused",
               expect_api_error(lambda: d.run(["true"], session="s-open"), types.ErrorCode.E_SESSION_NOT_FOUND) == "ok")
 

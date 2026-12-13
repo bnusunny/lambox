@@ -1,4 +1,4 @@
-"""Run SAM CLI's own plugin host code against lmv, without a `sam microvm` command.
+"""Run SAM CLI's own plugin host code against lbx, without a `sam microvm` command.
 
 SAM CLI's plugin launcher (`samcli/lib/plugins/launch.py`) and context builder
 (`samcli/lib/plugins/context.py`) exist on its `feat/sam-dev-ldk` branch, but nothing mounts
@@ -7,13 +7,13 @@ check the manifest's api range, split SAM CLI's own options out of argv, build t
 launch the plugin with the SAM_* environment, forward SIGTERM, delete the context file.
 
   context  print the context SAM CLI builds for `sam microvm <cmd>` in a project, after
-           validating it against SAM CLI's schema (how crates/lmv-plugin's fixture was made)
-  launch   run `sam microvm <cmd> <args>` as SAM CLI would, and exit with lmv's status.
+           validating it against SAM CLI's schema (how crates/lambox-plugin's fixture was made)
+  launch   run `sam microvm <cmd> <args>` as SAM CLI would, and exit with lbx's status.
            --images FILE adds a `microvm_images` array to the context, standing in for the
            proposed schema addition SAM CLI does not write yet.
 
     python sam_plugin_host.py --sam-cli ~/src/aws-sam-cli context --project DIR run
-    python sam_plugin_host.py --sam-cli ~/src/aws-sam-cli launch --project DIR --lmv BIN \
+    python sam_plugin_host.py --sam-cli ~/src/aws-sam-cli launch --project DIR --lbx BIN \
         [--images FILE] run [ARGS...]
 
 Needs a Python that has SAM CLI's dependencies; the SAM CLI source is put first on sys.path.
@@ -34,11 +34,11 @@ def main() -> int:
     sub = parser.add_subparsers(dest="mode", required=True)
     ctx = sub.add_parser("context")
     ctx.add_argument("--project", required=True)
-    ctx.add_argument("command", help="the lmv subcommand, e.g. run")
+    ctx.add_argument("command", help="the lbx subcommand, e.g. run")
     ctx.add_argument("args", nargs=argparse.REMAINDER)
     launch_p = sub.add_parser("launch")
     launch_p.add_argument("--project", required=True)
-    launch_p.add_argument("--lmv", required=True)
+    launch_p.add_argument("--lbx", required=True)
     launch_p.add_argument("--images", help="JSON file with a microvm_images array to add to the context")
     launch_p.add_argument("command")
     launch_p.add_argument("args", nargs=argparse.REMAINDER)
@@ -58,12 +58,12 @@ def main() -> int:
         print(json.dumps(context, indent=1, default=str))
         return 0
 
-    manifest = json.loads(subprocess.run([a.lmv, "plugin-manifest"], capture_output=True, text=True, check=True).stdout)
-    launch.check_api(manifest, "lmv")
+    manifest = json.loads(subprocess.run([a.lbx, "plugin-manifest"], capture_output=True, text=True, check=True).stdout)
+    launch.check_api(manifest, "lbx")
     if a.images:
         with open(a.images) as f:
             context["microvm_images"] = json.load(f)
-    return launch.run([a.lmv, a.command, *opts.rest], command_path, project, context, env, output=opts.output)
+    return launch.run([a.lbx, a.command, *opts.rest], command_path, project, context, env, output=opts.output)
 
 
 if __name__ == "__main__":

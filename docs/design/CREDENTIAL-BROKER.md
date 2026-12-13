@@ -1,6 +1,6 @@
 # Credential broker: short-lived, scoped credentials for coding agents in a MicroVM
 
-Status: design for review, 2026-12-10. Option 2 of the coding-agent options: the agent runs inside the VM, unmodified, and `lmv-init` hands it credentials that are short-lived, narrow, and tied to one session. A prototype (Claude Code on Bedrock, §10) is measured. The broker itself is not implemented.
+Status: design for review, 2026-12-10. Option 2 of the coding-agent options: the agent runs inside the VM, unmodified, and `lambox-init` hands it credentials that are short-lived, narrow, and tied to one session. A prototype (Claude Code on Bedrock, §10) is measured. The broker itself is not implemented.
 
 Related: `VIRTUAL-FUNCTIONS.md` (code mode, where the agent gets no credential at all) and `REMOTE-EXECUTOR.md` (the agent runs outside and the VM only executes its tools).
 
@@ -29,7 +29,7 @@ New here: AWS SDKs read credentials from a container-credentials endpoint (`AWS_
 
 | Party | Holds | Runs as |
 |---|---|---|
-| `lmv-init` (the broker) | the execution role's credentials; the right to mint session credentials | root |
+| `lambox-init` (the broker) | the execution role's credentials; the right to mint session credentials | root |
 | The client that starts a session (CLI, SDK, orchestrator) | the decision of what a session may have | outside the VM |
 | The agent and its tools | its session's credentials only | a non-root uid, in the session's cgroup |
 | Token vendors (Lambda functions) | long-lived secrets: a GitHub App's private key, API keys | outside the VM |
@@ -40,11 +40,11 @@ The agent is trusted to use what it is given and nothing more. Not defended: an 
 
 ### 4.1 AWS, including the model: a per-session role
 
-- At session start, `lmv-init` calls `sts:AssumeRole` with the execution role's credentials. It assumes the session role the client named, adds a session policy that narrows it further, and sets the duration.
-  - Session tags: `lmv:session`, `lmv:microvm`.
+- At session start, `lambox-init` calls `sts:AssumeRole` with the execution role's credentials. It assumes the session role the client named, adds a session policy that narrows it further, and sets the duration.
+  - Session tags: `lambox:session`, `lambox:microvm`.
   - `SourceIdentity`: the session id. It stays on every later chained session, so CloudTrail ties each call to the session.
 - This is role chaining, so a session credential lasts at most one hour. The broker refreshes it before expiry from the platform's current execution-role credentials.
-- The agent reads it from a container-credentials endpoint served by `lmv-init` on loopback:
+- The agent reads it from a container-credentials endpoint served by `lambox-init` on loopback:
   - `AWS_CONTAINER_CREDENTIALS_FULL_URI=http://127.0.0.1:9180/v1/creds/aws`;
   - `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE` names a file owned by the session's uid, mode `0400`, holding a token unique to the session.
   - The broker checks the token, and also the caller: its socket's uid and cgroup, read as the existing peer check reads them. A token copied into another session fails.
@@ -55,10 +55,10 @@ The session role's trust policy allows the execution role to assume it. One exec
 
 ### 4.2 Git: a credential helper
 
-- git runs `lmv-init git-credential` as its credential helper for every operation that needs a credential. The helper asks the daemon's loopback credentials endpoint for the session's credential for that host (§15).
-- For GitHub: `lmv-init` asks a token vendor, a Lambda function invoked with the execution role (the virtual-function path). The vendor holds the GitHub App's private key and returns an installation token. The token is limited to the session's repositories and permissions (for example `contents: write` on one repository), and GitHub expires it after one hour.
+- git runs `lambox-init git-credential` as its credential helper for every operation that needs a credential. The helper asks the daemon's loopback credentials endpoint for the session's credential for that host (§15).
+- For GitHub: `lambox-init` asks a token vendor, a Lambda function invoked with the execution role (the virtual-function path). The vendor holds the GitHub App's private key and returns an installation token. The token is limited to the session's repositories and permissions (for example `contents: write` on one repository), and GitHub expires it after one hour.
 - GitLab and others: project or group access tokens, minted the same way with the shortest lifetime the host allows.
-- The App's private key never enters the VM. `lmv-init` caches the token per session until shortly before expiry.
+- The App's private key never enters the VM. `lambox-init` caches the token per session until shortly before expiry.
 
 ### 4.3 Package registries
 
@@ -86,8 +86,8 @@ A session is the unit of policy. The client, which is trusted, declares it when 
 }
 ```
 
-Then `lmv-init`:
-- creates the cgroup `/sys/fs/cgroup/lmv/s-7` and attaches the session's BPF programs, which refuse the metadata service and carry the egress policy;
+Then `lambox-init`:
+- creates the cgroup `/sys/fs/cgroup/lambox/s-7` and attaches the session's BPF programs, which refuse the metadata service and carry the egress policy;
 - writes the token file, creates the session's home if needed, and sets the agent's environment (the credentials URI, the token file, the git helper);
 - starts the exec in the cgroup as `uid`.
 
@@ -104,12 +104,12 @@ Protocol change: `ExecStartRequest` gains `session`. A new `PUT /v1/sessions/{id
 
 Egress limits where a leaked credential can go, and what an agent can reach at all.
 - **By address:** the session's `connect4`/`connect6`/`sendmsg` BPF programs allow listed CIDRs and ports and refuse the rest. This is measured (fence probe) and simple, but most hosts are behind CDNs with changing addresses.
-- **By name:** the session's DNS traffic (port 53, to any address) is redirected to a resolver in `lmv-init`. It answers only allowed names and adds each answer's addresses to a per-session BPF map of allowed addresses. This is the pattern FQDN network policies use. **Built** (§16), without TTL expiry.
+- **By name:** the session's DNS traffic (port 53, to any address) is redirected to a resolver in `lambox-init`. It answers only allowed names and adds each answer's addresses to a per-session BPF map of allowed addresses. This is the pattern FQDN network policies use. **Built** (§16), without TTL expiry.
 - `open` mode (everything except the metadata service) stays available for trusted work.
 
 ## 8. Audit
 
-- `lmv-init` writes one line per issuance to its stdout, which goes to the VM's runtime log stream: session, kind, scope, expiry, and the requesting pid. Credential values are never logged.
+- `lambox-init` writes one line per issuance to its stdout, which goes to the VM's runtime log stream: session, kind, scope, expiry, and the requesting pid. Credential values are never logged.
 - CloudTrail records every `AssumeRole` with the session tags and `SourceIdentity`, and every later AWS call, Bedrock included, with the role session name and `SourceIdentity`.
 - GitHub's audit log shows the App's installation tokens and what they did.
 
@@ -153,11 +153,11 @@ Egress limits where a leaked credential can go, and what an agent can reach at a
 
 ## 12. Plan
 
-1. Sessions in `lmv-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
+1. Sessions in `lambox-init`: `PUT /v1/sessions`, cgroups, uids, the BPF fence, and the session's environment. **Built** (§13).
 2. The AWS endpoint with role chaining, refresh, and the `/resume` reset. Probe: Claude Code on Bedrock with a session role and a session policy, with a denied call shown in CloudTrail. **Built** (§14).
 3. The git helper and a GitHub token vendor. **Built** (§15): a session cloned, committed and pushed to a private repository with a GitHub App token, and a push to another repository was refused.
 4. Address-based egress for sessions, then the DNS-based allow list. **Built** together as `egress: allow` (§16).
-5. `lmv agent run`: a CLI command that starts a session and an agent in one step. **Built** (`crates/lmv/src/agent.rs`, README): Claude Code on Bedrock, egress `allow` by default, the repository cloned on a new branch, the result as a patch or (`--push`) a pushed branch. Both measured live.
+5. `lbx agent run`: a CLI command that starts a session and an agent in one step. **Built** (`crates/lbx/src/agent.rs`, README): Claude Code on Bedrock, egress `allow` by default, the repository cloned on a new branch, the result as a patch or (`--push`) a pushed branch. Both measured live.
 
 ## 13. Sessions as built (step 1)
 
@@ -171,18 +171,18 @@ What exists now, narrower than §5's full declaration: a session has a user and 
   - the id format;
   - the user exists and is not root, else 400;
   - the VM can fence, else 501 `E_SESSION_UNFENCED`. The daemon is root, `/sys/fs/cgroup` is cgroup v2 and writable, and a BPF program loads. This is checked once and cached; `/v1/health` lists `sessions` only when it holds.
-- **Cgroup and fence:** each session is `/sys/fs/cgroup/lmv/<id>`, with `lmv-bpf` programs attached (`BPF_F_ALLOW_MULTI`).
+- **Cgroup and fence:** each session is `/sys/fs/cgroup/lambox/<id>`, with `lambox-bpf` programs attached (`BPF_F_ALLOW_MULTI`).
   - `open`: `connect4` and `connect6` refuse `169.254.169.254` and its IPv4-mapped form.
   - `none`: `connect4`, `connect6`, `sendmsg4` and `sendmsg6` allow only `127.0.0.0/8`, `::1` and `::ffff:127.0.0.0/104`.
   - If a program fails to load or attach, the cgroup is removed and the request fails. No session exists without its fence.
 - **Starting an exec:**
-  - The daemon starts `lmv-init __session-exec <cgroup> <uid> <gid> <program> <argv...>` instead of the program.
+  - The daemon starts `lambox-init __session-exec <cgroup> <uid> <gid> <program> <argv...>` instead of the program.
   - The helper runs before any runtime thread exists. It writes `0` to the cgroup's `cgroup.procs`, clears the supplementary groups, sets the real, effective and saved gid and uid, checks them, and `exec`s the program. So the program's first instruction already runs fenced, as the session's user.
-  - The exec's environment gets `LMV_SESSION=<id>`. A `user` other than the session's is refused (`E_EXEC_START`).
+  - The exec's environment gets `LAMBOX_SESSION=<id>`. A `user` other than the session's is refused (`E_EXEC_START`).
 - **`DELETE`:** removes the session from the table, writes `1` to `cgroup.kill`, waits up to 5 s for `populated 0`, and removes the directory.
 - **Where the code is:**
-  - `crates/lmv-bpf` is the workspace's only `unsafe` code, in its own crate so `lmv-init` keeps `unsafe_code = "forbid"`. Its tests run each program in a small interpreter.
-  - `crates/lmv-init/src/sessions.rs` holds the registry, the routes and the helper.
+  - `crates/lambox-bpf` is the workspace's only `unsafe` code, in its own crate so `lambox-init` keeps `unsafe_code = "forbid"`. Its tests run each program in a small interpreter.
+  - `crates/lambox-init/src/sessions.rs` holds the registry, the routes and the helper.
 - **SDKs:** Python and Node have `session_put/get/list/delete` (`sessionPut` and so on), and `run(..., session=...)`.
 
 ## 14. Per-session AWS credentials as built (step 2)
@@ -190,9 +190,9 @@ What exists now, narrower than §5's full declaration: a session has a user and 
 - **Spec:** `SessionSpec.aws { role_arn, policy?, duration_seconds? }`, where `policy` is the JSON text of an IAM policy document. `SessionInfo.aws_role_arn` reports the role.
   - Checked before anything is created: a role ARN, a duration of 900 to 3600, and a policy that parses as a JSON object. Each failure is 400.
   - The session role's trust policy must let the execution role call `sts:AssumeRole`, `sts:TagSession` and `sts:SetSourceIdentity`.
-- **Endpoint:** `GET http://127.0.0.1:9180/v1/creds/aws` (`LMV_INIT_CREDS_PORT`), a separate loopback listener opened with the first session that has `aws` (or, since step 3, `git`). It answers in the container-credentials format: `AccessKeyId`, `SecretAccessKey`, `Token`, `Expiration`.
+- **Endpoint:** `GET http://127.0.0.1:9180/v1/creds/aws` (`LAMBOX_INIT_CREDS_PORT`), a separate loopback listener opened with the first session that has `aws` (or, since step 3, `git`). It answers in the container-credentials format: `AccessKeyId`, `SecretAccessKey`, `Token`, `Expiration`.
   - A session exec gets `AWS_CONTAINER_CREDENTIALS_FULL_URI`, `AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE`, and `AWS_REGION`/`AWS_DEFAULT_REGION` from the daemon's own region.
-  - The token is 32 random bytes as hex, in `/run/lmv/sessions/<id>.token` (mode 0400, owned by the session's user).
+  - The token is 32 random bytes as hex, in `/run/lambox/sessions/<id>.token` (mode 0400, owned by the session's user).
 - **Who is served,** in order:
   - the `Authorization` header is a session's token (compared without early exit);
   - the connection's socket belongs to the session's uid (`/proc/net/tcp`);
@@ -200,11 +200,11 @@ What exists now, narrower than §5's full declaration: a session has a user and 
 
   Anything else is 403, with the reason logged. A copied token fails: another session of the same user, the same user outside any session, and root were all refused (measured).
 - **Minting:** `aws-sdk-sts` `AssumeRole`, with the execution role from the IMDS credentials provider and nothing else.
-  - `RoleSessionName` and `SourceIdentity` are `lmv-<id>`; tags are `lmv:session` and `lmv:microvm`; the session policy is added when there is one; the duration defaults to 3600.
+  - `RoleSessionName` and `SourceIdentity` are `lambox-<id>`; tags are `lambox:session` and `lambox:microvm`; the session policy is added when there is one; the duration defaults to 3600.
   - The result is cached per session behind an async lock, so concurrent requests mint once, and renewed when under 5 minutes are left. A failed `AssumeRole` is 502 with STS's error.
   - The `/resume` hook drops every cached credential. `DELETE` drops the session's and removes its token file.
-- **Audit:** lines on stderr in the runtime log, for example `session s-agent aws credentials for <role> as lmv-s-agent, until <time>` and `session s-agent aws credentials refused: pid 105 is in /lmv/s-wide, not the session's cgroup`. No values.
-- **Build:** `lmv-init` now links the AWS SDK and rustls with aws-lc-rs, which compiles C. `image/probe/build-init.sh` therefore builds with `cargo zigbuild` (zig as the musl C cross compiler). The static aarch64 binary grew from 2.1 MB to 9.6 MB.
+- **Audit:** lines on stderr in the runtime log, for example `session s-agent aws credentials for <role> as lmv-s-agent, until <time>` and `session s-agent aws credentials refused: pid 105 is in /lambox/s-wide, not the session's cgroup`. No values.
+- **Build:** `lambox-init` now links the AWS SDK and rustls with aws-lc-rs, which compiles C. `image/probe/build-init.sh` therefore builds with `cargo zigbuild` (zig as the musl C cross compiler). The static aarch64 binary grew from 2.1 MB to 9.6 MB.
 
 Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The credential broker's AWS credentials". Renewal (`tools/e2e/renewal_probe.py`): a 900-second session was renewed every 10 minutes for 52 minutes, across a rotation of the execution role's own key, with no failed request; see "Credential renewal over 52 minutes".
 
@@ -212,26 +212,26 @@ Live (`tools/e2e/broker_probe.py`, 19 of 19): see `PLATFORM-FINDINGS.md`, "The c
 
 - **Spec:** `SessionSpec.git`, a list of `{ host, repositories, permissions?, vendor }`. `repositories` are `owner/name`; `permissions` is passed to the vendor as is (for GitHub, for example `{"contents": "write"}`); `vendor` is a Lambda function name or ARN. `SessionInfo.git_hosts` reports the hosts.
   - Checked before anything is created: a host name with a dot, each host once, at least one repository, each `owner/name` of `A-Z a-z 0-9 - _ .` and neither part `.` or `..`, and a vendor. Each failure is 400.
-- **git configuration:** a session exec with `git` gets, after any `GIT_CONFIG_*` entries of the request's own, three per host: `credential.https://<host>.helper` empty (which drops helpers configured elsewhere for that host), then `/usr/local/bin/lmv-init git-credential` (the daemon's own path), then `credential.https://<host>.useHttpPath true`, so git sends the repository's path. It also gets `LMV_CREDS_URL` and `LMV_CREDS_TOKEN_FILE`; the token and its file are shared with `aws` (one per session).
-- **Helper:** `lmv-init git-credential get` runs before the runtime starts, reads git's `protocol`, `host` and `path`, and makes one blocking request to `GET /v1/creds/git?host=&path=` with the token. It prints `username`, `password` and `password_expiry_utc` (git 2.41 and later use the last). It answers nothing for a protocol other than `https`, and it refuses a broker URL that is not `http://127.0.0.1:<port>`. `store` and `erase` do nothing.
+- **git configuration:** a session exec with `git` gets, after any `GIT_CONFIG_*` entries of the request's own, three per host: `credential.https://<host>.helper` empty (which drops helpers configured elsewhere for that host), then `/usr/local/bin/lambox-init git-credential` (the daemon's own path), then `credential.https://<host>.useHttpPath true`, so git sends the repository's path. It also gets `LAMBOX_CREDS_URL` and `LAMBOX_CREDS_TOKEN_FILE`; the token and its file are shared with `aws` (one per session).
+- **Helper:** `lambox-init git-credential get` runs before the runtime starts, reads git's `protocol`, `host` and `path`, and makes one blocking request to `GET /v1/creds/git?host=&path=` with the token. It prints `username`, `password` and `password_expiry_utc` (git 2.41 and later use the last). It answers nothing for a protocol other than `https`, and it refuses a broker URL that is not `http://127.0.0.1:<port>`. `store` and `erase` do nothing.
 - **Who is served:** the same three checks as AWS (§14), then the host must be one of the session's and, when git sends a path, the repository one of the host's. Otherwise 403, logged.
 - **Minting:** the daemon invokes the vendor with the execution role (`aws-sdk-lambda`), with `{host, repositories, permissions, session, microvm_id}`. The vendor answers `{username, password, expires_at}` (RFC 3339) or `{error}`. One token per (session, host) covers all the host's listed repositories, so a vendor that refuses one refuses the session's access to the host. The token is cached behind an async lock and renewed when under 5 minutes are left; `/resume` and `DELETE` drop it like AWS credentials. A vendor error, a function error or a malformed answer is 502, logged.
 - **Audit:** `session s-git git credentials for github.com (org/app, org/tools) from <vendor>, until <time>`, and `... refused: <why>`. No values. CloudTrail records the `Invoke` only as a data event.
 - **The vendor** needs `lambda:InvokeFunction` for the execution role on that function. Two exist:
   - `image/probe/git-vendor/handler.py`, a test stub that mints random strings (`lmv-probe-git-vendor`).
-  - `image/probe/github-vendor/index.mjs`, the GitHub vendor (`lmv-probe-github-vendor`, Node.js 22, no dependencies beyond the runtime's AWS SDK). It reads `{app_id, private_key}` from the secret named by `LMV_GITHUB_APP_SECRET`, signs a 9-minute RS256 JWT as the App, finds the App's installation on the repositories' owner (`GET /repos/<owner>/<repo>/installation`, cached), and calls `POST /app/installations/<id>/access_tokens` with the repository names and `permissions` (default `contents: read`). It answers `x-access-token` and the token, which GitHub expires after one hour. It refuses a host other than `github.com` and repositories of more than one owner, and passes GitHub's refusal on (422 for a repository the installation cannot reach). It logs each mint with the permissions GitHub granted, never the token.
-  - Its role, `lmv-probe-github-vendor-role`, may read only that secret. The execution role never sees the key. `image/probe/iam/create-github-vendor.sh` creates both; the test App is `lmv-test-vendor-bnusunny`, registered with `image/probe/github-app/create-app.html` (GitHub's manifest flow) and installed on `bnusunny/lmv` only.
+  - `image/probe/github-vendor/index.mjs`, the GitHub vendor (`lmv-probe-github-vendor`, Node.js 22, no dependencies beyond the runtime's AWS SDK). It reads `{app_id, private_key}` from the secret named by `LAMBOX_GITHUB_APP_SECRET`, signs a 9-minute RS256 JWT as the App, finds the App's installation on the repositories' owner (`GET /repos/<owner>/<repo>/installation`, cached), and calls `POST /app/installations/<id>/access_tokens` with the repository names and `permissions` (default `contents: read`). It answers `x-access-token` and the token, which GitHub expires after one hour. It refuses a host other than `github.com` and repositories of more than one owner, and passes GitHub's refusal on (422 for a repository the installation cannot reach). It logs each mint with the permissions GitHub granted, never the token.
+  - Its role, `lmv-probe-github-vendor-role`, may read only that secret. The execution role never sees the key. `image/probe/iam/create-github-vendor.sh` creates both; the test App is `lmv-test-vendor-bnusunny`, registered with `image/probe/github-app/create-app.html` (GitHub's manifest flow) and installed on `bnusunny/lambox` only.
 
 Live (`tools/e2e/git_probe.py`, 20 of 20, stub vendor; `tools/e2e/git_push_probe.py`, 12 of 12, GitHub): see `PLATFORM-FINDINGS.md`, "The credential broker's git credentials" and "Pushing to GitHub from a session".
 
 ## 16. Allow-list egress as built (step 4)
 
 - **Spec:** `egress: "allow"` with `allow`, a list of up to 256 entries: a host name (`github.com`), a wildcard for its subdomains (`*.amazonaws.com`, which does not cover `amazonaws.com` itself), or an IPv4 address or network (`10.0.0.0/16`). Names and single addresses take an optional `:port`. Checked before anything is created: anything that covers 169.254.169.254 is refused, as are IPv6 entries, a port on a network, and `allow` without `egress: allow`. Each failure is 400. `SessionInfo.allow` reports the list.
-- **Fence** (`lmv_bpf::attach_allow`), per session:
+- **Fence** (`lambox_bpf::attach_allow`), per session:
   - `connect4` and `sendmsg4`: loopback is allowed. Port 53, to any address, is rewritten to the session's resolver on `127.0.0.1:<port>`. Anything else is allowed only when the session's LPM-trie map matches `{address, port}`. Entries are networks with any port, or one address with one port.
   - `recvmsg4`: a datagram from the resolver shows as coming from the address the socket sent its query to. Resolvers such as c-ares drop answers from any other source. The DNS path records each socket's original destination in an LRU hash keyed by socket cookie.
   - IPv6: loopback only (`LOOPBACK_ONLY_6`), and the resolver answers no AAAA records, so clients use IPv4.
-- **Resolver** (`crates/lmv-init/src/egress.rs`): UDP and TCP on the same loopback port, one per session, outside the session's cgroup.
+- **Resolver** (`crates/lambox-init/src/egress.rs`): UDP and TCP on the same loopback port, one per session, outside the session's cgroup.
   - An allowed name with type `A` is forwarded to the guest's resolver (the first IPv4 `nameserver` in `/etc/resolv.conf`, 127.0.0.2 in the VM). Before the answer is returned, each address in it goes into the map, with the rule's port when it has one.
   - Other types for an allowed name get an empty answer. Other names get `NXDOMAIN`, logged as `session <id> egress refused: <name> is not allowed`.
   - Link-local and `0.0.0.0/8` answers are never added to the map, so an allowed name that resolves to the metadata service does not open it.

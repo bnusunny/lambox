@@ -1,6 +1,6 @@
 /**
  * The language-neutral conformance vectors (schema/vectors) against the generated types, with
- * the rules the Rust runner (crates/lmv-testkit) uses: a valid case parses and survives a round
+ * the rules the Rust runner (crates/lambox-testkit) uses: a valid case parses and survives a round
  * trip unchanged; an invalid case is refused.
  */
 

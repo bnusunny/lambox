@@ -11,19 +11,19 @@ case "$arch" in
 esac
 region=${AWS_REGION:-us-west-2}
 account=$(aws sts get-caller-identity --query Account --output text)
-bucket=${LMV_PROBE_BUCKET:-lmv-probe-$account-$region}
+bucket=${LAMBOX_PROBE_BUCKET:-lambox-probe-$account-$region}
 role=arn:aws:iam::$account:role/lmv-probe-build-role
-name=${2:-lmv-probe-$arch}
+name=${2:-lambox-probe-$arch}
 # The zip in the bucket. Variants are made by build-variants.sh, for example
-# LMV_PROBE_ZIP=copyfrom-arm64.zip
-zip=${LMV_PROBE_ZIP:-probe-$arch.zip}
+# LAMBOX_PROBE_ZIP=copyfrom-arm64.zip
+zip=${LAMBOX_PROBE_ZIP:-probe-$arch.zip}
 # Environment variables baked into the image, as a JSON object. For example the open-bind
-# variant of T23: LMV_PROBE_IMAGE_ENV='{"LMV_PROBE_BIND":"0.0.0.0"}'
-image_env=${LMV_PROBE_IMAGE_ENV:-"{}"}
+# variant of T23: LAMBOX_PROBE_IMAGE_ENV='{"LAMBOX_PROBE_BIND":"0.0.0.0"}'
+image_env=${LAMBOX_PROBE_IMAGE_ENV:-"{}"}
 # additionalOsCapabilities, as a JSON list; left out when unset. Privileged mode:
-# LMV_PROBE_CAPS='["ALL"]'
+# LAMBOX_PROBE_CAPS='["ALL"]'
 caps_field=""
-[ -n "${LMV_PROBE_CAPS:-}" ] && caps_field="\"additionalOsCapabilities\": $LMV_PROBE_CAPS,"
+[ -n "${LAMBOX_PROBE_CAPS:-}" ] && caps_field="\"additionalOsCapabilities\": $LAMBOX_PROBE_CAPS,"
 # GetMicrovmImage takes the image ARN, not the name (measured 2026-12-09).
 image_arn=arn:aws:lambda:$region:$account:microvm-image:$name
 input=$(mktemp)
@@ -49,7 +49,7 @@ cat >"$input" <<JSON
       "validate": "ENABLED", "validateTimeoutInSeconds": 300
     }
   },
-  "tags": { "project": "lmv-probe" },
+  "tags": { "project": "lambox-probe" },
   $caps_field
   "environmentVariables": $image_env
 }

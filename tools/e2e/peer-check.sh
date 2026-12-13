@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The daemon's peer check in a real VM: a probe running as nobody inside the guest calls the
 # daemon (expect 403 E_FORBIDDEN_PEER), and the root app makes the same call (expect 200).
-# Prints what each probe recorded. Usage: peer-check.sh <microvm-id> [lmv-binary]
+# Prints what each probe recorded. Usage: peer-check.sh <microvm-id> [lbx-binary]
 set -uo pipefail
-id=${1:?usage: peer-check.sh <microvm-id> [lmv-binary]}
-lmv=${2:-target/release/lmv}
+id=${1:?usage: peer-check.sh <microvm-id> [lbx-binary]}
+lbx=${2:-target/release/lbx}
 work=$(mktemp -d)
 pids=()
 cleanup() {
@@ -13,11 +13,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-"$lmv" exec "$id" --user nobody -- /usr/local/bin/lmv-probe --port 9200 >"$work/nobody-probe.out" 2>&1 &
+"$lbx" exec "$id" --user nobody -- /usr/local/bin/lambox-probe --port 9200 >"$work/nobody-probe.out" 2>&1 &
 pids+=($!)
-"$lmv" port-forward "$id" 0:9200 2>"$work/pf-nobody.err" &
+"$lbx" port-forward "$id" 0:9200 2>"$work/pf-nobody.err" &
 pids+=($!)
-"$lmv" port-forward "$id" 0:9101 2>"$work/pf-root.err" &
+"$lbx" port-forward "$id" 0:9101 2>"$work/pf-root.err" &
 pids+=($!)
 for _ in $(seq 1 50); do
   grep -q Forwarding "$work/pf-nobody.err" && grep -q Forwarding "$work/pf-root.err" && break

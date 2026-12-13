@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "app_exited": {
-      "description": "Exit status of the app when it has ended and the daemon keeps running\n(`LMV_INIT_ON_CHILD_EXIT=keep`): the code, or 128 plus the signal.",
+      "description": "Exit status of the app when it has ended and the daemon keeps running\n(`LAMBOX_INIT_ON_CHILD_EXIT=keep`): the code, or 128 plus the signal.",
       "type": [
         "integer",
         "null"

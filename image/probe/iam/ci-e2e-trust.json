@@ -11,7 +11,7 @@
       "Condition": {
         "StringEquals": {
           "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-          "token.actions.githubusercontent.com:sub": "repo:bnusunny@12918/lmv@1490481748:environment:aws-e2e"
+          "token.actions.githubusercontent.com:sub": "repo:bnusunny@12918/lambox@1490481748:environment:aws-e2e"
         }
       }
     }

@@ -1,5 +1,5 @@
 /**
- * Client for the `lmv-init` daemon API in a MicroVM (docs/design/PROTOCOL-DRAFT.md).
+ * Client for the `lambox-init` daemon API in a MicroVM (docs/design/PROTOCOL-DRAFT.md).
  *
  * A `Daemon` reaches one VM's daemon, either through the platform endpoint (minting and
  * refreshing an auth token scoped to the daemon port with `CreateMicrovmAuthToken`) or directly
@@ -13,11 +13,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { CreateMicrovmAuthTokenCommand } from "@aws-sdk/client-lambda-microvms";
 import WebSocket from "ws";
 
-import { ApiError, HttpError, InvalidError, LmvError, ProtocolMismatch, TransportError, fromAws, fromHttp } from "./errors.js";
+import { ApiError, HttpError, InvalidError, LamboxError, ProtocolMismatch, TransportError, fromAws, fromHttp } from "./errors.js";
 import * as t from "./types.js";
 
 export const DAEMON_PORT = 9100;
-export const PROTO_HEADER = "X-Lmv-Proto";
+export const PROTO_HEADER = "X-Lambox-Proto";
 export const PROTO_VERSION = 1;
 const SUPPORTED_PROTO: readonly [number, number] = [PROTO_VERSION, PROTO_VERSION];
 
@@ -38,7 +38,7 @@ function backoff(delay: number): number {
  * yes. The daemon's own answer about the stream or tunnel (no such exec, nothing listening on
  * the port) goes back to the caller at once, retryable or not. */
 function retryOpen(e: unknown): boolean {
-  return e instanceof LmvError && e.retryable && !(e instanceof ApiError);
+  return e instanceof LamboxError && e.retryable && !(e instanceof ApiError);
 }
 
 /** What the SDK needs from an AWS SDK client: `send`. A `LambdaMicrovmsClient`, or a stub. */
@@ -374,7 +374,7 @@ export class ExecFollower implements AsyncIterableIterator<ExecEvent> {
           this.current = await this.open();
           break;
         } catch (e) {
-          if (!(e instanceof LmvError) || !e.retryable || Date.now() + delay > deadline) throw e;
+          if (!(e instanceof LamboxError) || !e.retryable || Date.now() + delay > deadline) throw e;
           await sleep(delay);
           delay = Math.min(delay * 2, 5000);
         }
@@ -673,7 +673,7 @@ export class Daemon {
       try {
         return await this.send(method, path, body, { fresh, timed: true, timeoutMs: opts.timeoutMs });
       } catch (e) {
-        if (!(e instanceof LmvError)) throw e;
+        if (!(e instanceof LamboxError)) throw e;
         if (e instanceof HttpError && e.status === 403 && !fresh && this.auth !== undefined) {
           fresh = true;
           continue;
@@ -722,7 +722,7 @@ export class Daemon {
           return health;
         }
       } catch (e) {
-        if (!(e instanceof LmvError) || !e.retryable) throw e;
+        if (!(e instanceof LamboxError) || !e.retryable) throw e;
       }
       if (Date.now() >= deadline) throw new InvalidError("the daemon did not report ready in time");
       await sleep(500);

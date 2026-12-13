@@ -1,4 +1,4 @@
-"""The asyncio API against a real lmv-init (see conftest.py), and AsyncMicrovms against a stub
+"""The asyncio API against a real lambox-init (see conftest.py), and AsyncMicrovms against a stub
 boto3 client."""
 
 import asyncio
@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import start_vm
-from lambda_microvms import ApiError, Exit, InvalidError, Offsets, Stdout, types
-from lambda_microvms.aio import AsyncDaemon, AsyncMicrovms
+from lambox import ApiError, Exit, InvalidError, Offsets, Stdout, types
+from lambox.aio import AsyncDaemon, AsyncMicrovms
 
 
 def run(coro):

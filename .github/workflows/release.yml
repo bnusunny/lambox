@@ -63,8 +63,8 @@ jobs:
           - target: aarch64-unknown-linux-musl
             os: ubuntu-latest
             zig: true
-            # lmv-init runs in the guest; `lmv image build --lmv-init` takes this build.
-            lmv-init: true
+            # lambox-init runs in the guest; `lbx image build --lambox-init` takes this build.
+            lambox-init: true
           - target: aarch64-apple-darwin
             os: macos-latest
             smoke: true
@@ -92,20 +92,20 @@ jobs:
           version: 0.14.1
       - if: matrix.zig
         run: cargo install cargo-zigbuild --version 0.23.4 --locked
-      - name: build lmv
+      - name: build lbx
         run: |
           if [ "${{ matrix.zig }}" = true ]; then
-            cargo zigbuild --release --locked -p lmv --target ${{ matrix.target }}
+            cargo zigbuild --release --locked -p lbx --target ${{ matrix.target }}
           else
-            cargo build --release --locked -p lmv --target ${{ matrix.target }}
+            cargo build --release --locked -p lbx --target ${{ matrix.target }}
           fi
-      - if: matrix.lmv-init
-        name: build lmv-init
-        run: cargo zigbuild --release --locked -p lmv-init --target ${{ matrix.target }}
+      - if: matrix.lambox-init
+        name: build lambox-init
+        run: cargo zigbuild --release --locked -p lambox-init --target ${{ matrix.target }}
       # A Linux binary must be static: the installer puts it on any distribution.
       - if: matrix.zig
         run: |
-          for bin in target/${{ matrix.target }}/release/lmv target/${{ matrix.target }}/release/lmv-init; do
+          for bin in target/${{ matrix.target }}/release/lbx target/${{ matrix.target }}/release/lambox-init; do
             [ -f "$bin" ] || continue
             if readelf -l "$bin" | grep -q INTERP || readelf -d "$bin" | grep -q NEEDED; then
               echo "::error::$bin is not statically linked"; exit 1
@@ -113,21 +113,21 @@ jobs:
             echo "$bin is static"
           done
       - if: matrix.smoke
-        run: target/${{ matrix.target }}/release/lmv --version
+        run: target/${{ matrix.target }}/release/lbx --version
       - name: package
         run: |
           mkdir -p dist stage
           cp LICENSE README.md stage/
-          name=lmv-${{ matrix.target }}
+          name=lbx-${{ matrix.target }}
           if [[ "${{ matrix.target }}" == *windows* ]]; then
-            cp target/${{ matrix.target }}/release/lmv.exe stage/
-            (cd stage && 7z a -tzip "../dist/$name.zip" lmv.exe LICENSE README.md > /dev/null)
+            cp target/${{ matrix.target }}/release/lbx.exe stage/
+            (cd stage && 7z a -tzip "../dist/$name.zip" lbx.exe LICENSE README.md > /dev/null)
           else
-            cp target/${{ matrix.target }}/release/lmv stage/
-            tar -C stage -czf "dist/$name.tar.gz" lmv LICENSE README.md
+            cp target/${{ matrix.target }}/release/lbx stage/
+            tar -C stage -czf "dist/$name.tar.gz" lbx LICENSE README.md
           fi
-          if [ "${{ matrix.lmv-init }}" = true ]; then
-            tar -C target/${{ matrix.target }}/release -czf "dist/lmv-init-${{ matrix.target }}.tar.gz" lmv-init
+          if [ "${{ matrix.lambox-init }}" = true ]; then
+            tar -C target/${{ matrix.target }}/release -czf "dist/lambox-init-${{ matrix.target }}.tar.gz" lambox-init
           fi
           ls -l dist
       - uses: actions/upload-artifact@v4
@@ -158,15 +158,15 @@ jobs:
           (cd dist && shasum -a 256 *.tar.gz *.zip > SHA256SUMS)
           python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > /dev/null 2>&1 &
           sleep 1
-          LMV_BASE_URL=http://127.0.0.1:8765 LMV_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
-          "$RUNNER_TEMP/bin/lmv" --version
+          LAMBOX_BASE_URL=http://127.0.0.1:8765 LAMBOX_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/lbx" --version
           # A corrupted archive must be refused.
-          printf x >> dist/lmv-x86_64-unknown-linux-musl.tar.gz
-          printf x >> dist/lmv-aarch64-apple-darwin.tar.gz
-          if LMV_BASE_URL=http://127.0.0.1:8765 LMV_INSTALL_DIR="$RUNNER_TEMP/bin2" sh install.sh; then
+          printf x >> dist/lbx-x86_64-unknown-linux-musl.tar.gz
+          printf x >> dist/lbx-aarch64-apple-darwin.tar.gz
+          if LAMBOX_BASE_URL=http://127.0.0.1:8765 LAMBOX_INSTALL_DIR="$RUNNER_TEMP/bin2" sh install.sh; then
             echo "::error::the installer accepted an archive whose checksum does not match"; exit 1
           fi
-          [ ! -e "$RUNNER_TEMP/bin2/lmv" ]
+          [ ! -e "$RUNNER_TEMP/bin2/lbx" ]
 
   publish:
     if: needs.version.outputs.tag != ''
@@ -211,10 +211,10 @@ jobs:
             flag=""
             [ "$prerelease" = true ] && flag="--prerelease"
             gh release create "$TAG" --verify-tag --generate-notes $flag \
-              --title "lmv ${{ needs.version.outputs.version }}" dist/*
+              --title "lbx ${{ needs.version.outputs.version }}" dist/*
           fi
 
-  # The lmv base image for the same tag, pushed to GHCR once the release is out.
+  # The lbx base image for the same tag, pushed to GHCR once the release is out.
   image:
     needs: [version, publish]
     if: needs.version.outputs.tag != ''

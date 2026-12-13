@@ -13,7 +13,7 @@ That gives the strongest separation of the three options:
 - the VM is disposable: a bad command damages only the VM;
 - the VM's egress can be narrow (a VPC connector, or the session BPF policy), because the model calls do not come from it.
 
-lmv already provides the execution layer:
+lbx already provides the execution layer:
 - exec with output that survives reconnects and suspends;
 - atomic file writes, stat, tar up and down;
 - port forwarding to a dev server in the VM;
@@ -32,13 +32,13 @@ Some harnesses already split the loop from the execution:
 
 AWS's MicroVMs integration guides cover all three. Each puts the vendor's agent in the image and starts it from the `/run` hook with a secret ARN in the payload.
 
-lmv's part here is the launcher: run a VM from the right image, pass the payload, suspend between turns, resume on the next one, move files in and out, terminate at the end. The SDKs do all of that today. What remains is a small helper per vendor that turns the vendor's webhook or session events into those calls. AWS's guides describe the sequence for each vendor.
+lambox's part here is the launcher: run a VM from the right image, pass the payload, suspend between turns, resume on the next one, move files in and out, terminate at the end. The SDKs do all of that today. What remains is a small helper per vendor that turns the vendor's webhook or session events into those calls. AWS's guides describe the sequence for each vendor.
 
-### 2.2 An MCP server backed by a VM: `lmv mcp`
+### 2.2 An MCP server backed by a VM: `lbx mcp`
 
-For agents that run locally and speak MCP (Claude Code, Codex CLI and Kiro CLI all do): `lmv mcp`, a mode of the CLI, serves MCP over stdio. Its tools act in one VM:
+For agents that run locally and speak MCP (Claude Code, Codex CLI and Kiro CLI all do): `lbx mcp`, a mode of the CLI, serves MCP over stdio. Its tools act in one VM:
 
-| Tool | Does, in the VM | lmv call |
+| Tool | Does, in the VM | lbx call |
 |---|---|---|
 | `run_command` | run a command in the workspace, stream its output, return status and output | exec start and follow |
 | `read_file` | read a file, or a line range | `GET /v1/fs/file` |
@@ -47,27 +47,27 @@ For agents that run locally and speak MCP (Claude Code, Codex CLI and Kiro CLI a
 | `list_files`, `search` | `ls`, `find`, `rg` in the VM | exec |
 | `forward_port` | make a dev server in the VM reachable on 127.0.0.1 here | port forward |
 
-- The agent is told to use these tools and not its built-in ones. For Claude Code that means allowing only `mcp__lmv__*` and disallowing its built-in Bash, Read, Write and Edit tools. The equivalent switch must be found for Codex and Kiro (open point 2). Without it, the agent's built-in tools would act on the host.
-- `lmv mcp --microvm ID` attaches to a running VM. `lmv mcp --image IMAGE` starts one on the first tool call, and terminates it when the agent exits. Idle suspend is the platform's idle policy, and the next tool call resumes the VM.
-- The server holds only what lmv already needs: the user's AWS credentials, to mint the daemon's port-scoped token. Tool calls run in the VM as root, or as a session uid once sessions exist (`CREDENTIAL-BROKER.md` §5). The VM holds no secret either way.
+- The agent is told to use these tools and not its built-in ones. For Claude Code that means allowing only `mcp__lambox__*` and disallowing its built-in Bash, Read, Write and Edit tools. The equivalent switch must be found for Codex and Kiro (open point 2). Without it, the agent's built-in tools would act on the host.
+- `lbx mcp --microvm ID` attaches to a running VM. `lbx mcp --image IMAGE` starts one on the first tool call, and terminates it when the agent exits. Idle suspend is the platform's idle policy, and the next tool call resumes the VM.
+- The server holds only what lbx already needs: the user's AWS credentials, to mint the daemon's port-scoped token. Tool calls run in the VM as root, or as a session uid once sessions exist (`CREDENTIAL-BROKER.md` §5). The VM holds no secret either way.
 - Output: long command output is cut to a budget, with the full output kept in the VM at a path the tool returns, so the agent can read it with `read_file`.
 
 ### 2.3 Remote shell under a local agent
 
-Make the agent's own shell remote: point its Bash tool at a wrapper that runs `lmv exec`, and sync the workspace both ways.
+Make the agent's own shell remote: point its Bash tool at a wrapper that runs `lbx exec`, and sync the workspace both ways.
 
 This is rejected for now. File sync both ways is hard to get right, every agent spawns its shell differently, and the agent's file tools would still read local copies.
 
 ## 3. Comparison
 
-| | Vendor remote mode (2.1) | `lmv mcp` (2.2) | Agent inside, broker (`CREDENTIAL-BROKER.md`) |
+| | Vendor remote mode (2.1) | `lbx mcp` (2.2) | Agent inside, broker (`CREDENTIAL-BROKER.md`) |
 |---|---|---|---|
 | Model credentials | with the vendor | on the host | in the VM, short-lived (Bedrock) |
 | Secrets in the VM | the vendor's executor key | none | session credentials |
 | Works unattended | yes | while the host agent runs | yes |
 | Agents | the vendor's own | any MCP-capable agent whose built-in tools can be turned off | any, unchanged |
 | Latency per tool call | the vendor's | one daemon round trip per call (not measured) | none (local) |
-| Work for lmv | a launcher per vendor | an MCP server | the broker, sessions, egress |
+| Work for lbx | a launcher per vendor | an MCP server | the broker, sessions, egress |
 
 ## 4. Git and results
 
@@ -76,7 +76,7 @@ This is rejected for now. File sync both ways is hard to get right, every agent 
 
 ## 5. Open points
 
-1. The latency of one tool call through the platform endpoint, warm and after a resume. Measure it with `lmv exec` in a loop before building.
+1. The latency of one tool call through the platform endpoint, warm and after a resume. Measure it with `lbx exec` in a loop before building.
 2. How to turn off built-in tools in Codex CLI and Kiro CLI so that only the MCP tools act.
 3. Interactive programs (editors, prompts) through `run_command`: refuse them, or give the tool a PTY (the protocol has none in v0).
 4. Whether `edit_file` should be the daemon's job (a new route with a compare-and-swap on the file's hash), so an edit is one round trip.
@@ -85,7 +85,7 @@ This is rejected for now. File sync both ways is hard to get right, every agent 
 ## 6. Plan
 
 1. Measure tool-call latency (open point 1).
-2. `lmv mcp` with `run_command`, `read_file`, `write_file`, `edit_file` and `search`, attached to a running VM.
-3. A live test with Claude Code: allow only the `lmv` tools, give it a task in a repository in the VM, and check that nothing ran on the host.
+2. `lbx mcp` with `run_command`, `read_file`, `write_file`, `edit_file` and `search`, attached to a running VM.
+3. A live test with Claude Code: allow only the `lbx` tools, give it a task in a repository in the VM, and check that nothing ran on the host.
 4. `--image` mode with start, idle suspend and terminate.
 5. The vendor launchers (2.1), starting with whichever vendor a user needs first.

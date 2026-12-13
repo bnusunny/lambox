@@ -26,10 +26,10 @@ import time
 
 import boto3
 
-from lambda_microvms import types as t
-from lambda_microvms.aio import AsyncMicrovms
-from lambda_microvms.daemon import Exit, Stdout
-from lambda_microvms.errors import HttpError, LmvError
+from lambox import types as t
+from lambox.aio import AsyncMicrovms
+from lambox.daemon import Exit, Stdout
+from lambox.errors import HttpError, LamboxError
 
 PHASE = 30.0
 REST = 60.0
@@ -49,7 +49,7 @@ class Detector:
             key = "ok"
         except HttpError as e:
             key = str(e.status)
-        except LmvError as e:
+        except LamboxError as e:
             key = type(e).__name__
         self.results[key] = self.results.get(key, 0) + 1
 
@@ -87,7 +87,7 @@ async def output_phase(d, rate):
     await stream.close()
     try:
         await d.exec_ack(exec_id)
-    except LmvError:
+    except LamboxError:
         pass
     return {"frames": frames, "frames_per_s": round(frames / max(time.monotonic() - t0, 0.001), 1), "stream": outcome}
 
@@ -113,7 +113,7 @@ async def input_phase(d, rate):
     await stream.close()
     try:
         await d.exec_ack(exec_id)
-    except LmvError:
+    except LamboxError:
         pass
     return {"frames": sent, "frames_per_s": round(sent / max(time.monotonic() - t0, 0.001), 1), "stream": outcome}
 

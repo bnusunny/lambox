@@ -1,7 +1,7 @@
 [project]
-name = "lmv-probe-driver"
+name = "lambox-probe-driver"
 version = "0.0.1"
-description = "Test driver for lmv-probe: runs the platform checks against any base URL"
+description = "Test driver for lambox-probe: runs the platform checks against any base URL"
 requires-python = ">=3.10"
 dependencies = ["websockets>=13"]
 

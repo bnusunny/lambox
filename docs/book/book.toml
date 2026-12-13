@@ -1,7 +1,7 @@
 [book]
-title = "lmv: the Lambda MicroVMs CLI"
+title = "lambox: the Lambda MicroVMs CLI"
 description = "A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs"
-authors = ["The lmv contributors"]
+authors = ["The lbx contributors"]
 language = "en"
 src = "src"
 
@@ -10,9 +10,9 @@ build-dir = "book"
 create-missing = false
 
 [output.html]
-git-repository-url = "https://github.com/bnusunny/lmv"
-edit-url-template = "https://github.com/bnusunny/lmv/edit/main/docs/book/{path}"
-site-url = "/lmv/"
+git-repository-url = "https://github.com/bnusunny/lambox"
+edit-url-template = "https://github.com/bnusunny/lambox/edit/main/docs/book/{path}"
+site-url = "/lambox/"
 
 [output.html.search]
 enable = true

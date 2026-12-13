@@ -1,7 +1,7 @@
 #!/bin/sh
-# Run inside a VM (through lmv exec). Lists the loopback TCP connections to the daemon port
+# Run inside a VM (through lbx exec). Lists the loopback TCP connections to the daemon port
 # (9100 = 0x238C), with the uid owning each socket and whether any process in this guest
-# holds it. An lmv exec's own stream is one of them, so the platform's side of a live
+# holds it. An lbx exec's own stream is one of them, so the platform's side of a live
 # connection shows up here.
 port_hex=238C
 echo "uid local remote state inode owner"

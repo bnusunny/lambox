@@ -6,8 +6,8 @@ import urllib.request
 
 import pytest
 
-from lmv_probe_driver.checks import CHECKS, Options, run_checks
-from lmv_probe_driver.target import StaticTarget
+from lambox_probe_driver.checks import CHECKS, Options, run_checks
+from lambox_probe_driver.target import StaticTarget
 
 HOOK_PATH = "/aws/lambda-microvms/runtime/v1/"
 
@@ -87,7 +87,7 @@ def test_state_reports_process_facts_and_a_nonce(start_probe):
     a = json.loads(call(one.url + "/_probe/state")[1])
     b = json.loads(call(two.url + "/_probe/state")[1])
     assert a["pid"] != b["pid"] and a["nonce"] != b["nonce"]
-    assert a["argv"][0].endswith("lmv-probe")
+    assert a["argv"][0].endswith("lambox-probe")
     assert isinstance(a["ports"], list) and a["uptime_ms"] >= 0
 
 
@@ -163,7 +163,7 @@ def test_the_probe_can_exit_on_its_own_from_the_environment(tmp_path):
 
     from conftest import probe_binary
 
-    env = {**os.environ, "LMV_PROBE_EXIT_AFTER_MS": "300", "LMV_PROBE_EXIT_CODE": "3"}
+    env = {**os.environ, "LAMBOX_PROBE_EXIT_AFTER_MS": "300", "LAMBOX_PROBE_EXIT_CODE": "3"}
     proc = subprocess.Popen([probe_binary(), "--port", "0"], env=env, stdout=subprocess.PIPE, text=True)
     assert proc.wait(timeout=10) == 3
 

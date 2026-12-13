@@ -1,14 +1,14 @@
-# lmv-probe driver
+# lambox-probe driver
 
-Runs the platform checks from `docs/design/TEST-PLAN.md` against an `lmv-probe`, wherever it is.
+Runs the platform checks from `docs/design/TEST-PLAN.md` against an `lambox-probe`, wherever it is.
 
 ## Locally (no AWS)
 
 ```sh
-cargo build -p lmv-probe
+cargo build -p lambox-probe
 cd tools/probe-driver
 python3 -m venv .venv && .venv/bin/pip install -e '.[test]'
-.venv/bin/python -m lmv_probe_driver local          # start a probe and run every check
+.venv/bin/python -m lambox_probe_driver local          # start a probe and run every check
 .venv/bin/python -m pytest                          # the probe's own behavior and the AWS target logic
 ```
 
@@ -20,9 +20,9 @@ Run once on 2026-12-09 (results in `docs/design/PLATFORM-FINDINGS.md`). It needs
 
 ```sh
 pip install -e '.[aws]'
-python -m lmv_probe_driver check --microvm-id <id> --region <region> --port 9100 --idle-seconds 60 --sizes 1048576,104857600
-python -m lmv_probe_driver seen  --microvm-id <id> --region <region> --hooks-only    # what the platform called
-python -m lmv_probe_driver state --microvm-id <id> --region <region>                 # argv, pid, namespace pid, nonce
+python -m lambox_probe_driver check --microvm-id <id> --region <region> --port 9100 --idle-seconds 60 --sizes 1048576,104857600
+python -m lambox_probe_driver seen  --microvm-id <id> --region <region> --hooks-only    # what the platform called
+python -m lambox_probe_driver state --microvm-id <id> --region <region>                 # argv, pid, namespace pid, nonce
 ```
 
 `AwsTarget` calls `get_microvm` for the endpoint and `create_microvm_auth_token` with `allowedPorts=[{"port": N}]`, and reads the token from `authToken["X-aws-proxy-auth"]`. Confirmed against the live service on 2026-12-09.

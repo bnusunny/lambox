@@ -1,8 +1,8 @@
 name: image
 
-# The lmv base image (image/base/Dockerfile): the Lambda MicroVMs AL2023 base with lmv-init
+# The lbx base image (image/base/Dockerfile): the Lambda MicroVMs AL2023 base with lambox-init
 # as the entrypoint, for linux/arm64 and linux/amd64. A release pushes it to
-# ghcr.io/<owner>/lmv-base as X.Y.Z, X.Y, X and latest. release.yml calls
+# ghcr.io/<owner>/lambox-base as X.Y.Z, X.Y, X and latest. release.yml calls
 # this workflow after publishing; running it by hand with a tag (re)pushes that release's
 # image, and without one builds both platforms and pushes nothing.
 on:
@@ -24,10 +24,10 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  IMAGE: ghcr.io/${{ github.repository_owner }}/lmv-base
+  IMAGE: ghcr.io/${{ github.repository_owner }}/lambox-base
 
 jobs:
-  lmv-init:
+  lambox-init:
     strategy:
       fail-fast: false
       matrix:
@@ -36,17 +36,17 @@ jobs:
             platform: linux/arm64
           - target: x86_64-unknown-linux-musl
             platform: linux/amd64
-    name: lmv-init (${{ matrix.target }})
+    name: lambox-init (${{ matrix.target }})
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      # lmv-init from the release's source; the Dockerfile (job below) from this workflow's
+      # lambox-init from the release's source; the Dockerfile (job below) from this workflow's
       # commit, which for a release is the tagged one.
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag }}
-      # The tag must name the workspace version, which lmv-init reports.
+      # The tag must name the workspace version, which lambox-init reports.
       - id: v
         env:
           TAG: ${{ inputs.tag }}
@@ -62,10 +62,10 @@ jobs:
         with:
           version: 0.14.1
       - run: cargo install cargo-zigbuild --version 0.23.4 --locked
-      - run: cargo zigbuild --release --locked -p lmv-init --target ${{ matrix.target }}
+      - run: cargo zigbuild --release --locked -p lambox-init --target ${{ matrix.target }}
       # The guest runs it on any base, so it must be static.
       - run: |
-          bin=target/${{ matrix.target }}/release/lmv-init
+          bin=target/${{ matrix.target }}/release/lambox-init
           if readelf -l "$bin" | grep -q INTERP || readelf -d "$bin" | grep -q NEEDED; then
             echo "::error::$bin is not statically linked"; exit 1
           fi
@@ -73,12 +73,12 @@ jobs:
           cp "$bin" ctx/${{ matrix.platform }}/
       - uses: actions/upload-artifact@v4
         with:
-          name: lmv-init-${{ matrix.target }}
+          name: lambox-init-${{ matrix.target }}
           path: ctx
           if-no-files-found: error
 
   image:
-    needs: lmv-init
+    needs: lambox-init
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -90,11 +90,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: ctx
-          pattern: lmv-init-*
+          pattern: lambox-init-*
           merge-multiple: true
       - id: v
         run: |
-          echo "version=${{ needs.lmv-init.outputs.version }}" >> "$GITHUB_OUTPUT"
+          echo "version=${{ needs.lambox-init.outputs.version }}" >> "$GITHUB_OUTPUT"
           find ctx -type f | sort
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
@@ -107,17 +107,17 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},value=v${{ steps.v.outputs.version }}
             type=semver,pattern={{major}},value=v${{ steps.v.outputs.version }}
           labels: |
-            org.opencontainers.image.title=lmv-base
-            org.opencontainers.image.description=Lambda MicroVMs AL2023 base with lmv-init as the entrypoint
+            org.opencontainers.image.title=lambox-base
+            org.opencontainers.image.description=Lambda MicroVMs AL2023 base with lambox-init as the entrypoint
             org.opencontainers.image.licenses=Apache-2.0
-      # Each platform's image, loaded locally: lmv-init must run and report this version.
+      # Each platform's image, loaded locally: lambox-init must run and report this version.
       # The arm64 one runs under QEMU.
       - run: |
           for arch in amd64 arm64; do
             docker buildx build --platform linux/$arch -f image/base/Dockerfile -t lmv-base-test:$arch --load ctx
-            out=$(docker run --rm --network none --platform linux/$arch --entrypoint /usr/local/bin/lmv-init lmv-base-test:$arch --version)
+            out=$(docker run --rm --network none --platform linux/$arch --entrypoint /usr/local/bin/lambox-init lmv-base-test:$arch --version)
             echo "$arch: $out"
-            case "$out" in "lmv-init ${{ steps.v.outputs.version }} "*) ;; *) echo "::error::$arch image reports '$out'"; exit 1 ;; esac
+            case "$out" in "lambox-init ${{ steps.v.outputs.version }} "*) ;; *) echo "::error::$arch image reports '$out'"; exit 1 ;; esac
           done
       - if: env.TAG != ''
         uses: docker/login-action@v4

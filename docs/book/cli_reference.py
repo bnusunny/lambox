@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes docs/book/src/reference/cli.md from `lmv --help` and every subcommand's help.
+"""Writes docs/book/src/reference/cli.md from `lbx --help` and every subcommand's help.
 
-    python3 docs/book/cli_reference.py [--check] [--lmv PATH]
+    python3 docs/book/cli_reference.py [--check] [--lbx PATH]
 
-Without --lmv it runs `cargo run -q -p lmv --`. --check fails when the committed page differs
+Without --lbx it runs `cargo run -q -p lbx --`. --check fails when the committed page differs
 from what the binary prints, so CI catches a flag added without the docs following.
 """
 
@@ -17,15 +17,15 @@ from pathlib import Path
 PAGE = Path(__file__).resolve().parent / "src" / "reference" / "cli.md"
 HEADER = """# CLI reference
 
-Generated from `lmv --help` by `docs/book/cli_reference.py`; do not edit by hand.
+Generated from `lbx --help` by `docs/book/cli_reference.py`; do not edit by hand.
 
 """
 
 
-def help_text(lmv: list[str], path: list[str]) -> str:
+def help_text(lbx: list[str], path: list[str]) -> str:
     env = dict(os.environ, COLUMNS="100", NO_COLOR="1")
     out = subprocess.run(
-        [*lmv, *path, "--help"], capture_output=True, text=True, env=env, check=True
+        [*lbx, *path, "--help"], capture_output=True, text=True, env=env, check=True
     ).stdout
     return out.rstrip() + "\n"
 
@@ -47,12 +47,12 @@ def subcommands(text: str) -> list[str]:
     return names
 
 
-def render(lmv: list[str]) -> str:
+def render(lbx: list[str]) -> str:
     parts = [HEADER]
 
     def walk(path: list[str]) -> None:
-        text = help_text(lmv, path)
-        title = " ".join(["lmv", *path])
+        text = help_text(lbx, path)
+        title = " ".join(["lbx", *path])
         level = "#" * min(len(path) + 1, 4)
         parts.append(f"#{level} `{title}`\n\n```text\n{text}```\n\n")
         for name in subcommands(text):
@@ -65,10 +65,10 @@ def render(lmv: list[str]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
-    ap.add_argument("--lmv", help="the lmv binary (default: cargo run -q -p lmv --)")
+    ap.add_argument("--lbx", help="the lbx binary (default: cargo run -q -p lbx --)")
     args = ap.parse_args()
-    lmv = [args.lmv] if args.lmv else ["cargo", "run", "-q", "-p", "lmv", "--"]
-    page = render(lmv)
+    lbx = [args.lbx] if args.lbx else ["cargo", "run", "-q", "-p", "lbx", "--"]
+    page = render(lbx)
     if args.check:
         if not PAGE.exists() or PAGE.read_text() != page:
             print(f"{PAGE} is stale; run python3 docs/book/cli_reference.py", file=sys.stderr)

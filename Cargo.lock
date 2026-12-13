@@ -1751,7 +1751,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lambda-microvm"
+name = "lambox"
 version = "0.0.1"
 dependencies = [
  "aws-config",
@@ -1762,8 +1762,8 @@ dependencies = [
  "crc32fast",
  "flate2",
  "futures-util",
- "lambda-microvm-proto",
- "lmv-init",
+ "lambox-init",
+ "lambox-proto",
  "reqwest",
  "rustls",
  "serde",
@@ -1775,12 +1775,90 @@ dependencies = [
 ]
 
 [[package]]
-name = "lambda-microvm-proto"
+name = "lambox-bpf"
+version = "0.0.1"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "lambox-init"
+version = "0.0.1"
+dependencies = [
+ "aws-config",
+ "aws-sdk-lambda",
+ "aws-sdk-sts",
+ "axum",
+ "bytes",
+ "futures-util",
+ "lambox-bpf",
+ "lambox-proto",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tar",
+ "tokio",
+ "tokio-tungstenite",
+ "tokio-util",
+]
+
+[[package]]
+name = "lambox-plugin"
+version = "0.0.1"
+dependencies = [
+ "jsonschema",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lambox-probe"
+version = "0.0.1"
+dependencies = [
+ "axum",
+ "clap",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "lambox-proto"
 version = "0.0.1"
 dependencies = [
  "schemars",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "lambox-testkit"
+version = "0.0.1"
+dependencies = [
+ "jsonschema",
+ "lambox-proto",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "lbx"
+version = "0.0.1"
+dependencies = [
+ "bytes",
+ "clap",
+ "futures-util",
+ "getrandom 0.3.4",
+ "lambox",
+ "lambox-init",
+ "lambox-plugin",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tar",
+ "tokio",
 ]
 
 [[package]]
@@ -1800,84 +1878,6 @@ name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
-
-[[package]]
-name = "lmv"
-version = "0.0.1"
-dependencies = [
- "bytes",
- "clap",
- "futures-util",
- "getrandom 0.3.4",
- "lambda-microvm",
- "lmv-init",
- "lmv-plugin",
- "reqwest",
- "serde",
- "serde_json",
- "tar",
- "tokio",
-]
-
-[[package]]
-name = "lmv-bpf"
-version = "0.0.1"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "lmv-init"
-version = "0.0.1"
-dependencies = [
- "aws-config",
- "aws-sdk-lambda",
- "aws-sdk-sts",
- "axum",
- "bytes",
- "futures-util",
- "lambda-microvm-proto",
- "lmv-bpf",
- "rustix",
- "serde",
- "serde_json",
- "tar",
- "tokio",
- "tokio-tungstenite",
- "tokio-util",
-]
-
-[[package]]
-name = "lmv-plugin"
-version = "0.0.1"
-dependencies = [
- "jsonschema",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "lmv-probe"
-version = "0.0.1"
-dependencies = [
- "axum",
- "clap",
- "futures-util",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
-name = "lmv-testkit"
-version = "0.0.1"
-dependencies = [
- "jsonschema",
- "lambda-microvm-proto",
- "serde",
- "serde_json",
-]
 
 [[package]]
 name = "lock_api"
@@ -3480,7 +3480,7 @@ checksum = "66fee0b777b0f5ac1c69bb06d361268faafa61cd4682ae064a171c16c433e9e4"
 name = "xtask"
 version = "0.0.1"
 dependencies = [
- "lambda-microvm-proto",
+ "lambox-proto",
  "schemars",
  "serde_json",
 ]

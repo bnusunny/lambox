@@ -25,7 +25,7 @@ import time
 
 import boto3
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 ACCOUNT = "048972532408"
 EXEC_ROLE = f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-exec-role"
@@ -95,7 +95,7 @@ def main() -> int:
         names = sh(d, "env | sed 's/=.*//' | grep '^AWS_' | sort | tr '\\n' ' '", session="s-agent")
         check("the session's environment names the endpoint and region, and holds no key",
               names.split() == ["AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_DEFAULT_REGION", "AWS_REGION"], names)
-        perms = sh(d, "stat -c '%a %U' /run/lmv/sessions/s-agent.token")
+        perms = sh(d, "stat -c '%a %U' /run/lambox/sessions/s-agent.token")
         check("the token file is the session user's alone", perms == "400 agent", perms)
 
         narrow = sh(d, "/opt/broker/calls", session="s-agent")
@@ -106,12 +106,12 @@ def main() -> int:
         check("the session policy takes ListBuckets away", "s3-list-buckets=403" in narrow, narrow)
         wide = sh(d, "/opt/broker/calls", session="s-wide")
         print("      s-wide:  " + wide.replace("\n", " | "))
-        check("without a session policy the role keeps it", "s3-list-buckets=200" in wide and "lmv-s-wide</Arn>" in wide, wide)
+        check("without a session policy the role keeps it", "s3-list-buckets=200" in wide and "lambox-s-wide</Arn>" in wide, wide)
         md = sh(d, "curl -s -m 3 -o /dev/null -w '%{http_code}' -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "
                    "http://169.254.169.254/latest/api/token; echo \" exit=$?\"", session="s-agent")
         check("the session still cannot reach the execution role", md == "000 exit=7", md)
 
-        tok = "TOKEN_FILE=/run/lmv/sessions/s-agent.token CREDS_URI=http://127.0.0.1:9180/v1/creds/aws /opt/broker/calls"
+        tok = "TOKEN_FILE=/run/lambox/sessions/s-agent.token CREDS_URI=http://127.0.0.1:9180/v1/creds/aws /opt/broker/calls"
         other = sh(d, tok, session="s-wide")
         check("s-agent's token from another session of the same user is refused",
               "status=403" in other and "not the session's cgroup" in other, other)
@@ -120,7 +120,7 @@ def main() -> int:
         root = sh(d, tok)
         check("and from root", "status=403" in root and "not the session's" in root, root)
         nobody = sh(d, "TOKEN_FILE=/nonexistent CREDS_URI=http://127.0.0.1:9180/v1/creds/aws /opt/broker/calls; "
-                       "cat /run/lmv/sessions/s-agent.token >/dev/null 2>&1; echo read=$?", session="s-plain")
+                       "cat /run/lambox/sessions/s-agent.token >/dev/null 2>&1; echo read=$?", session="s-plain")
         check("another user cannot read the token, and no token is refused", "status=403" in nobody and "read=1" in nobody, nobody)
 
         sh(d, "mkdir -p /home/agent/work", session="s-agent")
@@ -176,9 +176,9 @@ def main() -> int:
             for e in trail.lookup_events(LookupAttributes=[{"AttributeKey": "EventName", "AttributeValue": name}],
                                          StartTime=started - 60).get("Events", []):
                 ev = json.loads(e["CloudTrailEvent"])
-                if name == "AssumeRole" and (ev.get("requestParameters") or {}).get("roleSessionName") == "lmv-s-agent":
+                if name == "AssumeRole" and (ev.get("requestParameters") or {}).get("roleSessionName") == "lambox-s-agent":
                     assumed = ev
-                if name == "ListBuckets" and ev.get("errorCode") == "AccessDenied" and "lmv-s-agent" in json.dumps(ev.get("userIdentity")):
+                if name == "ListBuckets" and ev.get("errorCode") == "AccessDenied" and "lambox-s-agent" in json.dumps(ev.get("userIdentity")):
                     denied = ev
         if not (assumed and denied):
             time.sleep(30)
@@ -188,7 +188,7 @@ def main() -> int:
               f"tags={[t.get('key') for t in rp.get('tags', [])]} policy={'policy' in rp}")
     check("CloudTrail: AssumeRole by the execution role, with the session's source identity and tags",
           bool(assumed) and "lmv-probe-exec-role" in assumed["userIdentity"].get("arn", "")
-          and assumed["requestParameters"].get("sourceIdentity") == "lmv-s-agent", "not found within 15 minutes" if not assumed else "")
+          and assumed["requestParameters"].get("sourceIdentity") == "lambox-s-agent", "not found within 15 minutes" if not assumed else "")
     if denied:
         print(f"      ListBuckets denied for {denied['userIdentity'].get('arn')}, "
               f"sourceIdentity={denied['userIdentity'].get('sessionContext', {}).get('sourceIdentity')}")

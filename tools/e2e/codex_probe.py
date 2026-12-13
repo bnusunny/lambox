@@ -21,7 +21,7 @@ import time
 
 import boto3
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 ACCOUNT = "048972532408"
 EXEC_ROLE = f"arn:aws:iam::{ACCOUNT}:role/lmv-probe-exec-role"

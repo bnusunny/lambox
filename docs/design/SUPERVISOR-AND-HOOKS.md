@@ -1,4 +1,4 @@
-# lmv-init as ENTRYPOINT: app supervision and lifecycle hook forwarding
+# lambox-init as ENTRYPOINT: app supervision and lifecycle hook forwarding
 
 Status: draft for review, 2026-12-09. Nothing is built or tested. Items marked UNVERIFIED are covered by `TEST-PLAN.md`.
 Related: `PROTOCOL-DRAFT.md`, research README §11 (base image) and §15.
@@ -30,21 +30,21 @@ The platform starts a MicroVM image's `ENTRYPOINT`/`CMD` as the container's main
 
 ## 3. Image conventions
 
-The base image sets `ENTRYPOINT ["/usr/local/bin/lmv-init", "--"]`. The customer writes:
+The base image sets `ENTRYPOINT ["/usr/local/bin/lambox-init", "--"]`. The customer writes:
 
 ```dockerfile
-FROM <registry>/lmv-base:1@sha256:<digest>
+FROM <registry>/lambox-base:1@sha256:<digest>
 COPY . /app
-ENV LMV_INIT_APP_HOOK_PORT=8081 LMV_INIT_READY_TCP_PORT=8080
+ENV LAMBOX_INIT_APP_HOOK_PORT=8081 LAMBOX_INIT_READY_TCP_PORT=8080
 CMD ["python", "/app/server.py"]
 ```
 
-Rules a customer must follow (checked by `sam build` and `lmv` where they can be, see section 9):
+Rules a customer must follow (checked by `sam build` and `lbx` where they can be, see section 9):
 - Do not set `ENTRYPOINT`. A `CMD` is the app's command. An empty `CMD` means "sandbox only": the daemon runs with no child.
-- Do not set `USER` before the end of the Dockerfile. The daemon needs root to switch users for exec and to own file operations. Use `LMV_INIT_APP_USER` for the app and `LMV_INIT_DEFAULT_USER` for execs. If the daemon starts non-root it says so at startup, serves only requests it can honor as that user, and reports `degraded` in `/v1/health`.
-- The image's hook port (the `hooks` setting of the image) is the daemon's port (default 9100), `LMV_INIT_PORT`. The app's own hook port is `LMV_INIT_APP_HOOK_PORT`. If the app implements no hooks, leave it unset.
+- Do not set `USER` before the end of the Dockerfile. The daemon needs root to switch users for exec and to own file operations. Use `LAMBOX_INIT_APP_USER` for the app and `LAMBOX_INIT_DEFAULT_USER` for execs. If the daemon starts non-root it says so at startup, serves only requests it can honor as that user, and reports `degraded` in `/v1/health`.
+- The image's hook port (the `hooks` setting of the image) is the daemon's port (default 9100), `LAMBOX_INIT_PORT`. The app's own hook port is `LAMBOX_INIT_APP_HOOK_PORT`. If the app implements no hooks, leave it unset.
 
-Daemon settings (all `LMV_INIT_*`, read once at start, never forwarded to children):
+Daemon settings (all `LAMBOX_INIT_*`, read once at start, never forwarded to children):
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -121,7 +121,7 @@ Forwarding mechanics:
 
 ### `/run` in detail
 
-The platform sends `{"microvmId":"<id>","runHookPayload":"<string>"}`, without the payload when `RunMicrovm` had none. The payload is the app's: the daemon does not read it and forwards the body unchanged, so an app written for raw MicroVMs works as is, and a VM started by any tool (the AWS CLI, the console, an SDK) works with `lmv`. (Until 2026-12-10 the payload was an envelope carrying the hash of a per-VM daemon token. The token was dropped; see `PROTOCOL-DRAFT.md` section 3 for what replaced it.)
+The platform sends `{"microvmId":"<id>","runHookPayload":"<string>"}`, without the payload when `RunMicrovm` had none. The payload is the app's: the daemon does not read it and forwards the body unchanged, so an app written for raw MicroVMs works as is, and a VM started by any tool (the AWS CLI, the console, an SDK) works with `lbx`. (Until 2026-12-10 the payload was an envelope carrying the hash of a per-VM daemon token. The token was dropped; see `PROTOCOL-DRAFT.md` section 3 for what replaced it.)
 
 - Order and states, with a lock so concurrent requests are serialized:
   1. A body that is not JSON: 400.
@@ -135,7 +135,7 @@ The platform sends `{"microvmId":"<id>","runHookPayload":"<string>"}`, without t
 
 The daemon is the main process of the container, so it behaves like an init for the app:
 
-- **Spawn.** Start `CMD` as `APP_USER` (or the image default) in its own process group and session, with the container environment as the image defines it. Unlike execs, the app inherits the image's `ENV`. `LMV_INIT_*` variables and the token are removed from its environment.
+- **Spawn.** Start `CMD` as `APP_USER` (or the image default) in its own process group and session, with the container environment as the image defines it. Unlike execs, the app inherits the image's `ENV`. `LAMBOX_INIT_*` variables and the token are removed from its environment.
 - **Standard streams.** The child's stdout and stderr go to the daemon's, which the platform captures as container logs. The daemon logs its own lines with a distinct prefix.
 - **Reaping.** Become a subreaper (`PR_SET_CHILD_SUBREAPER`) so orphaned processes from execs and from the app are reaped. This is required because the daemon may or may not be PID 1 of its namespace (UNVERIFIED).
 - **Signals.** On `SIGTERM`/`SIGINT` the daemon signals the app's process group with `SIGTERM`, waits a grace (default 10 s), then `SIGKILL`. It then exits with the child's status. Exec process groups follow the same rule.
@@ -145,7 +145,7 @@ The daemon is the main process of the container, so it behaves like an init for 
   - With no `CMD` there is no child, and the daemon behaves as `keep` with no `app_exited`.
 - **Daemon crash.** The daemon never exits on a request error. A panic in a request task is caught and logged. If the daemon itself must exit, it exits with a nonzero status after logging.
 
-The app's lifetime is not tied to exec requests. Execs run beside the app under the daemon, in their own process groups, and a `lmv exec` kill never touches the app group.
+The app's lifetime is not tied to exec requests. Execs run beside the app under the daemon, in their own process groups, and a `lbx exec` kill never touches the app group.
 
 ## 8. Snapshot and clone safety
 
@@ -158,8 +158,8 @@ The app's lifetime is not tied to exec requests. Execs run beside the app under 
 
 | Check | Where | Source of facts |
 |---|---|---|
-| Final stage `FROM` is a daemon image, and no `ENTRYPOINT` set | `lmv` (warn) and `sam build` (warn) | `base_container_image` in the plugin context, plus Dockerfile parse |
-| Image `hook_port` equals the daemon's port (default 9100) | `lmv run` (error) | `hook_port` in the plugin context, or `GetMicrovmImage` standalone |
+| Final stage `FROM` is a daemon image, and no `ENTRYPOINT` set | `lbx` (warn) and `sam build` (warn) | `base_container_image` in the plugin context, plus Dockerfile parse |
+| Image `hook_port` equals the daemon's port (default 9100) | `lbx run` (error) | `hook_port` in the plugin context, or `GetMicrovmImage` standalone |
 | `USER` set in the Dockerfile | `sam build` (warn) | Dockerfile parse |
 | `APP_HOOK_PORT` equals the daemon port | daemon start (error) | A loop would forward hooks to itself |
 
@@ -173,7 +173,7 @@ The app's lifetime is not tied to exec requests. Execs run beside the app under 
 ## 11. Open points
 
 - The exact shape of the image `hooks` setting and whether one image can declare different ports per hook. The design assumes one port.
-- Whether the platform launches `ENTRYPOINT` and `CMD` as one argv, as Docker does. Needed for the `ENTRYPOINT ["lmv-init", "--"]` plus `CMD` convention.
+- Whether the platform launches `ENTRYPOINT` and `CMD` as one argv, as Docker does. Needed for the `ENTRYPOINT ["lambox-init", "--"]` plus `CMD` convention.
 - Whether the daemon is PID 1 of its namespace and whether the platform runs the app under its own supervisor. This changes the reaping rule only.
 - Default for `ON_CHILD_EXIT`. `exit` keeps normal MicroVM semantics. `keep` is friendlier for sandboxes. Could become `keep` in the sandbox-only image variant.
 - Whether `/validate` should also run a standard in-daemon smoke exec.

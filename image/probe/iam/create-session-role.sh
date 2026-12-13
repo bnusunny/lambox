@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 role=lmv-probe-session-role
 aws iam create-role --role-name "$role" \
   --assume-role-policy-document "file://$here/session-role-trust.json" \
-  --description "Session role for lmv-init's credential broker probe (test only)" \
+  --description "Session role for lambox-init's credential broker probe (test only)" \
   --query Role.Arn --output text
 aws iam put-role-policy --role-name "$role" --policy-name lmv-probe-session \
   --policy-document "file://$here/session-role-policy.json"

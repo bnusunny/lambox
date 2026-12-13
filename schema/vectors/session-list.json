@@ -4,7 +4,7 @@
     {"name": "empty", "valid": true,
      "value": {"sessions": []}},
     {"name": "one", "valid": true,
-     "value": {"sessions": [{"id": "s-1", "user": "agent", "uid": 1000, "egress": "open", "cgroup": "/sys/fs/cgroup/lmv/s-1", "created_at": "2026-12-10T16:00:00Z"}]}},
+     "value": {"sessions": [{"id": "s-1", "user": "agent", "uid": 1000, "egress": "open", "cgroup": "/sys/fs/cgroup/lambox/s-1", "created_at": "2026-12-10T16:00:00Z"}]}},
     {"name": "missing-sessions", "valid": false,
      "value": {}}
   ]

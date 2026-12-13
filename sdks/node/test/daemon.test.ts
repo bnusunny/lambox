@@ -1,4 +1,4 @@
-/** The SDK's daemon client against a real lmv-init (see helpers.ts). */
+/** The SDK's daemon client against a real lambox-init (see helpers.ts). */
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -10,7 +10,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 import { ApiError, Daemon, TransportError, types } from "../src/index.js";
 import { type DaemonProcess, binary, startDaemon, startVm } from "./helpers.js";
 
-const skip = binary() === undefined ? "lmv-init is missing: run cargo build -p lmv-init" : false;
+const skip = binary() === undefined ? "lambox-init is missing: run cargo build -p lambox-init" : false;
 
 // ------------------------------------------------------------------ a minimal ustar codec
 
@@ -69,7 +69,7 @@ async function collect(chunks: AsyncIterable<Uint8Array>): Promise<Buffer> {
 
 // ------------------------------------------------------------------ tests
 
-describe("Daemon against lmv-init", { skip }, () => {
+describe("Daemon against lambox-init", { skip }, () => {
   let proc: DaemonProcess;
   let d: Daemon;
 

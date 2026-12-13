@@ -16,44 +16,44 @@ semver_check = false
 git_release_draft = true
 
 [[package]]
-name = "lmv"
+name = "lbx"
 release = true
-version_group = "lmv"
-git_release_name = "lmv {{ version }}"
+version_group = "lbx"
+git_release_name = "lbx {{ version }}"
 changelog_path = "CHANGELOG.md"
-# The CLI ships these crates' code, so their commits are lmv changes too.
-changelog_include = ["lambda-microvm", "lambda-microvm-proto", "lmv-init", "lmv-plugin"]
+# The CLI ships these crates' code, so their commits are lbx changes too.
+changelog_include = ["lambox", "lambox-proto", "lambox-init", "lambox-plugin"]
 
-# The crates the CLI is built from. A change in one releases lmv; they get no tag, release
+# The crates the CLI is built from. A change in one releases lbx; they get no tag, release
 # or changelog of their own.
 [[package]]
-name = "lambda-microvm"
+name = "lambox"
 release = true
-version_group = "lmv"
+version_group = "lbx"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
 
 [[package]]
-name = "lambda-microvm-proto"
+name = "lambox-proto"
 release = true
-version_group = "lmv"
+version_group = "lbx"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
 
 [[package]]
-name = "lmv-init"
+name = "lambox-init"
 release = true
-version_group = "lmv"
+version_group = "lbx"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false
 
 [[package]]
-name = "lmv-plugin"
+name = "lambox-plugin"
 release = true
-version_group = "lmv"
+version_group = "lbx"
 git_tag_enable = false
 git_release_enable = false
 changelog_update = false

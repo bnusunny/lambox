@@ -15,10 +15,10 @@ import argparse
 import json
 import time
 
-from lambda_microvms import Daemon, Microvms
+from lambox import Daemon, Microvms
 
 PORT = 9180
-TOKEN_FILE = "/run/lmv/agent-token"
+TOKEN_FILE = "/run/lambox/agent-token"
 AGENT_ENV = {
     "HOME": "/home/agent",
     "PATH": "/usr/local/bin:/usr/bin:/bin",
@@ -80,7 +80,7 @@ def main() -> int:
            label="routing fence: only root reaches the metadata service")
         sh(d, "curl -s -m 3 -o /dev/null -w '%{http_code}' -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' "
               "http://169.254.169.254/latest/api/token; echo \" curl-exit=$?\"", user="agent", label="agent -> metadata service")
-        sh(d, f"mkdir -p /run/lmv && setsid -f node /opt/lmv/broker-shim.mjs {PORT} {TOKEN_FILE} agent > /var/log/broker-shim.log 2>&1; "
+        sh(d, f"mkdir -p /run/lambox && setsid -f node /opt/lambox/broker-shim.mjs {PORT} {TOKEN_FILE} agent > /var/log/broker-shim.log 2>&1; "
               f"sleep 1; cat /var/log/broker-shim.log; ls -l {TOKEN_FILE}", label="start the credential endpoint as root")
         sh(d, f"curl -s -m 3 -H \"Authorization: $(cat {TOKEN_FILE})\" http://127.0.0.1:{PORT}/ | grep -o '\"[A-Za-z]*\":' | tr '\\n' ' '; echo; "
               f"curl -s -m 3 -o /dev/null -w 'no token: %{{http_code}}\\n' http://127.0.0.1:{PORT}/",

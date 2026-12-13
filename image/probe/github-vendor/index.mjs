@@ -1,9 +1,9 @@
-// lmv's GitHub token vendor (docs/design/CREDENTIAL-BROKER.md §4.2, §15). Test deployment:
+// lambox's GitHub token vendor (docs/design/CREDENTIAL-BROKER.md §4.2, §15). Test deployment:
 // lmv-probe-github-vendor, created by image/probe/iam/create-github-vendor.sh.
 //
-// lmv-init invokes it with the VM's execution role, with
+// lambox-init invokes it with the VM's execution role, with
 // {host, repositories, permissions, session, microvm_id}. It signs a JWT as the GitHub App whose
-// id and private key are in the secret LMV_GITHUB_APP_SECRET, finds the App's installation on
+// id and private key are in the secret LAMBOX_GITHUB_APP_SECRET, finds the App's installation on
 // the repositories' owner, and asks GitHub for an installation token limited to those
 // repositories and permissions. It answers {username, password, expires_at} or {error}.
 // The private key never leaves this function, and no token is logged.
@@ -19,7 +19,7 @@ const installations = new Map(); // owner -> installation id
 
 async function loadApp() {
   if (!app) {
-    const out = await secrets.send(new GetSecretValueCommand({ SecretId: process.env.LMV_GITHUB_APP_SECRET }));
+    const out = await secrets.send(new GetSecretValueCommand({ SecretId: process.env.LAMBOX_GITHUB_APP_SECRET }));
     app = JSON.parse(out.SecretString);
   }
   return app;
@@ -43,7 +43,7 @@ async function github(method, path, jwt, body) {
       Authorization: `Bearer ${jwt}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
-      "User-Agent": "lmv-github-vendor",
+      "User-Agent": "lambox-github-vendor",
     },
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(8000),

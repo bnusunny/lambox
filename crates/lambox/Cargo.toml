@@ -1,0 +1,33 @@
+[package]
+name = "lambox"
+description = "Rust SDK for AWS Lambda MicroVMs: control plane and the lambox-init daemon client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+aws-config.workspace = true
+aws-sdk-cloudwatchlogs.workspace = true
+aws-sdk-lambdamicrovms.workspace = true
+aws-sdk-s3.workspace = true
+bytes = "1"
+crc32fast.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+lambox-proto.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+lambox-init = { path = "../lambox-init" }
+
+[lints]
+workspace = true

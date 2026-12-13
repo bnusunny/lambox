@@ -1,18 +1,18 @@
-# lambda-microvms
+# lambox
 
 Python SDK for AWS Lambda MicroVMs. See the repository README.
 
 Python 3.10 or later. Two APIs with the same operations:
 
-- `lambda_microvms`: sync. `Microvms` for the control plane, `Daemon` for the `lmv-init`
+- `lambox`: sync. `Microvms` for the control plane, `Daemon` for the `lambox-init`
   daemon in a VM.
-- `lambda_microvms.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP
+- `lambox.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP
   tunnels run on the event loop with no thread each. The short calls (boto3, the daemon's
   HTTP requests) run in a worker thread through the sync client.
 
 ```python
 import asyncio
-from lambda_microvms.aio import AsyncMicrovms
+from lambox.aio import AsyncMicrovms
 
 async def main():
     vms = AsyncMicrovms(region="us-west-2")

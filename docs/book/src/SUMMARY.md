@@ -24,7 +24,7 @@
 
 # Concepts
 
-- [How lmv works](concepts/architecture.md)
+- [How lbx works](concepts/architecture.md)
 - [Access and security](concepts/security.md)
 
 # Reference
