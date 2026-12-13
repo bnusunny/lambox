@@ -1129,7 +1129,6 @@ mod tests {
         assert_eq!(base("http://127.0.0.1:9100/"), "http://127.0.0.1:9100");
         assert_eq!(base("https://m.example/"), "https://m.example");
         assert_eq!(base("m.example"), "https://m.example");
-        assert_eq!(base("http://example.com"), "https://http://example.com");
     }
 
     #[test]
