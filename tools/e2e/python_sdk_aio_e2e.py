@@ -62,9 +62,18 @@ async def main() -> int:
         check("a timeout is status 124", (await d.run(["sleep", "30"], timeout=1)).exit_code == 124)
 
         t0 = time.monotonic()
-        results = await asyncio.gather(*(d.run(["/bin/sh", "-c", f"sleep 2; echo {i}"]) for i in range(10)))
+        done = [0.0] * 10
+
+        async def timed_run(i):
+            # Each run's finish time, so a slow round shows whether one run stalled or all were slow.
+            r = await d.run(["/bin/sh", "-c", f"sleep 2; echo {i}"])
+            done[i] = time.monotonic() - t0
+            return r
+
+        results = await asyncio.gather(*(timed_run(i) for i in range(10)))
         elapsed = time.monotonic() - t0
-        check("10 two-second commands run at once", [x.stdout for x in results] == [f"{i}\n".encode() for i in range(10)] and elapsed < 10, f"{elapsed:.1f} s")
+        check("10 two-second commands run at once", [x.stdout for x in results] == [f"{i}\n".encode() for i in range(10)] and elapsed < 10,
+              f"{elapsed:.1f} s, each: " + " ".join(f"{s:.1f}" for s in done))
 
         data = os.urandom(1024 * 1024)
         await d.upload("/workspace/blob.bin", data, mode=0o600, mkdirs=True)
