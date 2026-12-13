@@ -10,6 +10,7 @@ use aws_sdk_lambdamicrovms::types::{
 
 use crate::control::Microvms;
 use crate::error::{Error, Result, aws};
+use crate::package::Arch;
 
 /// The hook port `lambox-init` serves.
 pub const HOOK_PORT: i32 = 9100;
@@ -32,6 +33,8 @@ pub struct ImageSpec {
     pub description: Option<String>,
     pub tags: BTreeMap<String, String>,
     pub kms_key: Option<String>,
+    /// The CPU architecture to build for. The platform builds one image per architecture.
+    pub arch: Arch,
 }
 
 impl ImageSpec {
@@ -51,7 +54,16 @@ impl ImageSpec {
             description: None,
             tags: BTreeMap::new(),
             kms_key: None,
+            arch: Arch::Arm64,
         }
+    }
+}
+
+/// The platform's name for `arch` in a CPU configuration.
+fn architecture(arch: Arch) -> Architecture {
+    match arch {
+        Arch::Arm64 => Architecture::Arm64,
+        Arch::X86_64 => Architecture::X8664,
     }
 }
 
@@ -207,7 +219,7 @@ macro_rules! image_request {
             .code_artifact(CodeArtifact::Uri(s.code_uri.clone()))
             .cpu_configurations(
                 CpuConfiguration::builder()
-                    .architecture(Architecture::Arm64)
+                    .architecture(architecture(s.arch))
                     .build()
                     .map_err(|e| Error::Invalid(e.to_string()))?,
             )
@@ -672,6 +684,13 @@ mod tests {
             "arn:aws:lambda:us-west-2:aws:microvm-image:al2023-1"
         );
         assert_eq!((s.memory_mib, s.privileged), (512, false));
+        assert_eq!(s.arch, Arch::Arm64);
+    }
+
+    #[test]
+    fn architectures_map_to_the_platforms() {
+        assert_eq!(architecture(Arch::Arm64), Architecture::Arm64);
+        assert_eq!(architecture(Arch::X86_64), Architecture::X8664);
     }
 
     fn version(v: &str) -> VersionInfo {

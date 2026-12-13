@@ -26,7 +26,7 @@ Building again with the same `--name` makes a new version. Versions are named `1
 The image must run `lambox-init` as its entrypoint. There are two ways:
 
 - **From the base image.** `FROM ghcr.io/bnusunny/lambox-base:<version>` and build as usual: lbx knows the base image has the daemon, so it needs no `--lambox-init` and prints no warning. See [The base image](base-image.md).
-- **Copied in by lbx.** The Dockerfile from `lbx image init` has `COPY lambox-init /usr/local/bin/lambox-init`. `lbx image build` puts the binary into the build context from `--lambox-init PATH` or `LAMBOX_INIT_BIN`. A release carries it for both architectures (`lambox-init-aarch64-unknown-linux-musl.tar.gz` and `lambox-init-x86_64-unknown-linux-musl.tar.gz`). lbx currently accepts only the static aarch64 build (a known limit, to be lifted), so it builds arm64 images only.
+- **Copied in by lbx.** The Dockerfile from `lbx image init` has `COPY lambox-init /usr/local/bin/lambox-init`. `lbx image build` puts the binary into the build context from `--lambox-init PATH` or `LAMBOX_INIT_BIN`. Download it from a release: `lambox-init-aarch64-unknown-linux-musl.tar.gz` for an arm64 image, `lambox-init-x86_64-unknown-linux-musl.tar.gz` for an x86_64 one. lbx checks that it is a static build for the image's architecture (`--arch`), because anything else cannot run in the guest.
 
 ## What `build` does
 
@@ -34,9 +34,20 @@ The image must run `lambox-init` as its entrypoint. There are two ways:
 2. Adds `lambox-init`, unless `--no-lambox-init` or the Dockerfile is `FROM lambox-base`.
 3. Zips it the same way every time and uploads it to `s3://BUCKET/PREFIX/NAME/<sha256>.zip`. An identical upload is skipped.
 4. Creates the image, or a new version of it, with `lambox-init`'s lifecycle hooks on port 9100.
-5. Waits for both Graviton builds. On a failure it prints each build's reason and the end of the build log.
+5. Waits for the platform's builds of the image: two for each architecture (Graviton for arm64, Intel for x86_64). On a failure it prints each build's reason and the end of the build log.
 
-Options for the image itself: `--memory` (minimum MiB, default 512), `--env KEY=VALUE`, `--egress-connector ARN`, `--privileged` (`additionalOsCapabilities: ["ALL"]`, needed for [coding agents](agents.md)), `--base-image ARN`, `--kms-key`, `--tag`, `--description`. `--no-wait` returns once the platform has the request.
+## Architecture
+
+Images are built for arm64 by default. `--arch x86_64` builds for x86_64 instead; the architecture is chosen per build, so one image name can have versions of either:
+
+```sh
+lbx image build ./my-image --name my-image --arch x86_64 \
+  --lambox-init ./lambox-init-x86_64 --build-role "$ROLE" --bucket "$BUCKET"
+```
+
+`--lambox-init` must match. lbx reads the binary's ELF header and refuses an arm64 binary for an x86_64 image, or the other way round, before it uploads anything. A Dockerfile `FROM` [`lambox-base`](base-image.md) needs no binary, because the base image is published for both architectures. The default base and the `lbx image init` Dockerfile (`FROM public.ecr.aws/lambda/microvms:al2023-minimal`) build as they are for either architecture. `lbx run` and every other command work the same for both.
+
+Options for the image itself: `--arch` (`arm64` or `x86_64`, default `arm64`), `--memory` (minimum MiB, default 512), `--env KEY=VALUE`, `--egress-connector ARN`, `--privileged` (`additionalOsCapabilities: ["ALL"]`, needed for [coding agents](agents.md)), `--base-image ARN`, `--kms-key`, `--tag`, `--description`. `--no-wait` returns once the platform has the request.
 
 ## The build role
 

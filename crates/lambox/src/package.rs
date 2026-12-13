@@ -17,6 +17,7 @@ pub const LAMBOX_INIT_NAME: &str = "lambox-init";
 // ------------------------------------------------------------------------------ ELF
 
 const EM_AARCH64: u16 = 183;
+const EM_X86_64: u16 = 62;
 const PT_DYNAMIC: u32 = 2;
 const PT_INTERP: u32 = 3;
 const DT_NULL: i64 = 0;
@@ -32,9 +33,58 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// Check that `bytes` is a binary the guest can run: a 64-bit little-endian aarch64 ELF
-/// executable that is statically linked (no program interpreter, no `DT_NEEDED` library).
-pub fn check_static_aarch64(bytes: &[u8]) -> std::result::Result<(), String> {
+/// The CPU architecture of an image's build, and so of the `lambox-init` it carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Arch {
+    Arm64,
+    X86_64,
+}
+
+impl Arch {
+    /// The ELF `e_machine` of a binary for this architecture.
+    pub fn elf_machine(self) -> u16 {
+        match self {
+            Arch::Arm64 => EM_AARCH64,
+            Arch::X86_64 => EM_X86_64,
+        }
+    }
+
+    /// The Rust target of its static `lambox-init`.
+    pub fn musl_target(self) -> &'static str {
+        match self {
+            Arch::Arm64 => "aarch64-unknown-linux-musl",
+            Arch::X86_64 => "x86_64-unknown-linux-musl",
+        }
+    }
+
+    /// What `uname -m` prints on this architecture.
+    pub fn machine_name(self) -> &'static str {
+        match self {
+            Arch::Arm64 => "aarch64",
+            Arch::X86_64 => "x86_64",
+        }
+    }
+
+    fn from_elf_machine(machine: u16) -> Option<Arch> {
+        [Arch::Arm64, Arch::X86_64]
+            .into_iter()
+            .find(|a| a.elf_machine() == machine)
+    }
+}
+
+impl std::fmt::Display for Arch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Arch::Arm64 => "arm64",
+            Arch::X86_64 => "x86_64",
+        })
+    }
+}
+
+/// Check that `bytes` is a binary the guest of `arch` can run: a 64-bit little-endian ELF
+/// executable for that architecture that is statically linked (no program interpreter, no
+/// `DT_NEEDED` library).
+pub fn check_static(bytes: &[u8], arch: Arch) -> std::result::Result<(), String> {
     if bytes.get(..4) != Some(b"\x7fELF") {
         return Err("not an ELF file".into());
     }
@@ -42,9 +92,14 @@ pub fn check_static_aarch64(bytes: &[u8]) -> std::result::Result<(), String> {
         return Err("not a 64-bit little-endian ELF".into());
     }
     let machine = u16_at(bytes, 18).ok_or("truncated ELF header")?;
-    if machine != EM_AARCH64 {
+    if machine != arch.elf_machine() {
+        let built = Arch::from_elf_machine(machine)
+            .map(|a| a.machine_name().to_string())
+            .unwrap_or_else(|| format!("ELF machine {machine}"));
         return Err(format!(
-            "built for ELF machine {machine}, not aarch64 ({EM_AARCH64})"
+            "built for {built}, but the image is {arch} and needs {} (ELF machine {})",
+            arch.machine_name(),
+            arch.elf_machine()
         ));
     }
     let phoff = u64_at(bytes, 32).ok_or("truncated ELF header")? as usize;
@@ -380,11 +435,11 @@ pub fn from_lambox_base(dockerfile: &str) -> bool {
         })
 }
 
-/// Package `ctx`, with `lambox_init` added as `./lambox-init` when given (checked first). A file
-/// of that name already in the directory is replaced.
-pub fn package(mut ctx: Context, lambox_init: Option<Vec<u8>>) -> Result<Package> {
+/// Package `ctx`, with `lambox_init` added as `./lambox-init` when given (checked first, for
+/// `arch`). A file of that name already in the directory is replaced.
+pub fn package(mut ctx: Context, lambox_init: Option<Vec<u8>>, arch: Arch) -> Result<Package> {
     if let Some(bin) = lambox_init {
-        check_static_aarch64(&bin).map_err(|why| {
+        check_static(&bin, arch).map_err(|why| {
             Error::Invalid(format!(
                 "the lambox-init binary cannot run in a MicroVM: {why}"
             ))
@@ -440,37 +495,62 @@ mod tests {
     }
 
     #[test]
-    fn only_static_aarch64_binaries_pass() {
+    fn only_static_binaries_of_the_images_architecture_pass() {
+        use Arch::{Arm64, X86_64};
+        for (arch, machine) in [(Arm64, EM_AARCH64), (X86_64, EM_X86_64)] {
+            assert!(
+                check_static(&elf(machine, &[1, 1], false), arch).is_ok(),
+                "static"
+            );
+            assert!(
+                check_static(&elf(machine, &[1, PT_DYNAMIC], false), arch).is_ok(),
+                "static-pie"
+            );
+            let dynamic = check_static(&elf(machine, &[1, PT_DYNAMIC], true), arch).unwrap_err();
+            assert!(dynamic.contains("shared library"), "{dynamic}");
+            let interp = check_static(&elf(machine, &[PT_INTERP, 1], false), arch).unwrap_err();
+            assert!(interp.contains("interpreter"), "{interp}");
+            assert!(check_static(b"#!/bin/sh\n", arch).is_err());
+            assert!(
+                check_static(&elf(machine, &[1], false)[..40], arch).is_err(),
+                "truncated"
+            );
+        }
+        // A binary of the other architecture is refused, and the message names both.
+        let x86_for_arm = check_static(&elf(EM_X86_64, &[1], false), Arm64).unwrap_err();
         assert!(
-            check_static_aarch64(&elf(EM_AARCH64, &[1, 1], false)).is_ok(),
-            "static"
+            x86_for_arm.contains("built for x86_64") && x86_for_arm.contains("image is arm64"),
+            "{x86_for_arm}"
         );
+        assert!(x86_for_arm.contains("needs aarch64"), "{x86_for_arm}");
+        let arm_for_x86 = check_static(&elf(EM_AARCH64, &[1], false), X86_64).unwrap_err();
         assert!(
-            check_static_aarch64(&elf(EM_AARCH64, &[1, PT_DYNAMIC], false)).is_ok(),
-            "static-pie"
+            arm_for_x86.contains("built for aarch64") && arm_for_x86.contains("image is x86_64"),
+            "{arm_for_x86}"
         );
-        let dynamic = check_static_aarch64(&elf(EM_AARCH64, &[1, PT_DYNAMIC], true)).unwrap_err();
-        assert!(dynamic.contains("shared library"), "{dynamic}");
-        let interp = check_static_aarch64(&elf(EM_AARCH64, &[PT_INTERP, 1], false)).unwrap_err();
-        assert!(interp.contains("interpreter"), "{interp}");
-        let x86 = check_static_aarch64(&elf(62, &[1], false)).unwrap_err();
-        assert!(x86.contains("not aarch64"), "{x86}");
-        assert!(check_static_aarch64(b"#!/bin/sh\n").is_err());
-        assert!(
-            check_static_aarch64(&elf(EM_AARCH64, &[1], false)[..40]).is_err(),
-            "truncated"
-        );
+        let other = check_static(&elf(243, &[1], false), X86_64).unwrap_err();
+        assert!(other.contains("ELF machine 243"), "{other}");
+    }
+
+    #[test]
+    fn arch_prints_and_names_its_target() {
+        assert_eq!(Arch::X86_64.to_string(), "x86_64");
+        assert_eq!(Arch::X86_64.musl_target(), "x86_64-unknown-linux-musl");
+        assert_eq!(Arch::Arm64.machine_name(), "aarch64");
     }
 
     #[test]
     fn the_real_lambox_init_passes_when_it_was_built() {
         // The musl build image/probe/build-init.sh makes, when this checkout has one.
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../target/aarch64-unknown-linux-musl/release/lambox-init"
-        );
-        if let Ok(bin) = std::fs::read(path) {
-            assert_eq!(check_static_aarch64(&bin), Ok(()));
+        for arch in [Arch::Arm64, Arch::X86_64] {
+            let path = format!(
+                "{}/../../target/{}/release/lambox-init",
+                env!("CARGO_MANIFEST_DIR"),
+                arch.musl_target()
+            );
+            if let Ok(bin) = std::fs::read(path) {
+                assert_eq!(check_static(&bin, arch), Ok(()));
+            }
         }
     }
 
@@ -629,16 +709,33 @@ mod tests {
             entries: vec![entry("Dockerfile", b"FROM x"), entry("lambox-init", b"old")],
             dockerfile: "FROM x".into(),
         };
-        let p = package(ctx(), Some(elf(EM_AARCH64, &[1], false))).unwrap();
+        let p = package(ctx(), Some(elf(EM_AARCH64, &[1], false)), Arch::Arm64).unwrap();
         assert_eq!(p.files, 2, "the directory's own lambox-init is replaced");
         assert!(
-            package(ctx(), Some(b"not a binary".to_vec()))
+            package(ctx(), Some(b"not a binary".to_vec()), Arch::Arm64)
                 .unwrap_err()
                 .to_string()
                 .contains("cannot run in a MicroVM")
         );
-        let same = package(ctx(), Some(elf(EM_AARCH64, &[1], false))).unwrap();
+        let same = package(ctx(), Some(elf(EM_AARCH64, &[1], false)), Arch::Arm64).unwrap();
         assert_eq!(p.sha256, same.sha256);
-        assert_eq!(package(ctx(), None).unwrap().files, 2);
+        assert_eq!(package(ctx(), None, Arch::Arm64).unwrap().files, 2);
+        // The arch the image is built for decides which binary is accepted.
+        let x86 = elf(EM_X86_64, &[1], false);
+        assert!(package(ctx(), Some(x86.clone()), Arch::X86_64).is_ok());
+        let err = package(ctx(), Some(x86), Arch::Arm64)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("built for x86_64") && err.contains("image is arm64"),
+            "{err}"
+        );
+        let err = package(ctx(), Some(elf(EM_AARCH64, &[1], false)), Arch::X86_64)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("built for aarch64") && err.contains("image is x86_64"),
+            "{err}"
+        );
     }
 }

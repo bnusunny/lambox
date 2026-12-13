@@ -432,7 +432,8 @@ Options:
       --json                          Print JSON instead of text. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
       --prefix <PREFIX>               The key prefix in the bucket [default: lambox-images]
-      --lambox-init <PATH>            The lambox-init binary to add to the build context, as ./lambox-init: a static aarch64 build [env: LAMBOX_INIT_BIN=]
+      --arch <ARCH>                   The CPU architecture to build the image for. --lambox-init must be a static build for it [default: arm64] [possible values: arm64, x86_64]
+      --lambox-init <PATH>            The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch [env: LAMBOX_INIT_BIN=]
       --no-lambox-init                Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN
       --memory <MEMORY>               Minimum memory, in MiB [default: 512]
       --privileged                    additionalOsCapabilities ["ALL"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)

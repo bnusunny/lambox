@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use lambox::image::{self, BuildInfo, ImageInfo, ImageSpec};
 use lambox::package;
 use lambox::{Error, Microvms, Result};
@@ -53,6 +53,24 @@ pub enum ImageCommand {
     },
 }
 
+/// The CPU architecture of an image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ArchArg {
+    #[value(name = "arm64")]
+    Arm64,
+    #[value(name = "x86_64")]
+    X86_64,
+}
+
+impl From<ArchArg> for package::Arch {
+    fn from(a: ArchArg) -> Self {
+        match a {
+            ArchArg::Arm64 => package::Arch::Arm64,
+            ArchArg::X86_64 => package::Arch::X86_64,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Args)]
 pub struct BuildArgs {
     /// The directory with the Dockerfile; its contents are the build context.
@@ -70,7 +88,10 @@ pub struct BuildArgs {
     /// The key prefix in the bucket.
     #[arg(long, default_value = "lambox-images")]
     pub prefix: String,
-    /// The lambox-init binary to add to the build context, as ./lambox-init: a static aarch64 build.
+    /// The CPU architecture to build the image for. --lambox-init must be a static build for it.
+    #[arg(long, value_enum, default_value = "arm64")]
+    pub arch: ArchArg,
+    /// The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch.
     #[arg(long, env = "LAMBOX_INIT_BIN", value_name = "PATH")]
     pub lambox_init: Option<PathBuf>,
     /// Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN.
@@ -195,6 +216,7 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
             image::HOOK_PORT
         );
     }
+    let arch = package::Arch::from(a.arch);
     let lambox_init = match (&a.lambox_init, a.no_lambox_init) {
         (_, true) => None,
         // lambox-base has lambox-init already.
@@ -204,15 +226,16 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
                 .map_err(|e| Error::Invalid(format!("cannot read {}: {e}", path.display())))?,
         ),
         (None, false) => {
-            return Err(Error::Invalid(
-                "give --lambox-init PATH (or LAMBOX_INIT_BIN): a static aarch64 lambox-init, for example from \
-                 `cargo zigbuild --release -p lambox-init --target aarch64-unknown-linux-musl`; or --no-lambox-init \
-                 when the Dockerfile gets lambox-init itself"
-                    .into(),
-            ));
+            return Err(Error::Invalid(format!(
+                "give --lambox-init PATH (or LAMBOX_INIT_BIN): a static {} lambox-init, for example from \
+                 `cargo zigbuild --release -p lambox-init --target {}`; or --no-lambox-init \
+                 when the Dockerfile gets lambox-init itself",
+                arch.machine_name(),
+                arch.musl_target()
+            )));
         }
     };
-    let pkg = package::package(ctx, lambox_init)?;
+    let pkg = package::package(ctx, lambox_init, arch)?;
     step(
         json,
         serde_json::json!({"event": "packaged", "files": pkg.files, "bytes": pkg.bytes, "zipBytes": pkg.zip.len(), "sha256": pkg.sha256}),
@@ -242,6 +265,7 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
     }
     spec.base_image_version = a.base_image_version.clone();
     spec.memory_mib = a.memory;
+    spec.arch = arch;
     spec.privileged = a.privileged;
     spec.environment = env;
     spec.egress_connectors = a.egress_connector.clone();
@@ -536,6 +560,33 @@ mod tests {
     }
 
     #[test]
+    fn build_takes_an_arch() {
+        let argv = |arch: &'static [&'static str]| {
+            let mut v = vec![
+                "build",
+                "d",
+                "--name",
+                "n",
+                "--build-role",
+                "r",
+                "--bucket",
+                "b",
+            ];
+            v.extend(arch);
+            parse(&v)
+        };
+        let ImageCommand::Build(a) = argv(&["--arch", "x86_64"]).unwrap() else {
+            panic!("not build")
+        };
+        assert_eq!(package::Arch::from(a.arch), package::Arch::X86_64);
+        let ImageCommand::Build(a) = argv(&["--arch", "arm64"]).unwrap() else {
+            panic!("not build")
+        };
+        assert_eq!(package::Arch::from(a.arch), package::Arch::Arm64);
+        assert!(argv(&["--arch", "riscv"]).is_err());
+    }
+
+    #[test]
     fn build_takes_its_settings() {
         let cmd = parse(&[
             "build",
@@ -565,6 +616,7 @@ mod tests {
             ("agents", 2048, true)
         );
         assert_eq!(a.prefix, "lambox-images");
+        assert_eq!(a.arch, ArchArg::Arm64, "arm64 unless asked");
         assert_eq!(pairs(&a.env, "--env").unwrap()["A"], "1");
         assert!(
             parse(&[
