@@ -7,7 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.0.1](https://github.com/bnusunny/lmv/releases/tag/v0.0.1) - 2026-12-12
+## [0.1.0](https://github.com/bnusunny/lambox/releases/tag/v0.1.0) - 2026-12-13
+
+> **Breaking: renamed lmv to lambox, CLI `lbx`.** The project, crates and SDK packages are now
+> `lambox`, the CLI is `lbx`, the daemon is `lambox-init`, the environment variables are
+> `LAMBOX_*`, and the base image is `ghcr.io/bnusunny/lambox-base`. Images built with 0.0.1 must
+> be rebuilt. See [Upgrading from 0.0.1](https://bnusunny.github.io/lambox/upgrading.html) for
+> every renamed name.
+
+### Added
+
+- start and stream an exec over one WebSocket (`lbx exec`, and the SDKs)
+- `lbx run --execution-role`, and `run` can pin an image version
+- `lbx image init` runs without an AWS region, and a Dockerfile that is `FROM lambox-base` needs neither a warning nor `--no-lambox-init`
+- `lbx agent --help` names Claude Code, Codex and Kiro
+- a Makefile for every check, run by CI, with a 94% line-coverage gate for the Rust workspace and both SDKs
+- end-to-end tests against real MicroVMs, nightly in CI
+- an mdBook documentation site, an `AGENTS.md`, and `SECURITY.md`
+- the base image is published to GHCR, with `lambox-init` for arm64 and amd64
+- build provenance attestation for release binaries
+
+### Changed
+
+- **breaking:** rename the project to lambox and the CLI to lbx (see above)
+- the 0.1 stability statement: the `lbx` commands and protocol major version 1 are stable; the Rust crate API, SDK internals and plugin context fields are not
+- the SDKs retry WebSocket handshakes that drop, and wait 10 s for each open
+- the SDKs retry the endpoint's rate limit and stalled attempts
+- the README is a front page, and the docs gained an upgrade page
+
+### Fixed
+
+- refuse an inactive image version before `RunMicrovm`, and report the execution role
+- skip deleted images when an SDK looks an image up by name
+- report a failed exec start, not the stdin send it broke
+- fix several end-to-end test races and the CI role's trust and permissions
+
+## [0.0.1](https://github.com/bnusunny/lambox/releases/tag/v0.0.1) - 2026-12-12
 
 ### Added
 
