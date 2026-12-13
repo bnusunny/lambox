@@ -486,6 +486,18 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
                 .map_err(|e| format!("cannot allow {network}/{prefix}: {e}"))?;
         }
     }
+    let (port, tasks) = start_resolver(session, rules, map.clone(), upstream())?;
+    Ok(Guard { port, map, tasks })
+}
+
+/// Bind the session's resolver on a free loopback port and run it, with addresses it learns
+/// going to `set`. Returns the port and the tasks to stop.
+fn start_resolver(
+    session: &str,
+    rules: &[Rule],
+    set: Arc<dyn AllowSet>,
+    upstream: SocketAddr,
+) -> Result<(u16, Vec<AbortHandle>), String> {
     let (udp, tcp) = bind_pair().map_err(|e| format!("cannot open the session's resolver: {e}"))?;
     let port = udp.local_addr().map_err(|e| e.to_string())?.port();
     udp.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -506,8 +518,8 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
     let resolver = Arc::new(Resolver {
         session: session.to_string(),
         rules: rules.to_vec(),
-        map: map.clone(),
-        upstream: upstream(),
+        map: set,
+        upstream,
         learned: Mutex::new(HashMap::new()),
         fixed,
     });
@@ -516,7 +528,7 @@ pub fn start(session: &str, rules: &[Rule]) -> Result<Guard, String> {
         "lambox-init: session {session} egress allow list ({} entries), resolver on 127.0.0.1:{port}",
         rules.len()
     );
-    Ok(Guard { port, map, tasks })
+    Ok((port, tasks))
 }
 
 /// Run the resolver on `udp` and `tcp`, and the sweep of expired addresses.
@@ -1126,5 +1138,36 @@ mod tests {
         spec.egress = Egress::Open;
         spec.allow.clear();
         assert!(rules_of(&spec).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_resolver_starts_on_a_free_port_and_stops() {
+        let addr = Ipv4Addr::new(140, 82, 112, 3);
+        let up = upstream_stub(vec![(addr, 60)], false).await;
+        let rec = Arc::new(Recorder::default());
+        let rules = [
+            name("github.com", false, None),
+            Rule::Net {
+                network: Ipv4Addr::new(10, 1, 2, 3),
+                prefix: 32,
+                port: None,
+            },
+        ];
+        let (port, tasks) = start_resolver("s-9", &rules, rec.clone(), up).unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        client
+            .send_to(&query("github.com", TYPE_A), ("127.0.0.1", port))
+            .await
+            .unwrap();
+        let mut buf = vec![0u8; 4096];
+        let (n, _) = tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut buf))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(a_records(&buf[..n]), Some(vec![(addr, 60)]));
+        assert_eq!(rec.calls.lock().unwrap().len(), 1);
+        for t in tasks {
+            t.abort();
+        }
     }
 }

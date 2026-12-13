@@ -71,9 +71,22 @@ impl Session {
     }
 }
 
+/// What attaches a fence to a cgroup: `lambox_bpf`'s functions, which tests replace.
+#[derive(Clone, Copy)]
+struct FenceOps {
+    attach: fn(&Path, lambox_bpf::Fence) -> std::io::Result<()>,
+    attach_allow: fn(&Path, &lambox_bpf::AllowMap, u16) -> std::io::Result<()>,
+}
+
+const REAL_FENCE: FenceOps = FenceOps {
+    attach: lambox_bpf::attach,
+    attach_allow: lambox_bpf::attach_allow,
+};
+
 pub struct Sessions {
     /// The cgroup v2 mount, `/sys/fs/cgroup`.
     root: PathBuf,
+    fence: FenceOps,
     table: Mutex<BTreeMap<String, Arc<Session>>>,
     support: OnceLock<Result<(), String>>,
     pub broker: crate::broker::Broker,
@@ -109,6 +122,7 @@ impl Sessions {
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
+            fence: REAL_FENCE,
             table: Mutex::new(BTreeMap::new()),
             support: OnceLock::new(),
             broker: crate::broker::Broker::default(),
@@ -139,30 +153,39 @@ impl Sessions {
     pub fn support(&self) -> Result<(), String> {
         self.support
             .get_or_init(|| {
-                if rustix::process::geteuid().as_raw() != 0 {
-                    return Err("the daemon is not root".into());
-                }
-                if !self.root.join("cgroup.controllers").is_file() {
-                    return Err(format!(
-                        "no cgroup v2 hierarchy at {}",
-                        self.root.display()
-                    ));
-                }
-                match std::fs::create_dir(self.parent()) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                    Err(e) => {
-                        return Err(format!(
-                            "cannot create {}: {e} (the image needs additionalOsCapabilities [\"ALL\"])",
-                            self.parent().display()
-                        ));
-                    }
-                }
-                lambox_bpf::probe().map_err(|e| {
-                    format!("cannot load BPF programs: {e} (the image needs additionalOsCapabilities [\"ALL\"])")
-                })
+                self.check_support(rustix::process::geteuid().as_raw(), lambox_bpf::probe)
             })
             .clone()
+    }
+
+    /// The checks behind [`Sessions::support`], for a daemon running as `euid` whose BPF
+    /// probe is `probe`.
+    fn check_support(
+        &self,
+        euid: u32,
+        probe: impl FnOnce() -> std::io::Result<()>,
+    ) -> Result<(), String> {
+        if euid != 0 {
+            return Err("the daemon is not root".into());
+        }
+        if !self.root.join("cgroup.controllers").is_file() {
+            return Err(format!("no cgroup v2 hierarchy at {}", self.root.display()));
+        }
+        match std::fs::create_dir(self.parent()) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => {
+                return Err(format!(
+                    "cannot create {}: {e} (the image needs additionalOsCapabilities [\"ALL\"])",
+                    self.parent().display()
+                ));
+            }
+        }
+        probe().map_err(|e| {
+            format!(
+                "cannot load BPF programs: {e} (the image needs additionalOsCapabilities [\"ALL\"])"
+            )
+        })
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Session>> {
@@ -251,15 +274,14 @@ impl Sessions {
             .map_err(|e| unfenced(format!("cannot create {}: {e}", cgroup.display())))?;
         let fenced = match spec.egress {
             Egress::Open => {
-                lambox_bpf::attach(&cgroup, lambox_bpf::Fence::DenyMetadata).map(|()| None)
+                (self.fence.attach)(&cgroup, lambox_bpf::Fence::DenyMetadata).map(|()| None)
             }
             Egress::None => {
-                lambox_bpf::attach(&cgroup, lambox_bpf::Fence::LoopbackOnly).map(|()| None)
+                (self.fence.attach)(&cgroup, lambox_bpf::Fence::LoopbackOnly).map(|()| None)
             }
             Egress::Allow => match crate::egress::start(id, &rules) {
-                Ok(guard) => {
-                    lambox_bpf::attach_allow(&cgroup, guard.map(), guard.port).map(|()| Some(guard))
-                }
+                Ok(guard) => (self.fence.attach_allow)(&cgroup, guard.map(), guard.port)
+                    .map(|()| Some(guard)),
                 Err(e) => Err(std::io::Error::other(e)),
             },
         };
@@ -401,6 +423,23 @@ pub(crate) mod fake {
     impl Sessions {
         pub(crate) fn insert(&self, session: Session) {
             self.table().insert(session.id.clone(), Arc::new(session));
+        }
+
+        /// Attach fences with `attach` instead of BPF.
+        pub(crate) fn with_attach(
+            mut self,
+            attach: fn(&Path, lambox_bpf::Fence) -> std::io::Result<()>,
+        ) -> Self {
+            self.fence.attach = attach;
+            self
+        }
+
+        pub(crate) fn check(
+            &self,
+            euid: u32,
+            probe: impl FnOnce() -> std::io::Result<()>,
+        ) -> Result<(), String> {
+            self.check_support(euid, probe)
         }
 
         /// Skip the root, cgroup and BPF probe, as a VM that passed it would.
@@ -595,7 +634,7 @@ mod tests {
     // ----------------------------------------------- the table, with no cgroup or BPF behind it
 
     fn scratch_root(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lambox-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lambox-sess-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("lambox")).unwrap();
         dir
@@ -905,6 +944,115 @@ mod tests {
         let (status, _) = body_of(delete(State(shared.clone()), UrlPath("s-2".into())).await).await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
         assert!(shared.sessions.get("s-2").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    // -------------------------------------------------- a fence that attaches, a root that is
+
+    fn attaches(_: &Path, _: lambox_bpf::Fence) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn refuses(_: &Path, _: lambox_bpf::Fence) -> std::io::Result<()> {
+        Err(std::io::Error::other("verifier said no"))
+    }
+
+    #[test]
+    fn a_session_is_created_when_its_fence_attaches() {
+        let root = scratch_root("created");
+        let sessions = Sessions::new(root.clone()).with_attach(attaches);
+        sessions.pretend_supported();
+        let mut spec = nobody();
+        spec.egress = Egress::None;
+        let (status, info) = sessions
+            .put("s-1", spec.clone(), || Ok(()))
+            .unwrap_or_else(|f| panic!("refused: {}", f.2));
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(info.user, "nobody");
+        assert_eq!(info.egress, Egress::None);
+        assert!(root.join("lambox/s-1").is_dir());
+        assert!(sessions.get("s-1").is_some());
+        // The same spec again finds it; a different one does not replace it.
+        let (status, _) = sessions
+            .put("s-1", spec, || Ok(()))
+            .unwrap_or_else(|f| panic!("refused: {}", f.2));
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = sessions
+            .put("s-2", nobody(), || Ok(()))
+            .unwrap_or_else(|f| panic!("refused: {}", f.2));
+        assert_eq!(status, StatusCode::CREATED);
+        // An empty leftover directory is reused.
+        std::fs::create_dir(root.join("lambox/s-3")).unwrap();
+        assert!(sessions.put("s-3", nobody(), || Ok(())).is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_fence_that_the_kernel_refuses_leaves_the_cgroup_removed() {
+        let root = scratch_root("refused");
+        let sessions = Sessions::new(root.clone()).with_attach(refuses);
+        sessions.pretend_supported();
+        let f = failure_of(sessions.put("s-1", nobody(), || Ok(())));
+        assert_eq!(f.0, StatusCode::NOT_IMPLEMENTED);
+        assert!(f.2.contains("verifier said no"), "{}", f.2);
+        assert!(!root.join("lambox/s-1").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_brokered_session_needs_its_token_file_or_it_is_not_created() {
+        if rustix::process::geteuid().as_raw() == 0 {
+            return; // as root the token directory is writable, and a real file would be made
+        }
+        let root = scratch_root("token");
+        let sessions = Sessions::new(root.clone()).with_attach(attaches);
+        sessions.pretend_supported();
+        let mut spec = nobody();
+        spec.aws = Some(lambox_proto::SessionAws {
+            role_arn: "arn:aws:iam::1:role/r".into(),
+            policy: None,
+            duration_seconds: None,
+        });
+        let mut opened = false;
+        let f = failure_of(sessions.put("s-1", spec, || {
+            opened = true;
+            Ok(())
+        }));
+        assert!(opened, "the endpoint opens before anything is created");
+        assert_eq!(f.0, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(f.2.contains("credentials token"), "{}", f.2);
+        assert!(!root.join("lambox/s-1").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_vm_that_can_fence_is_told_so() {
+        let root = scratch_root("support");
+        let sessions = Sessions::new(root.clone());
+        assert_eq!(
+            sessions.check(1000, || Ok(())),
+            Err("the daemon is not root".to_string())
+        );
+        let why = sessions.check(0, || Ok(())).unwrap_err();
+        assert!(why.contains("no cgroup v2 hierarchy"), "{why}");
+        std::fs::write(root.join("cgroup.controllers"), "cpu memory\n").unwrap();
+        // The directory for sessions is made, and an existing one is fine.
+        assert_eq!(sessions.check(0, || Ok(())), Ok(()));
+        assert!(root.join("lambox").is_dir());
+        assert_eq!(sessions.check(0, || Ok(())), Ok(()));
+        let why = sessions
+            .check(0, || Err(std::io::Error::other("seccomp")))
+            .unwrap_err();
+        assert!(why.contains("cannot load BPF programs: seccomp"), "{why}");
+        // A parent that cannot be made (root ignores the mode, so it cannot be tested there).
+        if rustix::process::geteuid().as_raw() != 0 {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::remove_dir(root.join("lambox")).unwrap();
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+            let why = sessions.check(0, || Ok(())).unwrap_err();
+            assert!(why.contains("cannot create"), "{why}");
+            std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }
