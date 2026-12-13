@@ -26,7 +26,7 @@ Building again with the same `--name` makes a new version. Versions are named `1
 The image must run `lambox-init` as its entrypoint. There are two ways:
 
 - **From the base image.** `FROM ghcr.io/bnusunny/lambox-base:<version>` and build as usual: lbx knows the base image has the daemon, so it needs no `--lambox-init` and prints no warning. See [The base image](base-image.md).
-- **Copied in by lbx.** The Dockerfile from `lbx image init` has `COPY lambox-init /usr/local/bin/lambox-init`. `lbx image build` puts the binary into the build context from `--lambox-init PATH` or `LAMBOX_INIT_BIN`. Download it from a release (`lambox-init-aarch64-unknown-linux-musl.tar.gz`). lbx checks that it is a static aarch64 build, because anything else cannot run in the guest.
+- **Copied in by lbx.** The Dockerfile from `lbx image init` has `COPY lambox-init /usr/local/bin/lambox-init`. `lbx image build` puts the binary into the build context from `--lambox-init PATH` or `LAMBOX_INIT_BIN`. Download it from a release (`lambox-init-aarch64-unknown-linux-musl.tar.gz`; the x86_64 asset is for other uses, because MicroVM images are ARM_64 only). lbx checks that it is a static aarch64 build, because anything else cannot run in the guest.
 
 ## What `build` does
 

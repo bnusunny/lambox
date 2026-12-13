@@ -32,7 +32,7 @@ Each [release](https://github.com/bnusunny/lambox/releases) carries an archive p
 | `x86_64-apple-darwin`, `aarch64-apple-darwin` | macOS |
 | `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` | Windows |
 
-A release also carries `lambox-init-aarch64-unknown-linux-musl.tar.gz`, the guest daemon, for `lbx image build --lambox-init`. The binaries are not signed or notarized yet.
+A release also carries `lambox-init-aarch64-unknown-linux-musl.tar.gz` and `lambox-init-x86_64-unknown-linux-musl.tar.gz`, the guest daemon. Use the aarch64 one with `lbx image build --lambox-init`: MicroVM images are built for ARM_64 only. The binaries are not signed or notarized yet.
 
 ## From source
 

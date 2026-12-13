@@ -56,7 +56,7 @@ Nothing here is done by the workflows or by an agent. Publishing is irreversible
 | Artifact | Where |
 |---|---|
 | `lbx-<target>.tar.gz` / `.zip` for six targets | The GitHub release |
-| `lambox-init-aarch64-unknown-linux-musl.tar.gz` | The GitHub release |
+| `lambox-init-<linux-target>.tar.gz` for aarch64 and x86_64 | The GitHub release |
 | `SHA256SUMS`, `install.sh` | The GitHub release |
 | `lambox-base` for arm64 and amd64 | `ghcr.io/bnusunny/lambox-base` |
 
