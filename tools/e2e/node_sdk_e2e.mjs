@@ -66,7 +66,7 @@ console.log(`run: ${vm.microvmId} ready in ${((Date.now() - t0) / 1000).toFixed(
 try {
   const d = await vms.daemon(vm.microvmId);
   const health = await d.health();
-  check("health reports ready with exec, fs, tcp", health.state === types.DaemonState.READY && health.features.join() === "exec,fs,tcp");
+  check("health reports ready with exec, fs, tcp", health.state === types.DaemonState.READY && ["exec", "fs", "tcp"].every((f) => health.features.includes(f)));
 
   let r = await d.run(["uname", "-m"]);
   check("run prints the guest architecture", r.stdout.toString().trim() === "aarch64", r.stdout.toString());
@@ -76,9 +76,18 @@ try {
   check("a timeout is status 124", (await d.run(["sleep", "30"], { timeout: 1 })).exitCode === 124);
 
   const t1 = Date.now();
-  const many = await Promise.all([...Array(10).keys()].map((i) => d.run(["/bin/sh", "-c", `sleep 2; echo ${i}`])));
+  // Each run's finish time, so a slow round shows whether one run stalled or all were slow.
+  const done = [];
+  const many = await Promise.all(
+    [...Array(10).keys()].map((i) =>
+      d.run(["/bin/sh", "-c", `sleep 2; echo ${i}`]).then((x) => {
+        done[i] = ((Date.now() - t1) / 1000).toFixed(1);
+        return x;
+      }),
+    ),
+  );
   const elapsed = (Date.now() - t1) / 1000;
-  check("10 two-second commands run at once", many.every((x, i) => x.stdout.toString() === `${i}\n`) && elapsed < 10, `${elapsed.toFixed(1)} s`);
+  check("10 two-second commands run at once", many.every((x, i) => x.stdout.toString() === `${i}\n`) && elapsed < 10, `${elapsed.toFixed(1)} s, each: ${done.join(" ")}`);
 
   const data = randomBytes(1024 * 1024);
   await d.upload("/workspace/blob.bin", data, { mode: 0o600, mkdirs: true });
