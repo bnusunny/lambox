@@ -621,3 +621,26 @@ async fn a_dry_run_lists_what_it_would_do_and_changes_nothing() {
     assert!(s.remote.join("stale.txt").exists() && !s.remote.join("new.txt").exists());
     assert_eq!(s.vm.requests("/v1/fs"), ["GET /v1/fs/manifest"]);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skipped_symlink_is_reported_once_not_after_every_round() {
+    let s = setup("watch-skip").await;
+    put(&s.local.join("a.txt"), "alpha");
+    // A subdirectory makes the watcher run one more round after the first, which finds nothing.
+    put(&s.local.join("sub/b.txt"), "beta");
+    symlink("../../outside", s.local.join("escape")).unwrap();
+    let mut w = tokio::task::block_in_place(|| Watching::start(&s, &["--debounce", "100"]));
+    tokio::task::block_in_place(|| {
+        let first = w.next("synced");
+        assert_eq!(first["skipped"][0]["path"], "escape");
+        // Let the idle round after the first one run before the edit.
+        std::thread::sleep(Duration::from_millis(1000));
+        std::fs::write(s.local.join("a.txt"), "alpha two").unwrap();
+        // The next event is the edit's, with nothing skipped repeated for the idle rounds
+        // between: it names the edit and still lists the skip it is made of.
+        let ev = w.next("synced");
+        assert_eq!(ev["upload_paths"], serde_json::json!(["a.txt"]), "{ev}");
+        w.child.signal("TERM");
+        assert_eq!(w.child.wait_code(), 0);
+    });
+}

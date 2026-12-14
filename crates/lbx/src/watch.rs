@@ -183,6 +183,8 @@ pub async fn watch(daemon: Daemon, options: Options, quiet: Duration, json: bool
     let mut everything = true;
     let mut retry_at: Option<Instant> = Some(Instant::now());
     let mut backoff = Duration::from_secs(1);
+    // A skipped path is reported when it first appears or changes, not after every round.
+    let mut reported_skips: Vec<(String, String)> = Vec::new();
     let mut filter = Filter::new(
         &root,
         options.gitignore,
@@ -250,9 +252,13 @@ pub async fn watch(daemon: Daemon, options: Options, quiet: Duration, json: bool
                         totals.uploaded += summary.uploaded;
                         totals.bytes += summary.bytes;
                         totals.removed += summary.removed;
-                        if first || summary.uploaded + summary.removed > 0 || !summary.skipped.is_empty() {
+                        if first
+                            || summary.uploaded + summary.removed > 0
+                            || summary.skipped != reported_skips
+                        {
                             report(json, &options, &summary);
                         }
+                        reported_skips = summary.skipped.clone();
                         trigger = "change";
                         filter = Filter::new(&root, options.gitignore, &options.excludes, &options.includes)?;
                         let dirs = absolute_dirs(&root, &syncer.directories());
