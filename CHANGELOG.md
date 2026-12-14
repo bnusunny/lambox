@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/bnusunny/lambox/compare/v0.1.0...v0.2.0) - 2026-12-14
+
 > **Output contract change, released as 0.2.0.** Errors and exit statuses of `lbx` changed, and
 > `--json` now covers every command. Scripts that read the old behaviour need an update; see
 > [Exit codes and errors](docs/book/src/reference/exit-codes.md).
@@ -35,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `lbx schema` prints every command, argument, flag, default, environment variable, exit code and `--json` output shape as one JSON document. It is read from the command line definitions, and CI fails when the checked-in `lbx-schema.json` differs.
 - Instructions for coding agents to copy into an `AGENTS.md` or `CLAUDE.md` (`agent/lbx-agent-instructions.txt`), and `llms.txt` and `llms-full.txt` on the docs site, all generated and checked in CI. See [For coding agents](docs/book/src/guides/agent-files.md).
 - `lbx image build --arch x86_64` builds an x86_64 image (default `arm64`). The `lambox-init` check is per architecture and names both when they differ. The Rust SDK's `ImageSpec` has an `arch` field.
+- `LAMBOX_INIT_TCP_ALLOWED_PORTS` limits the guest ports a tunnel may reach. Unset keeps all ports open (before, only 9100 was refused). A refused port gets `403 E_TCP_PORT_DENIED` (not retryable; `lbx` exits 4), and a malformed list stops `lambox-init` with status 2.
+- Opt-in keepalive in the Rust, Python (sync and asyncio) and Node.js SDKs: it polls `GET /v1/health` so a MicroVM with a short idle limit is not suspended while a port forward is quiet. `lbx port-forward` resets the local connection when the tunnel fails.
 - `lbx image ensure` builds an image only when no ACTIVE version of that name was built from the same inputs (context digest, base image, architecture, memory, privilege, environment, egress connectors, KMS key). Otherwise it prints the existing version. The fingerprint is stored at the end of the version's description (`lbx-fp:<hex>`). Rust SDK: `ImageSpec::fingerprint`, `ImageSpec::description_with`, `image::reusable_version`, and `VersionInfo::description`.
 
 ### Fixed
