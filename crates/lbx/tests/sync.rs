@@ -540,9 +540,16 @@ async fn watch_syncs_each_change_and_stops_cleanly() {
 
         // A delete.
         std::fs::remove_file(s.local.join("a.txt")).unwrap();
-        w.until("a.txt is removed in the VM", || {
-            !s.remote.join("a.txt").exists()
-        });
+        // Wait for the round's own report: stopping in the middle of a round leaves it out of
+        // the summary.
+        let ev = loop {
+            let ev = w.next("synced");
+            if ev["removed"] == 1 {
+                break ev;
+            }
+        };
+        assert_eq!(ev["remove_paths"], serde_json::json!(["a.txt"]), "{ev}");
+        assert!(!s.remote.join("a.txt").exists());
 
         w.child.signal("TERM");
         let stopped = w.next("stopped");
