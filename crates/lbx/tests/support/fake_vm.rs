@@ -26,9 +26,13 @@ pub struct Seen {
     pub sessions: Vec<Value>,
     /// The `/v1/exec` requests as the CLI sent them.
     pub execs: Vec<Value>,
+    /// Every request as `METHOD /path` (no query), in order.
+    pub requests: Vec<String>,
 }
 
 struct State_ {
+    /// Act like a daemon from before `fs-manifest`.
+    legacy: bool,
     script: Option<Script>,
     seen: Arc<Mutex<Seen>>,
 }
@@ -48,6 +52,21 @@ impl Vm {
         self.seen.lock().unwrap().execs.clone()
     }
 
+    /// The requests so far as `METHOD /path`, optionally only those under `prefix`.
+    pub fn requests(&self, prefix: &str) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .requests
+            .iter()
+            .filter(|r| {
+                r.split_once(' ')
+                    .is_some_and(|(_, p)| p.starts_with(prefix))
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn sessions(&self) -> Vec<Value> {
         self.seen.lock().unwrap().sessions.clone()
     }
@@ -55,6 +74,15 @@ impl Vm {
 
 /// A started daemon. `script` switches on agent mode.
 pub async fn start(script: Option<Script>) -> Vm {
+    start_with(script, false).await
+}
+
+/// A daemon that predates `fs-manifest`: it neither lists the feature nor serves its routes.
+pub async fn start_legacy() -> Vm {
+    start_with(None, true).await
+}
+
+async fn start_with(script: Option<Script>, legacy: bool) -> Vm {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let shared = Arc::new(lambox_init::state::Shared::new(
@@ -65,6 +93,7 @@ pub async fn start(script: Option<Script>) -> Vm {
     ));
     let seen = Arc::new(Mutex::new(Seen::default()));
     let state = Arc::new(State_ {
+        legacy,
         script,
         seen: seen.clone(),
     });
@@ -99,6 +128,17 @@ async fn wrapper(State(st): State<Arc<State_>>, req: Request, next: Next) -> Res
     let method = req.method().clone();
     let path = req.uri().path().to_string();
     let wants_subprotocol = req.headers().contains_key("sec-websocket-protocol");
+    st.seen
+        .lock()
+        .unwrap()
+        .requests
+        .push(format!("{method} {path}"));
+    if st.legacy && (path == "/v1/fs/manifest" || path == "/v1/fs/remove") {
+        return reply(
+            StatusCode::NOT_FOUND,
+            json!({"code": "E_NOT_FOUND", "message": "no such route", "retryable": false}),
+        );
+    }
     let mut req = req;
     if let Some(script) = &st.script {
         if let Some(id) = path.strip_prefix("/v1/sessions/")
@@ -148,12 +188,13 @@ async fn wrapper(State(st): State<Arc<State_>>, req: Request, next: Next) -> Res
             .headers_mut()
             .insert("sec-websocket-protocol", "lambda-microvms".parse().unwrap());
     }
-    if st.script.is_some() && path == "/v1/health" && response.status().is_success() {
+    if (st.script.is_some() || st.legacy) && path == "/v1/health" && response.status().is_success()
+    {
         let (mut parts, body) = response.into_parts();
         let bytes = to_bytes(body, 1 << 20).await.unwrap_or_default();
         let mut doc: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         if let Some(f) = doc["features"].as_array_mut() {
-            f.retain(|v| v != "exec-start-stream");
+            f.retain(|v| v != "exec-start-stream" && !(st.legacy && v == "fs-manifest"));
         }
         let new = serde_json::to_vec(&doc).unwrap();
         parts.headers.remove("content-length");

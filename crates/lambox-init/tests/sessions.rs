@@ -70,7 +70,7 @@ async fn a_daemon_that_cannot_fence_creates_no_session() {
     let (_, health) = call(port, "GET", "/v1/health", "").await;
     assert_eq!(
         health["features"],
-        serde_json::json!(["exec", "fs", "tcp", "exec-start-stream"])
+        serde_json::json!(["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"])
     );
 }
 

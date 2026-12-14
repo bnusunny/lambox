@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FsRemoveResult",
+  "description": "Body of a successful `POST /v1/fs/remove`.",
+  "type": "object",
+  "properties": {
+    "removed": {
+      "description": "Names that existed and were removed.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "removed"
+  ]
+}

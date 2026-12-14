@@ -19,6 +19,8 @@ mod progress;
 mod schema;
 mod signals;
 mod ssh;
+mod sync;
+mod watch;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -169,6 +171,42 @@ enum Command {
         /// Create missing parent directories of a file's destination in the VM.
         #[arg(short, long)]
         parents: bool,
+    },
+    /// Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`.
+    ///
+    /// The contents of LOCAL go into the VM's directory (like `rsync -a LOCAL/ DEST`), which
+    /// is created when missing. Files matched by `.gitignore` files in the tree, and `.git`,
+    /// are left out. A symlink is sent as a symlink; one that points outside LOCAL is skipped.
+    Sync {
+        /// The local directory.
+        local: PathBuf,
+        /// `ID:/absolute/dir` in the VM.
+        destination: String,
+        /// Keep running: sync again after each change, until Ctrl-C.
+        #[arg(short, long)]
+        watch: bool,
+        /// Wait this long after the last change before syncing, in milliseconds.
+        #[arg(long, default_value_t = 200, value_name = "MS", requires = "watch")]
+        debounce: u64,
+        /// Remove files in the VM's directory that LOCAL does not have (never anything outside it).
+        #[arg(long)]
+        delete: bool,
+        /// Show what would be sent and removed, and change nothing.
+        #[arg(short = 'n', long, conflicts_with = "watch")]
+        dry_run: bool,
+        /// Compare file contents (SHA-256) instead of size and modification time.
+        #[arg(short, long)]
+        checksum: bool,
+        /// Leave out paths matching this .gitignore-style pattern. Repeatable.
+        #[arg(long, value_name = "PATTERN")]
+        exclude: Vec<String>,
+        /// Send paths matching this pattern even when .gitignore or --exclude leaves them out.
+        /// To bring back a path inside an ignored directory, include the directory too.
+        #[arg(long, value_name = "PATTERN")]
+        include: Vec<String>,
+        /// Do not read .gitignore files (`.git` and --exclude still apply).
+        #[arg(long)]
+        no_gitignore: bool,
     },
     /// Forward a port on this machine's loopback to a port inside the MicroVM.
     PortForward {
@@ -642,6 +680,47 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 ));
             }
         },
+        Command::Sync {
+            local,
+            destination,
+            watch,
+            debounce,
+            delete,
+            dry_run,
+            checksum,
+            exclude,
+            include,
+            no_gitignore,
+        } => {
+            let cp::Location::Remote { id, path } = cp::parse(&destination) else {
+                return Err(Error::Usage(
+                    "the destination must be ID:/absolute/dir".into(),
+                ));
+            };
+            let options = sync::Options {
+                local: local.canonicalize().map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        Error::NotFound(format!("{}: {e}", local.display()))
+                    } else {
+                        Error::Usage(format!("{}: {e}", local.display()))
+                    }
+                })?,
+                remote: sync::clean_remote(&path),
+                delete,
+                dry_run,
+                checksum,
+                gitignore: !no_gitignore,
+                excludes: exclude,
+                includes: include,
+            };
+            options.check()?;
+            let daemon = daemon_for(s, &id).await?;
+            return if watch {
+                watch::watch(daemon, options, Duration::from_millis(debounce), s.json).await
+            } else {
+                watch::once(daemon, options, s.json).await
+            };
+        }
         Command::Agent(AgentCommand::Run(args)) if args.tasks.is_some() => {
             let results = agent::run_batch(&control(s).await?, *args, s.json).await?;
             if s.json {

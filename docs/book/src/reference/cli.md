@@ -19,6 +19,7 @@ Commands:
   terminate        Terminate a MicroVM
   exec             Run a command in a MicroVM. Exits with the command's status
   cp               Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
+  sync             Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
   image            Build and manage MicroVM images
@@ -228,6 +229,65 @@ Options:
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
+```
+
+### `lbx sync`
+
+```text
+Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`.
+
+The contents of LOCAL go into the VM's directory (like `rsync -a LOCAL/ DEST`), which is created when missing. Files matched by `.gitignore` files in the tree, and `.git`, are left out. A symlink is sent as a symlink; one that points outside LOCAL is skipped.
+
+Usage: lbx sync [OPTIONS] <LOCAL> <DESTINATION>
+
+Arguments:
+  <LOCAL>
+          The local directory
+
+  <DESTINATION>
+          `ID:/absolute/dir` in the VM
+
+Options:
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+  -w, --watch
+          Keep running: sync again after each change, until Ctrl-C
+
+      --debounce <MS>
+          Wait this long after the last change before syncing, in milliseconds
+          
+          [default: 200]
+
+      --profile <PROFILE>
+          AWS profile
+
+      --delete
+          Remove files in the VM's directory that LOCAL does not have (never anything outside it)
+
+      --json
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+
+  -n, --dry-run
+          Show what would be sent and removed, and change nothing
+
+  -c, --checksum
+          Compare file contents (SHA-256) instead of size and modification time
+
+      --exclude <PATTERN>
+          Leave out paths matching this .gitignore-style pattern. Repeatable
+
+      --include <PATTERN>
+          Send paths matching this pattern even when .gitignore or --exclude leaves them out. To bring back a path inside an ignored directory, include the directory too
+
+      --no-gitignore
+          Do not read .gitignore files (`.git` and --exclude still apply)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `lbx port-forward`

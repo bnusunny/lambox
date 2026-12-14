@@ -21,6 +21,10 @@ __all__ = [
     "ExecSignalRequest",
     "ExecStartRequest",
     "ExecState",
+    "FsManifest",
+    "FsManifestEntry",
+    "FsRemoveRequest",
+    "FsRemoveResult",
     "FsStat",
     "FsTarResult",
     "FsType",
@@ -196,6 +200,72 @@ class ExecState(str, enum.Enum):
     RUNNING = "running"
     EXITED = "exited"
     FAILED = "failed"
+
+
+@dataclass
+class FsManifest(Model):
+    """Body of `GET /v1/fs/manifest`: what is under a directory, sorted by path."""
+    entries: List["FsManifestEntry"]
+    exists: bool
+    """False when the root does not exist (then `entries` is empty)."""
+
+    _FIELDS = (
+        ("entries", ("list", ("named", "FsManifestEntry")), True, False),
+        ("exists", _BOOL, True, False),
+    )
+
+
+@dataclass
+class FsManifestEntry(Model):
+    """One entry of `GET /v1/fs/manifest`. A symlink is reported, never followed."""
+    mode: str
+    """Permission bits in octal, for example `0644`."""
+    mtime: int
+    """Modification time, whole seconds since the Unix epoch."""
+    path: str
+    """Path relative to the manifest's root, with `/` separators and no leading `./`."""
+    size: int
+    """File content bytes (0 for other kinds)."""
+    type: "FsType"
+    sha256: Optional[str] = None
+    """SHA-256 of a file's content, hex. Present only when the request asked for hashes."""
+    target: Optional[str] = None
+    """Where a symlink points."""
+
+    _FIELDS = (
+        ("mode", _STR, True, False),
+        ("mtime", ("int", 0), True, False),
+        ("path", _STR, True, False),
+        ("size", ("int", 0), True, False),
+        ("type", ("named", "FsType"), True, False),
+        ("sha256", ("nullable", _STR), False, True),
+        ("target", ("nullable", _STR), False, True),
+    )
+
+
+@dataclass
+class FsRemoveRequest(Model):
+    """Body of `POST /v1/fs/remove`."""
+    names: List[str]
+    """Names beneath `path`. A directory is removed with its contents. A name that does not exist is skipped."""
+    path: str
+    """The directory the names are relative to."""
+
+    _FIELDS = (
+        ("names", ("list", _STR), True, False),
+        ("path", _STR, True, False),
+    )
+
+
+@dataclass
+class FsRemoveResult(Model):
+    """Body of a successful `POST /v1/fs/remove`."""
+    removed: int
+    """Names that existed and were removed."""
+
+    _FIELDS = (
+        ("removed", ("int", 0), True, False),
+    )
 
 
 @dataclass

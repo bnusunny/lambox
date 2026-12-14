@@ -273,6 +273,52 @@ pub struct FsTarResult {
     pub bytes: u64,
 }
 
+/// One entry of `GET /v1/fs/manifest`. A symlink is reported, never followed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsManifestEntry {
+    /// Path relative to the manifest's root, with `/` separators and no leading `./`.
+    pub path: String,
+    #[serde(rename = "type")]
+    pub kind: FsType,
+    /// File content bytes (0 for other kinds).
+    pub size: u64,
+    /// Permission bits in octal, for example `0644`.
+    pub mode: String,
+    /// Modification time, whole seconds since the Unix epoch.
+    pub mtime: u64,
+    /// SHA-256 of a file's content, hex. Present only when the request asked for hashes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    /// Where a symlink points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+/// Body of `GET /v1/fs/manifest`: what is under a directory, sorted by path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsManifest {
+    /// False when the root does not exist (then `entries` is empty).
+    pub exists: bool,
+    pub entries: Vec<FsManifestEntry>,
+}
+
+/// Body of `POST /v1/fs/remove`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsRemoveRequest {
+    /// The directory the names are relative to.
+    pub path: String,
+    /// Names beneath `path`. A directory is removed with its contents. A name that does not
+    /// exist is skipped.
+    pub names: Vec<String>,
+}
+
+/// Body of a successful `POST /v1/fs/remove`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FsRemoveResult {
+    /// Names that existed and were removed.
+    pub removed: u64,
+}
+
 /// What a session's processes may reach over the network. Every policy refuses the metadata
 /// service, where the VM's execution-role credentials are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

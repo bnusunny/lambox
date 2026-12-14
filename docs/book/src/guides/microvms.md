@@ -53,6 +53,25 @@ Directories travel as tar streams. The daemon confines extraction to the target 
 
 Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB. For large data, have the VM fetch it itself, from S3 or a registry.
 
+## Keep a directory in sync
+
+```sh
+lbx sync ./src "$id:/workspace"                   # push what changed, once
+lbx sync --watch ./src "$id:/workspace"           # and again after every local change
+lbx sync --dry-run --delete ./src "$id:/workspace" # show what would be sent and removed
+```
+
+`lbx sync` is a one-way push. The contents of the local directory go into the VM's directory, which is created if it is missing. It lists the VM's directory first and sends only the files that differ, in one upload, so a round costs two requests whatever the number of files (the VM's endpoint allows about 8 to 11 requests a second on a 512 MiB VM). Files are compared by size, permission bits and modification time; `--checksum` compares SHA-256 contents instead. A file modified in the last two seconds is sent again, because its second-resolution time cannot prove it unchanged.
+
+- **What is left out.** `.git`, anything a `.gitignore` in the tree matches, and anything matched by `--exclude PATTERN` (`.gitignore` syntax, repeatable). `--include PATTERN` sends a path anyway; to bring back something inside an ignored directory, include the directory too (`--include build/`). `--no-gitignore` stops reading `.gitignore` files.
+- **`--delete`** removes what the VM's directory has and the local one does not, but never anything outside that directory, and never a path the filters leave out (an app's cache directory survives). It is refused for `/`. Without it, nothing is removed except an entry whose type changed (a directory that became a file, or the reverse), which has to be replaced.
+- **Symlinks** are sent as symlinks and never followed. One whose target is absolute or leaves the synced directory is skipped, with a warning, as the VM's daemon would refuse it. A symlink already in the VM is replaced, never written through.
+- **Permissions** are kept on Linux and macOS (files are `0644` and directories `0755` when sent from Windows). Files in the VM belong to the image's default user.
+- **`--watch`** syncs once, then waits for changes, collects a burst for `--debounce` milliseconds (200 by default) and syncs only what the watcher saw written. It watches the synced directories only, so ignored directories such as `node_modules` cost no watches. Ctrl-C (or SIGTERM) stops it and prints a summary. If the VM suspends, the next change resumes it (when auto-resume is on) and the round compares against the VM's real state. If a round fails with something retryable, `--watch` tries again after 1 s, doubling to 15 s.
+- **Older images.** A daemon without the `fs-manifest` feature gets a tar of what changed since the last round of this run (the first round sends everything), and `--delete` is refused. Rebuild the image on a newer base to get the full behaviour.
+
+With `--json`, every round prints a `synced` event (`uploaded`, `bytes`, `removed`, `unchanged`, `skipped`, `requests`, and the paths), and `--watch` adds `watching`, `error` and `stopped` events. See `lbx schema`.
+
 ## Forward a port
 
 ```sh

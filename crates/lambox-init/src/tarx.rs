@@ -48,7 +48,7 @@ pub struct Error {
     pub written: Stats,
 }
 
-fn io_kind(e: &io::Error) -> Kind {
+pub(crate) fn io_kind(e: &io::Error) -> Kind {
     if e.kind() == io::ErrorKind::InvalidInput {
         return Kind::Invalid;
     }
@@ -120,7 +120,12 @@ fn single_component(name: &Path) -> bool {
 /// symlink at this step. Walking a path one component at a time this way gives the same
 /// guarantee as `openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`, without needing a
 /// syscall that seccomp filters can hide (measured: a sandbox returned `ENOSYS` for it).
-fn open_beneath(dir: impl AsFd, name: &Path, flags: OFlags, mode: Mode) -> io::Result<OwnedFd> {
+pub(crate) fn open_beneath(
+    dir: impl AsFd,
+    name: &Path,
+    flags: OFlags,
+    mode: Mode,
+) -> io::Result<OwnedFd> {
     if !single_component(name) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

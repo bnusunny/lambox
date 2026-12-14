@@ -18,6 +18,7 @@ pub mod ring;
 pub mod sessions;
 pub mod state;
 pub mod supervisor;
+pub mod syncfs;
 pub mod tarx;
 pub mod tcp;
 pub mod users;
@@ -38,7 +39,7 @@ use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
 use crate::state::Shared;
 
-pub const FEATURES: &[&str] = &["exec", "fs", "tcp", "exec-start-stream"];
+pub const FEATURES: &[&str] = &["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"];
 
 pub fn version_line() -> String {
     format!(
@@ -140,6 +141,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/v1/fs/stat", get(fs::stat))
         .route("/v1/fs/file", get(fs::download).put(fs::upload))
         .route("/v1/fs/tar", get(fs::tar_download).put(fs::tar_upload))
+        .route("/v1/fs/manifest", get(fs::manifest))
+        .route("/v1/fs/remove", post(fs::remove))
         .route("/v1/tcp", get(tcp::open))
         .route("/v1/sessions", get(sessions::list))
         .route(

@@ -507,6 +507,103 @@ async fn health_advertises_fs() {
     let r = d.request("GET", "/v1/health", &[], b"").await;
     assert!(
         String::from_utf8_lossy(&r.body)
-            .contains(r#""features":["exec","fs","tcp","exec-start-stream"]"#)
+            .contains(r#""features":["exec","fs","tcp","exec-start-stream","fs-manifest"]"#)
     );
+}
+
+#[tokio::test]
+async fn the_manifest_route_lists_a_tree_with_optional_hashes() {
+    let (d, s) = (daemon().await, Scratch::new());
+    std::fs::create_dir_all(s.path("t/sub")).unwrap();
+    std::fs::write(s.path("t/sub/a"), b"abc").unwrap();
+    let url = |extra: &str| format!("/v1/fs/manifest?path={}{extra}", q(&s.path("t")));
+    let r = d.get(&url(""), &[]).await;
+    assert_eq!(r.status, 200);
+    let doc = r.json();
+    assert_eq!(doc["exists"], true);
+    assert_eq!(doc["entries"][1]["path"], "sub/a");
+    assert_eq!(doc["entries"][1]["size"], 3);
+    assert!(doc["entries"][1].get("sha256").is_none());
+    let doc = d.get(&url("&hash=1"), &[]).await.json();
+    assert_eq!(
+        doc["entries"][1]["sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+
+    let r = d
+        .get(&format!("/v1/fs/manifest?path={}", q(&s.path("none"))), &[])
+        .await;
+    assert_eq!(r.json(), json!({"exists": false, "entries": []}));
+    let r = d.get("/v1/fs/manifest?path=relative", &[]).await;
+    assert_eq!((r.status, r.code().as_str()), (400, "E_FS_INVALID"));
+    let r = d
+        .get(
+            &format!("/v1/fs/manifest?path={}", q(&s.path("t/sub/a"))),
+            &[],
+        )
+        .await;
+    assert_eq!((r.status, r.code().as_str()), (400, "E_FS_INVALID"));
+
+    let config = Config {
+        fs_max_members: 1,
+        ..Config::default()
+    };
+    let d = daemon_with(config).await;
+    let r = d.get(&url(""), &[]).await;
+    assert_eq!((r.status, r.code().as_str()), (413, "E_FS_LIMIT"));
+}
+
+#[tokio::test]
+async fn the_remove_route_deletes_beneath_the_directory_only() {
+    let (d, s) = (daemon().await, Scratch::new());
+    std::fs::create_dir_all(s.path("t/d")).unwrap();
+    std::fs::write(s.path("t/d/f"), b"1").unwrap();
+    std::fs::write(s.path("t/g"), b"2").unwrap();
+    std::fs::write(s.path("outside"), b"3").unwrap();
+    let remove = |names: Value| {
+        let body = json!({"path": s.path("t").to_str().unwrap(), "names": names}).to_string();
+        let d = &d;
+        async move {
+            d.request(
+                "POST",
+                "/v1/fs/remove",
+                &[("Content-Type", "application/json")],
+                body.as_bytes(),
+            )
+            .await
+        }
+    };
+    let r = remove(json!(["d", "g", "missing"])).await;
+    assert_eq!((r.status, r.json()), (200, json!({"removed": 2})));
+    assert!(!s.path("t/d").exists() && !s.path("t/g").exists());
+    let r = remove(json!(["../outside"])).await;
+    assert_eq!((r.status, r.code().as_str()), (400, "E_FS_INVALID"));
+    assert!(s.path("outside").exists());
+
+    let body = json!({"path": "relative", "names": []}).to_string();
+    let r = d
+        .request(
+            "POST",
+            "/v1/fs/remove",
+            &[("Content-Type", "application/json")],
+            body.as_bytes(),
+        )
+        .await;
+    assert_eq!((r.status, r.code().as_str()), (400, "E_FS_INVALID"));
+
+    let config = Config {
+        fs_max_members: 1,
+        ..Config::default()
+    };
+    let d = daemon_with(config).await;
+    let body = json!({"path": s.path("t").to_str().unwrap(), "names": ["a", "b"]}).to_string();
+    let r = d
+        .request(
+            "POST",
+            "/v1/fs/remove",
+            &[("Content-Type", "application/json")],
+            body.as_bytes(),
+        )
+        .await;
+    assert_eq!((r.status, r.code().as_str()), (413, "E_FS_LIMIT"));
 }

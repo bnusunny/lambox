@@ -291,6 +291,25 @@ Directories travel as tar streams. The daemon confines extraction to the target 
 
 Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB. For large data, have the VM fetch it itself, from S3 or a registry.
 
+## Keep a directory in sync
+
+```sh
+lbx sync ./src "$id:/workspace"                   # push what changed, once
+lbx sync --watch ./src "$id:/workspace"           # and again after every local change
+lbx sync --dry-run --delete ./src "$id:/workspace" # show what would be sent and removed
+```
+
+`lbx sync` is a one-way push. The contents of the local directory go into the VM's directory, which is created if it is missing. It lists the VM's directory first and sends only the files that differ, in one upload, so a round costs two requests whatever the number of files (the VM's endpoint allows about 8 to 11 requests a second on a 512 MiB VM). Files are compared by size, permission bits and modification time; `--checksum` compares SHA-256 contents instead. A file modified in the last two seconds is sent again, because its second-resolution time cannot prove it unchanged.
+
+- **What is left out.** `.git`, anything a `.gitignore` in the tree matches, and anything matched by `--exclude PATTERN` (`.gitignore` syntax, repeatable). `--include PATTERN` sends a path anyway; to bring back something inside an ignored directory, include the directory too (`--include build/`). `--no-gitignore` stops reading `.gitignore` files.
+- **`--delete`** removes what the VM's directory has and the local one does not, but never anything outside that directory, and never a path the filters leave out (an app's cache directory survives). It is refused for `/`. Without it, nothing is removed except an entry whose type changed (a directory that became a file, or the reverse), which has to be replaced.
+- **Symlinks** are sent as symlinks and never followed. One whose target is absolute or leaves the synced directory is skipped, with a warning, as the VM's daemon would refuse it. A symlink already in the VM is replaced, never written through.
+- **Permissions** are kept on Linux and macOS (files are `0644` and directories `0755` when sent from Windows). Files in the VM belong to the image's default user.
+- **`--watch`** syncs once, then waits for changes, collects a burst for `--debounce` milliseconds (200 by default) and syncs only what the watcher saw written. It watches the synced directories only, so ignored directories such as `node_modules` cost no watches. Ctrl-C (or SIGTERM) stops it and prints a summary. If the VM suspends, the next change resumes it (when auto-resume is on) and the round compares against the VM's real state. If a round fails with something retryable, `--watch` tries again after 1 s, doubling to 15 s.
+- **Older images.** A daemon without the `fs-manifest` feature gets a tar of what changed since the last round of this run (the first round sends everything), and `--delete` is refused. Rebuild the image on a newer base to get the full behaviour.
+
+With `--json`, every round prints a `synced` event (`uploaded`, `bytes`, `removed`, `unchanged`, `skipped`, `requests`, and the paths), and `--watch` adds `watching`, `error` and `stopped` events. See `lbx schema`.
+
 ## Forward a port
 
 ```sh
@@ -716,6 +735,7 @@ cargo run -p lambox --example quickstart -- my-image
 - Exec ids are chosen by the client. Repeating an identical start request returns the existing exec, so a retry after a dropped connection is safe.
 - `Daemon::exec_follow` yields `Stdout`, `Stderr`, `Gap` (bytes the daemon's buffer dropped) and `Exit` events, and reconnects from the last byte it received.
 - `Daemon::exec_run` starts an exec and returns its follower. On a daemon that lists `exec-start-stream` in its health, the start and the output share one WebSocket, so a command costs one request against the VM endpoint's request rate instead of three. On older daemons it falls back to `exec_start` plus `exec_follow`. Call `ExecFollower::ack` after the exit to release the exec.
+- `Daemon::fs_manifest(dir, hashes)` lists what is under a directory (path, type, size, mode, mtime, and a SHA-256 per file when asked) and `Daemon::fs_remove(dir, names)` removes names beneath it, confined to it. A daemon serves them when its health lists `fs-manifest` (`FEATURE_FS_MANIFEST`). `lbx sync` is built on them and on `tar_upload`.
 - `Daemon::keepalive(interval)` keeps the VM from an idle suspend while the handle (or a clone) lives, by asking for its health every `interval`. It is off by default; see [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
 - `Daemon::forward(remote_port, local_port)` listens on `127.0.0.1` and opens a tunnel for each local connection, so it keeps working across a suspend and resume. Connections in flight at the suspend are reset. `PortForward::errors()` lists the failures.
 - The API docs: `cargo doc -p lambox --open`.
@@ -782,6 +802,8 @@ Downloads and an exec's events are async iterators (`async for`).
 ## Commands
 
 `run` starts a command and streams its output over one WebSocket when the daemon lists `exec-start-stream` in its health, so each command costs one request against the VM endpoint's request rate. With older daemons it uses three requests (start, stream, ack). `exec_run(request)` does the same and returns the follower; call its `ack()` after the exit.
+
+`fs_manifest(dir, hashes=False)` lists what is under a directory and `fs_remove(dir, names)` removes names beneath it, confined to it (both on `AsyncDaemon` too). A daemon serves them when its health lists `fs-manifest` (`FEATURE_FS_MANIFEST`).
 
 ## Keepalive and forwards
 
@@ -976,6 +998,7 @@ Commands:
   terminate        Terminate a MicroVM
   exec             Run a command in a MicroVM. Exits with the command's status
   cp               Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
+  sync             Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
   image            Build and manage MicroVM images
@@ -1185,6 +1208,65 @@ Options:
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
+```
+
+### `lbx sync`
+
+```text
+Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`.
+
+The contents of LOCAL go into the VM's directory (like `rsync -a LOCAL/ DEST`), which is created when missing. Files matched by `.gitignore` files in the tree, and `.git`, are left out. A symlink is sent as a symlink; one that points outside LOCAL is skipped.
+
+Usage: lbx sync [OPTIONS] <LOCAL> <DESTINATION>
+
+Arguments:
+  <LOCAL>
+          The local directory
+
+  <DESTINATION>
+          `ID:/absolute/dir` in the VM
+
+Options:
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+  -w, --watch
+          Keep running: sync again after each change, until Ctrl-C
+
+      --debounce <MS>
+          Wait this long after the last change before syncing, in milliseconds
+          
+          [default: 200]
+
+      --profile <PROFILE>
+          AWS profile
+
+      --delete
+          Remove files in the VM's directory that LOCAL does not have (never anything outside it)
+
+      --json
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+
+  -n, --dry-run
+          Show what would be sent and removed, and change nothing
+
+  -c, --checksum
+          Compare file contents (SHA-256) instead of size and modification time
+
+      --exclude <PATTERN>
+          Leave out paths matching this .gitignore-style pattern. Repeatable
+
+      --include <PATTERN>
+          Send paths matching this pattern even when .gitignore or --exclude leaves them out. To bring back a path inside an ignored directory, include the directory too
+
+      --no-gitignore
+          Do not read .gitignore files (`.git` and --exclude still apply)
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `lbx port-forward`
@@ -1804,6 +1886,7 @@ The design notes live in [`docs/design`](https://github.com/bnusunny/lambox/tree
 | [`SUPERVISOR-AND-HOOKS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/SUPERVISOR-AND-HOOKS.md) | `lambox-init` as the entrypoint: app supervision and hook forwarding. |
 | [`IMAGES.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/IMAGES.md) | `lbx image`: building and managing MicroVM images. |
 | [`EXEC-ONE-REQUEST.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/EXEC-ONE-REQUEST.md) | A design, not built: starting and streaming a command on one WebSocket, one request instead of three. |
+| [`LBX-SYNC.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/LBX-SYNC.md) | `lbx sync`: a one-way push of local changes, with `--watch`, and the daemon's manifest and remove routes. |
 | [`CREDENTIAL-BROKER.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CREDENTIAL-BROKER.md) | Sessions, network fences and brokered AWS and git credentials. |
 | [`REMOTE-EXECUTOR.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/REMOTE-EXECUTOR.md) | A sketch, not built: the agent runs outside and the VM runs its tools. |
 | [`VIRTUAL-FUNCTIONS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/VIRTUAL-FUNCTIONS.md) | A design, not built: typed calls from a VM to Lambda with credentials kept out of reach. |

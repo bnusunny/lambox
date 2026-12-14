@@ -1,0 +1,19 @@
+{
+  "type": "FsManifest",
+  "cases": [
+    {"name": "missing-root", "valid": true,
+     "value": {"exists": false, "entries": []}},
+    {"name": "file-dir-and-symlink", "valid": true,
+     "value": {"exists": true, "entries": [
+       {"path": "src", "type": "dir", "size": 0, "mode": "0755", "mtime": 1765700000},
+       {"path": "src/main.rs", "type": "file", "size": 12, "mode": "0644", "mtime": 1765700001,
+        "sha256": "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"},
+       {"path": "link", "type": "symlink", "size": 0, "mode": "0777", "mtime": 1765700002, "target": "src/main.rs"}]}},
+    {"name": "missing-entries", "valid": false,
+     "value": {"exists": true}},
+    {"name": "mtime-is-a-string", "valid": false,
+     "value": {"exists": true, "entries": [{"path": "a", "type": "file", "size": 1, "mode": "0644", "mtime": "1765700000"}]}},
+    {"name": "unknown-type", "valid": false,
+     "value": {"exists": true, "entries": [{"path": "a", "type": "socket", "size": 1, "mode": "0644", "mtime": 1}]}}
+  ]
+}

@@ -512,6 +512,14 @@ class AsyncDaemon:
     async def stat(self, path: str) -> t.FsStat:
         return await _to_thread(self.sync.stat, path)
 
+    async def fs_manifest(self, path: str, *, hashes: bool = False) -> t.FsManifest:
+        """What is under the directory `path`, sorted, with a SHA-256 per file when `hashes`."""
+        return await _to_thread(functools.partial(self.sync.fs_manifest, path, hashes=hashes))
+
+    async def fs_remove(self, path: str, names: List[str]) -> t.FsRemoveResult:
+        """Remove `names` beneath the directory `path` (a directory with its contents)."""
+        return await _to_thread(self.sync.fs_remove, path, names)
+
     async def download(self, path: str) -> Tuple[Optional[int], AsyncIterator[bytes]]:
         """A file's length (from Content-Length) and its bytes, in chunks (`async for`)."""
         length, chunks = await _to_thread(self.sync.download, path)
