@@ -1355,6 +1355,7 @@
               {
                 "event": "built",
                 "fields": {
+                  "fingerprint": "string|null, set by image ensure",
                   "image": "string",
                   "seconds": "number",
                   "state": "string",
@@ -1373,6 +1374,338 @@
           },
           "path": "image build",
           "summary": "Build DIR (a Dockerfile and its build context) into an image, or a new version of it"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The directory with the Dockerfile; its contents are the build context",
+              "kind": "positional",
+              "long": null,
+              "name": "dir",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "DIR"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The image's name. An existing image of this name gets a new version",
+              "kind": "flag",
+              "long": "--name",
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_BUILD_ROLE",
+              "help": "The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log",
+              "kind": "flag",
+              "long": "--build-role",
+              "name": "build_role",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_IMAGE_BUCKET",
+              "help": "The S3 bucket the build context goes to",
+              "kind": "flag",
+              "long": "--bucket",
+              "name": "bucket",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "BUCKET"
+            },
+            {
+              "choices": [],
+              "default": "lambox-images",
+              "env": null,
+              "help": "The key prefix in the bucket",
+              "kind": "flag",
+              "long": "--prefix",
+              "name": "prefix",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "PREFIX"
+            },
+            {
+              "choices": [
+                "arm64",
+                "x86_64"
+              ],
+              "default": "arm64",
+              "env": null,
+              "help": "The CPU architecture to build the image for. --lambox-init must be a static build for it",
+              "kind": "flag",
+              "long": "--arch",
+              "name": "arch",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARCH"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_INIT_BIN",
+              "help": "The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch",
+              "kind": "flag",
+              "long": "--lambox-init",
+              "name": "lambox_init",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "PATH"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN",
+              "kind": "flag",
+              "long": "--no-lambox-init",
+              "name": "no_lambox_init",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": "512",
+              "env": null,
+              "help": "Minimum memory, in MiB",
+              "kind": "flag",
+              "long": "--memory",
+              "name": "memory",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "MEMORY"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "additionalOsCapabilities [\"ALL\"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)",
+              "kind": "flag",
+              "long": "--privileged",
+              "name": "privileged",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "KEY=VALUE baked into the image. Repeatable",
+              "kind": "flag",
+              "long": "--env",
+              "name": "env",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "KEY=VALUE"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "A network connector ARN for the image's egress. Repeatable",
+              "kind": "flag",
+              "long": "--egress-connector",
+              "name": "egress_connector",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The base image. Default: the platform's Amazon Linux 2023 base",
+              "kind": "flag",
+              "long": "--base-image",
+              "name": "base_image",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--base-image-version",
+              "name": "base_image_version",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "VERSION"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--description",
+              "name": "description",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "DESCRIPTION"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "KEY=VALUE tag, on a new image. Repeatable",
+              "kind": "flag",
+              "long": "--tag",
+              "name": "tag",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "KEY=VALUE"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--kms-key",
+              "name": "kms_key",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Return once the platform has the request, without waiting for the build",
+              "kind": "flag",
+              "long": "--no-wait",
+              "name": "no_wait",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "ensure",
+          "output": {
+            "lines": [
+              {
+                "event": "packaged",
+                "fields": {
+                  "bytes": "number",
+                  "files": "number",
+                  "sha256": "string",
+                  "zipBytes": "number"
+                }
+              },
+              {
+                "event": "waiting",
+                "fields": {
+                  "image": "string",
+                  "state": "string"
+                }
+              },
+              {
+                "event": "uploaded",
+                "fields": {
+                  "new": "boolean",
+                  "uri": "string"
+                }
+              },
+              {
+                "event": "requested",
+                "fields": {
+                  "created": "boolean",
+                  "image": "string",
+                  "state": "string"
+                }
+              },
+              {
+                "event": "state",
+                "fields": {
+                  "builds": "{version,chipset,state,reason}[]",
+                  "state": "string"
+                }
+              },
+              {
+                "event": "built",
+                "fields": {
+                  "fingerprint": "string|null, set by image ensure",
+                  "image": "string",
+                  "seconds": "number",
+                  "state": "string",
+                  "version": "string|null"
+                }
+              },
+              {
+                "event": "failed",
+                "fields": {
+                  "image": "string",
+                  "state": "string",
+                  "version": "string|null"
+                }
+              },
+              {
+                "event": "reused",
+                "fields": {
+                  "fingerprint": "string",
+                  "image": "string",
+                  "state": "string",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "image ensure",
+          "summary": "Like build, but reuse an ACTIVE version of NAME built from the same inputs instead of building a new one"
         },
         {
           "arguments": [

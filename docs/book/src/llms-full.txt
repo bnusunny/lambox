@@ -387,6 +387,26 @@ lbx image delete my-image          # or --version V; asks first unless --yes
 
 Building again with the same `--name` makes a new version. Versions are named `1.0`, `2.0` and so on, and `1` means `1.0` wherever a version is asked for.
 
+## Building only when something changed
+
+`lbx image ensure` takes the arguments of `build`, and builds only when no ACTIVE version of `--name` was built from the same inputs. Otherwise it uses that version and builds nothing, uploads nothing and prints it:
+
+```sh
+lbx image ensure ./my-image --name my-image --build-role "$ROLE" --bucket "$BUCKET"
+# arn:aws:lambda:us-west-2:111122223333:microvm-image:my-image 1.0
+```
+
+The first line of stdout is the image ARN. With `ensure` it is followed by the version (`build` prints only the ARN), because the version used may be older than the latest: start it with `lbx run my-image --image-version 1.0`. With `--json`, the last event is `reused` (the image already had the version) or `built`; both carry `image`, `version` and `fingerprint`.
+
+The inputs are the digest of the packaged build context (the Dockerfile, the files, and `lambox-init` when lbx adds it), the base image and its version, the architecture, `--memory`, `--privileged`, `--env`, `--egress-connector` and `--kms-key`. The name, `--build-role`, `--description`, `--tag` and the S3 location are not inputs. Changing a file, or going back to a previous state of the directory, picks the matching version, so going back to an old Dockerfile reuses its old version.
+
+How it is stored: `ensure` ends the version's description with `lbx-fp:` and 32 hex digits, after the text of `--description`. The platform keeps a description per version and returns it in `ListMicrovmImageVersions`, so `ensure` reads the fingerprints with one call. Versions made by `build`, by the console or by an older lbx have no fingerprint and are never reused. A version is reused only when it is `SUCCESSFUL` and `ACTIVE`: a retired or failed version is built again. If the image is still building, `ensure` waits for it first, because that build may be the one it needs.
+
+Limits:
+- Only the context's bytes are hashed. A `FROM` tag that moves (`:latest`, or `lambox-base:0`) or a package a `RUN` line installs is not an input; pin by digest, or change a file, to force a build.
+- `--no-wait` is refused (exit 2): `ensure` always ends with the version it printed.
+- Two `ensure` runs for the same inputs at the same time may both build.
+
 ## Getting lambox-init into the image
 
 The image must run `lambox-init` as its entrypoint. There are two ways:
@@ -1331,6 +1351,7 @@ Usage: lbx image [OPTIONS] <COMMAND>
 Commands:
   init      Write a starter Dockerfile for an lbx image into DIR
   build     Build DIR (a Dockerfile and its build context) into an image, or a new version of it
+  ensure    Like build, but reuse an ACTIVE version of NAME built from the same inputs instead of building a new one
   list      List the account's images, or with --managed the platform's base images
   get       Show one image and the builds of its latest version
   versions  List an image's versions
@@ -1372,6 +1393,41 @@ Options:
 Build DIR (a Dockerfile and its build context) into an image, or a new version of it
 
 Usage: lbx image build [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
+
+Arguments:
+  <DIR>  The directory with the Dockerfile; its contents are the build context
+
+Options:
+      --name <NAME>                   The image's name. An existing image of this name gets a new version
+      --region <REGION>               AWS region. Defaults to the AWS configuration
+      --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LAMBOX_BUILD_ROLE=]
+      --profile <PROFILE>             AWS profile
+      --bucket <BUCKET>               The S3 bucket the build context goes to [env: LAMBOX_IMAGE_BUCKET=]
+      --json                          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --prefix <PREFIX>               The key prefix in the bucket [default: lambox-images]
+      --arch <ARCH>                   The CPU architecture to build the image for. --lambox-init must be a static build for it [default: arm64] [possible values: arm64, x86_64]
+      --lambox-init <PATH>            The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch [env: LAMBOX_INIT_BIN=]
+      --no-lambox-init                Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN
+      --memory <MEMORY>               Minimum memory, in MiB [default: 512]
+      --privileged                    additionalOsCapabilities ["ALL"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)
+      --env <KEY=VALUE>               KEY=VALUE baked into the image. Repeatable
+      --egress-connector <ARN>        A network connector ARN for the image's egress. Repeatable
+      --base-image <ARN>              The base image. Default: the platform's Amazon Linux 2023 base
+      --base-image-version <VERSION>  
+      --description <DESCRIPTION>     
+      --tag <KEY=VALUE>               KEY=VALUE tag, on a new image. Repeatable
+      --kms-key <ARN>                 
+      --no-wait                       Return once the platform has the request, without waiting for the build
+  -h, --help                          Print help
+```
+
+#### `lbx image ensure`
+
+```text
+Like build, but reuse an ACTIVE version of NAME built from the same inputs instead of building a new one
+
+Usage: lbx image ensure [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
 
 Arguments:
   <DIR>  The directory with the Dockerfile; its contents are the build context

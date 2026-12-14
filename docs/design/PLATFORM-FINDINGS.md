@@ -558,6 +558,11 @@ What follows:
 - A first run of the driver held a forward connection open while waiting for the idle suspend, and the VM never suspended in 240 s: the Python SDK's tunnel sends a WebSocket ping every 20 s (T24), which counts as activity. The driver now waits for the idle suspend with no tunnel open and uses `SuspendMicrovm` for the held-connection check.
 - Not tested live: the Node and Rust keepalives and forwards (their tests run against a real `lambox-init` and a connection cut, not a VM), the asyncio client, and an idle limit other than 60 s.
 
+## Tags on MicroVMs, and image version descriptions (2026-12-13)
+
+- `RunMicrovm` has no `tags` member (SDK `aws-sdk-lambdamicrovms` 1.26.0, AWS CLI 2.41.1: `run-microvm --tags` is "Unknown options"). `GetMicrovm` and `ListMicrovms` return no tags. `TagResource` takes only function, layer, code-signing-config, event-source-mapping, capacity-provider, network-connector and runtime ARNs: the pattern in its `ValidationException` has no microvm, and a MicroVM ARN of the form `arn:aws:lambda:us-west-2:ACCOUNT:microvm:ID` was refused. So a VM cannot be tagged, and `lbx run --tag` is not built.
+- An image version has its own description: `UpdateMicrovmImage` stores it on the new version and `ListMicrovmImageVersions` returns it per version. A 1,200-character description was accepted. `lbx image ensure` keeps its build fingerprint there.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.

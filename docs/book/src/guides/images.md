@@ -21,6 +21,26 @@ lbx image delete my-image          # or --version V; asks first unless --yes
 
 Building again with the same `--name` makes a new version. Versions are named `1.0`, `2.0` and so on, and `1` means `1.0` wherever a version is asked for.
 
+## Building only when something changed
+
+`lbx image ensure` takes the arguments of `build`, and builds only when no ACTIVE version of `--name` was built from the same inputs. Otherwise it uses that version and builds nothing, uploads nothing and prints it:
+
+```sh
+lbx image ensure ./my-image --name my-image --build-role "$ROLE" --bucket "$BUCKET"
+# arn:aws:lambda:us-west-2:111122223333:microvm-image:my-image 1.0
+```
+
+The first line of stdout is the image ARN. With `ensure` it is followed by the version (`build` prints only the ARN), because the version used may be older than the latest: start it with `lbx run my-image --image-version 1.0`. With `--json`, the last event is `reused` (the image already had the version) or `built`; both carry `image`, `version` and `fingerprint`.
+
+The inputs are the digest of the packaged build context (the Dockerfile, the files, and `lambox-init` when lbx adds it), the base image and its version, the architecture, `--memory`, `--privileged`, `--env`, `--egress-connector` and `--kms-key`. The name, `--build-role`, `--description`, `--tag` and the S3 location are not inputs. Changing a file, or going back to a previous state of the directory, picks the matching version, so going back to an old Dockerfile reuses its old version.
+
+How it is stored: `ensure` ends the version's description with `lbx-fp:` and 32 hex digits, after the text of `--description`. The platform keeps a description per version and returns it in `ListMicrovmImageVersions`, so `ensure` reads the fingerprints with one call. Versions made by `build`, by the console or by an older lbx have no fingerprint and are never reused. A version is reused only when it is `SUCCESSFUL` and `ACTIVE`: a retired or failed version is built again. If the image is still building, `ensure` waits for it first, because that build may be the one it needs.
+
+Limits:
+- Only the context's bytes are hashed. A `FROM` tag that moves (`:latest`, or `lambox-base:0`) or a package a `RUN` line installs is not an input; pin by digest, or change a file, to force a build.
+- `--no-wait` is refused (exit 2): `ensure` always ends with the version it printed.
+- Two `ensure` runs for the same inputs at the same time may both build.
+
 ## Getting lambox-init into the image
 
 The image must run `lambox-init` as its entrypoint. There are two ways:

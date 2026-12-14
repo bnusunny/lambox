@@ -394,6 +394,7 @@ Usage: lbx image [OPTIONS] <COMMAND>
 Commands:
   init      Write a starter Dockerfile for an lbx image into DIR
   build     Build DIR (a Dockerfile and its build context) into an image, or a new version of it
+  ensure    Like build, but reuse an ACTIVE version of NAME built from the same inputs instead of building a new one
   list      List the account's images, or with --managed the platform's base images
   get       Show one image and the builds of its latest version
   versions  List an image's versions
@@ -435,6 +436,41 @@ Options:
 Build DIR (a Dockerfile and its build context) into an image, or a new version of it
 
 Usage: lbx image build [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
+
+Arguments:
+  <DIR>  The directory with the Dockerfile; its contents are the build context
+
+Options:
+      --name <NAME>                   The image's name. An existing image of this name gets a new version
+      --region <REGION>               AWS region. Defaults to the AWS configuration
+      --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LAMBOX_BUILD_ROLE=]
+      --profile <PROFILE>             AWS profile
+      --bucket <BUCKET>               The S3 bucket the build context goes to [env: LAMBOX_IMAGE_BUCKET=]
+      --json                          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --prefix <PREFIX>               The key prefix in the bucket [default: lambox-images]
+      --arch <ARCH>                   The CPU architecture to build the image for. --lambox-init must be a static build for it [default: arm64] [possible values: arm64, x86_64]
+      --lambox-init <PATH>            The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch [env: LAMBOX_INIT_BIN=]
+      --no-lambox-init                Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN
+      --memory <MEMORY>               Minimum memory, in MiB [default: 512]
+      --privileged                    additionalOsCapabilities ["ALL"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)
+      --env <KEY=VALUE>               KEY=VALUE baked into the image. Repeatable
+      --egress-connector <ARN>        A network connector ARN for the image's egress. Repeatable
+      --base-image <ARN>              The base image. Default: the platform's Amazon Linux 2023 base
+      --base-image-version <VERSION>  
+      --description <DESCRIPTION>     
+      --tag <KEY=VALUE>               KEY=VALUE tag, on a new image. Repeatable
+      --kms-key <ARN>                 
+      --no-wait                       Return once the platform has the request, without waiting for the build
+  -h, --help                          Print help
+```
+
+#### `lbx image ensure`
+
+```text
+Like build, but reuse an ACTIVE version of NAME built from the same inputs instead of building a new one
+
+Usage: lbx image ensure [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
 
 Arguments:
   <DIR>  The directory with the Dockerfile; its contents are the build context
