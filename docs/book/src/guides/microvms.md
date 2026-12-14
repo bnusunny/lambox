@@ -61,8 +61,20 @@ lbx port-forward "$id" 15432:5432    # a different local port
 lbx port-forward "$id" 0:8080        # any free local port; lbx prints it
 ```
 
-The local end listens on loopback only. The tunnel ends when the VM suspends; run the command again after a resume.
+The local end listens on loopback only. Each local connection opens its own tunnel, so the forward keeps running when the VM suspends and resumes, and you do not run the command again. Connections open at the suspend are reset (the client sees `ECONNRESET` and not a clean end, so a cut reply is not taken for a whole one). The next connection dials a new tunnel: the platform resumes the VM for it, which takes a few seconds the first time. The SDKs' `forward` behave the same way.
 
 ## Suspend and resume
 
-The platform suspends an idle VM and keeps its memory, then resumes it on the next request. Running commands survive a suspend. Tunnels, SSH sessions and port forwards do not; reconnect after the resume.
+The platform suspends an idle VM and keeps its memory, then resumes it on the next request. Running commands survive a suspend. A tunnel does not: connections through `lbx port-forward` are reset and an SSH session ends. The forward itself keeps listening, as described above; reconnect the SSH session after the resume.
+
+### Keep a VM from suspending
+
+The platform counts a request from outside as activity. Work inside the VM does not, and neither does a tunnel or an exec stream that is open with no traffic on it (in the measurements, `PLATFORM-FINDINGS.md` T24, a VM with an idle 60 s limit and an open silent tunnel suspended at 68 s). To hold a VM while your program uses it, ask the SDK for a keepalive: it requests the daemon's health at the interval you give, for as long as you hold the handle.
+
+```python
+d = vms.daemon(vm.microvm_id, keepalive=30)   # seconds; set it to half the idle timeout or less
+...
+d.close()                                      # stop it, for example before suspend()
+```
+
+Node takes `vms.daemon(id, { keepalive: 30 })` and `d.close()`. Rust takes `daemon.keepalive(Duration::from_secs(30))?` and stops when the last clone is dropped. The option is off by default. A failed request is skipped and the next one tries again. A request to a VM you suspended resumes it (with auto-resume on), so close the handle before you suspend on purpose. `lbx` has no keepalive.

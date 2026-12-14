@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import weakref
 from dataclasses import dataclass
 from typing import IO, Callable, Dict, Iterator, List, Optional, Tuple, Union
 
@@ -504,7 +505,8 @@ class Daemon:
     """The daemon of one VM. Use `Microvms.daemon(id)`, or `Daemon.direct(url)` for a daemon
     with no platform in front."""
 
-    def __init__(self, base_url: str, auth: Optional[_PlatformAuth] = None, timeout: float = 60.0, retry_for: float = 60.0):
+    def __init__(self, base_url: str, auth: Optional[_PlatformAuth] = None, timeout: float = 60.0, retry_for: float = 60.0,
+                 keepalive: Optional[float] = None):
         self.base_url = base_url.rstrip("/")
         self._auth = auth
         #: Seconds one HTTP request may take.
@@ -516,15 +518,59 @@ class Daemon:
         #: Whether the daemon serves the one-request exec: None until a health answer says.
         #: False makes `run` and `exec_run` use the three-request path.
         self.start_stream_feature: Optional[bool] = None
+        #: Seconds between the keepalive's health requests, or None when it is off.
+        self.keepalive = keepalive
+        self._keepalive_stop = threading.Event()
+        if keepalive is not None:
+            self._start_keepalive(keepalive)
 
     @classmethod
-    def direct(cls, base_url: str) -> "Daemon":
-        return cls(base_url)
+    def direct(cls, base_url: str, keepalive: Optional[float] = None) -> "Daemon":
+        return cls(base_url, keepalive=keepalive)
 
     @classmethod
-    def platform(cls, client, microvm_id: str, endpoint: str) -> "Daemon":
+    def platform(cls, client, microvm_id: str, endpoint: str, keepalive: Optional[float] = None) -> "Daemon":
         host = endpoint.removeprefix("https://").rstrip("/")
-        return cls(f"https://{host}", _PlatformAuth(client, microvm_id, DAEMON_PORT))
+        return cls(f"https://{host}", _PlatformAuth(client, microvm_id, DAEMON_PORT), keepalive=keepalive)
+
+    # ------------------------------------------------------------------- keepalive
+
+    def _start_keepalive(self, interval: float) -> None:
+        """Ask for the daemon's health every `interval` seconds, in a daemon thread, until
+        `close()` or until this object is collected. The platform counts a request from outside
+        as activity, and an open tunnel or exec stream with no traffic is not
+        (PLATFORM-FINDINGS.md, T24), so this keeps the VM from an idle suspend. Pick an interval
+        well under the VM's idle limit (half is safe). A failed request is skipped and the next
+        tick tries again. A request to a suspended VM resumes it (with auto-resume on): call
+        `close()` before suspending a VM on purpose."""
+        if not interval > 0:
+            raise InvalidError("the keepalive interval must be above 0 seconds")
+        stop = self._keepalive_stop
+        me = weakref.ref(self)
+
+        def run() -> None:
+            # Hold the daemon only while a request is in flight, so dropping it ends the thread.
+            while not stop.wait(interval):
+                daemon = me()
+                if daemon is None:
+                    return
+                try:
+                    daemon.health()
+                except Exception:  # noqa: BLE001 - a failed ping is retried at the next tick
+                    pass
+                del daemon
+
+        threading.Thread(target=run, name="lambox-keepalive", daemon=True).start()
+
+    def close(self) -> None:
+        """Stop the keepalive, if any. The daemon stays usable."""
+        self._keepalive_stop.set()
+
+    def __enter__(self) -> "Daemon":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
 
     # ------------------------------------------------------------------- requests
 

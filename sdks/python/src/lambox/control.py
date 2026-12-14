@@ -216,9 +216,11 @@ class Microvms:
                 raise InvalidError(f"{microvm_id} is still {info.state} after {timeout:.0f}s")
             time.sleep(1)
 
-    def daemon(self, microvm_id: str) -> Daemon:
-        """The daemon of VM `microvm_id`, through its platform endpoint."""
+    def daemon(self, microvm_id: str, *, keepalive: Optional[float] = None) -> Daemon:
+        """The daemon of VM `microvm_id`, through its platform endpoint. With `keepalive` (seconds)
+        the handle asks for the daemon's health at that interval while it lives, so the VM is not
+        suspended for being idle; see `Daemon.close`."""
         info = self.get(microvm_id)
         if not info.endpoint:
             raise InvalidError(f"{microvm_id} has no endpoint (state {info.state})")
-        return Daemon.platform(self.client, microvm_id, info.endpoint)
+        return Daemon.platform(self.client, microvm_id, info.endpoint, keepalive=keepalive)

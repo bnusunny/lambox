@@ -522,6 +522,42 @@ Every stream ran to its exit. If frames counted, 200 a second would be about 20 
 
 The SDKs retry the 429 and a stalled attempt since then (`PROTOCOL-DRAFT.md` §5, "Client retries"). With that, the same probe on a fresh 512 MiB VM had no failed operation in three rounds each of 10 and 20 at once, where before it lost up to 9 of 10 and 20 of 20. The retries cost time: at 20 at once, full runs took a median of 2 to 7 s and at most 11.5 s, and the slowest single start 23.8 s.
 
+## T24: what resets the idle timer. Pass.
+2026-12-13, image `lmv-init-sessions2-arm64` (lambox-init, probe as the app on 9101), 512 MiB ARM_64, `us-west-2`, `maxIdleDurationSeconds` 60, `suspendedDurationSeconds` 3000. One VM per case, all started together. The driver is `tools/e2e/idle_probe.py`: it opens the held connection through the platform endpoint as soon as each VM is ready, polls `GetMicrovm` every 5 s for 300 s, and reports when the state first left `RUNNING`. Times count from the moment the connections were opened (a few seconds after `RUNNING`).
+
+| Case | Held connection and traffic | Result |
+|---|---|---|
+| quiet (control) | nothing | `SUSPENDED` at 62 s |
+| (a) tunnel, no traffic | `/v1/tcp?port=9101` WebSocket, library pings off | `SUSPENDED` at 68 s |
+| (b) slow stream | the same tunnel carrying one byte every 20 s (the body of a slow upload) | `RUNNING` for the whole 300 s |
+| (c) exec stream, no output | `sleep 3000` on its stream WebSocket, library pings off | `SUSPENDED` at 78 s |
+| (a) with pings | tunnel, WebSocket ping frames every 20 s (the `websockets` default) | `RUNNING` for 300 s |
+| (c) with pings | exec stream, pings every 20 s | `RUNNING` for 300 s |
+| (d) health | `GET /v1/health` every 20 s, no held connection | `RUNNING` for 300 s |
+
+What follows:
+- An open connection alone does not count as activity. Traffic on it does: data frames (b) and WebSocket ping frames. The platform sees the frames of a proxied WebSocket.
+- A plain request every 20 s (d) holds the VM, with no connection to keep open. That is the cheapest mechanism, and the one the SDKs use (`keepalive`).
+- Pings are a side effect to know about: the Python SDK's WebSocket library (`websockets` 15 and later) pings every 20 s by default, so a Python exec or tunnel that is held open keeps the VM running by itself. The Node (`ws`) and Rust (`tokio-tungstenite`) SDKs send no pings, so there the same held connection does not.
+- Suspension came 2 to 18 s after the 60 s limit, as in T10.
+- Two runs: quiet, tunnel, slow stream in the first; the exec cases, tunnel with pings and health in the second. The exec case of the first run was void (the image's daemon had no start-on-stream route, so the driver's connection failed with 404 and the VM idled); the driver then used `POST /v1/exec` followed by the stream, and the second run's result is the one above. Not tested: data from the guest to the client as the only traffic (the slow stream sends from the client), intervals between 20 s and the limit, and idle limits other than 60 s.
+
+## T25: the SDK keepalive, and a forward across a suspend. Pass.
+2026-12-13, image `lmv-init-sessions2-arm64`, one 512 MiB VM, idle limit 60 s, auto-resume on. Driver: `tools/e2e/keepalive_probe.py` (Python SDK, `Microvms.daemon(id, keepalive=20)`).
+
+| Check | Result |
+|---|---|
+| Keepalive 20 s, nothing else in use, 180 s | `RUNNING` at every 10 s poll |
+| `close()` the keepalive, same VM | `SUSPENDED` after 67 s |
+| First forwarded connection after that idle suspend | answered in 0.6 s (the request resumed the VM) |
+| A connection held open, then `SuspendMicrovm` | the next use of it failed with `ConnectionResetError` (RST), not a clean end |
+| A new connection through the same forward after that suspend | answered in 0.6 s, VM `RUNNING`, no reopening |
+
+- `lbx port-forward` gave the same on a second VM (a connection held across an explicit suspend: reset; a new connection: `ok` in 5.5 s). That run used the build with the reset change.
+- The resume time of the first request varies: 0.6 s here and 5.5 s and 7.1 s in other runs, each after an explicit suspend a few seconds earlier. Not explained.
+- A first run of the driver held a forward connection open while waiting for the idle suspend, and the VM never suspended in 240 s: the Python SDK's tunnel sends a WebSocket ping every 20 s (T24), which counts as activity. The driver now waits for the idle suspend with no tunnel open and uses `SuspendMicrovm` for the held-connection check.
+- Not tested live: the Node and Rust keepalives and forwards (their tests run against a real `lambox-init` and a connection cut, not a VM), the asyncio client, and an idle limit other than 60 s.
+
 ## Repeat or extend next
 1. T2 and CloudTrail: ask whether `RunMicrovm` is a data event and whether `runHookPayload` is masked, or enable MicroVM data events on a trail we own.
 2. T4: long idle and token expiry. T5: the reverse scoping case. T3: sizes of 100 MiB and more.

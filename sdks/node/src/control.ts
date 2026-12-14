@@ -227,11 +227,13 @@ export class Microvms {
     }
   }
 
-  /** The daemon of VM `microvmId`, through its platform endpoint. */
-  async daemon(microvmId: string): Promise<Daemon> {
+  /** The daemon of VM `microvmId`, through its platform endpoint. With `keepalive` (seconds) the
+   * handle asks for the daemon's health at that interval until `close()`, so the VM is not
+   * suspended for being idle. */
+  async daemon(microvmId: string, options: { keepalive?: number } = {}): Promise<Daemon> {
     const vm = await this.get(microvmId);
     if (!vm.endpoint) throw new InvalidError(`${microvmId} has no endpoint (state ${vm.state})`);
-    return Daemon.platform(this.client, microvmId, vm.endpoint);
+    return Daemon.platform(this.client, microvmId, vm.endpoint, options.keepalive);
   }
 }
 

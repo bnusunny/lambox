@@ -57,6 +57,12 @@ Downloads and an exec's events are async iterators (`async for`).
 
 `run` starts a command and streams its output over one WebSocket when the daemon lists `exec-start-stream` in its health, so each command costs one request against the VM endpoint's request rate. With older daemons it uses three requests (start, stream, ack). `exec_run(request)` does the same and returns the follower; call its `ack()` after the exit.
 
+## Keepalive and forwards
+
+`vms.daemon(id, keepalive=30)` (the same on `AsyncMicrovms.daemon`) asks for the daemon's health every 30 seconds while the handle lives, so the platform does not suspend the VM for being idle; `d.close()` stops it. Use half the idle timeout or less. See [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
+
+`forward` opens one tunnel per local connection. After the VM suspends and resumes, connections that were open are reset (`ConnectionResetError`) and new ones work, with no reopening.
+
 ## Images and versions
 
 `run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(..., image_version="2")` starts version `2.0` instead of the latest active one; an inactive version (a failed build, or one retired) is refused with the reason before anything starts. `image_versions(image)` lists the versions oldest first. `execution_role=ARN` sets the IAM role the VM runs as, and `get(id).execution_role_arn` reports it.

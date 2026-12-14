@@ -601,20 +601,59 @@ export class Daemon {
    * `false` makes `run` and `execRun` use the three-request path. */
   startStreamFeature: boolean | undefined;
 
+  /** Seconds between the keepalive's health requests, or undefined when it is off. */
+  readonly keepalive: number | undefined;
+  private keepaliveTimer: NodeJS.Timeout | undefined;
+  private keepaliveStopped = false;
+
   private constructor(
     baseUrl: string,
     private readonly auth: PlatformAuth | undefined,
+    keepalive?: number,
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
+    this.keepalive = keepalive;
+    if (keepalive !== undefined) this.startKeepalive(keepalive);
   }
 
-  static direct(baseUrl: string): Daemon {
-    return new Daemon(baseUrl, undefined);
+  /** With `keepalive` (seconds), the handle asks for the daemon's health at that interval until
+   * `close()`, so the VM is not suspended for being idle. */
+  static direct(baseUrl: string, keepalive?: number): Daemon {
+    return new Daemon(baseUrl, undefined, keepalive);
   }
 
-  static platform(client: CommandSender, microvmId: string, endpoint: string): Daemon {
+  static platform(client: CommandSender, microvmId: string, endpoint: string, keepalive?: number): Daemon {
     const host = endpoint.replace(/^https:\/\//, "").replace(/\/+$/, "");
-    return new Daemon(`https://${host}`, new PlatformAuth(client, microvmId, DAEMON_PORT));
+    return new Daemon(`https://${host}`, new PlatformAuth(client, microvmId, DAEMON_PORT), keepalive);
+  }
+
+  // ------------------------------------------------------------------- keepalive
+
+  /** The platform counts a request from outside as activity, and an open tunnel or exec stream
+   * with no traffic is not (PLATFORM-FINDINGS.md, T24), so a health request every `seconds`
+   * keeps the VM from an idle suspend. Pick an interval well under the VM's idle limit (half is
+   * safe). A failed request is skipped and the next tick tries again. A request to a suspended
+   * VM resumes it (with auto-resume on): call `close()` before suspending a VM on purpose. The
+   * timer does not keep the process alive. */
+  private startKeepalive(seconds: number): void {
+    if (!(seconds > 0)) throw new InvalidError("the keepalive interval must be above 0 seconds");
+    const tick = (): void => {
+      this.keepaliveTimer = setTimeout(() => {
+        this.health()
+          .catch(() => undefined) // a failed ping is retried at the next tick
+          .then(() => {
+            if (!this.keepaliveStopped) tick();
+          });
+      }, seconds * 1000);
+      this.keepaliveTimer.unref();
+    };
+    tick();
+  }
+
+  /** Stop the keepalive, if any. The daemon stays usable. */
+  close(): void {
+    this.keepaliveStopped = true;
+    clearTimeout(this.keepaliveTimer);
   }
 
   // ------------------------------------------------------------------- requests
