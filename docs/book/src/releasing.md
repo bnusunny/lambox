@@ -2,10 +2,23 @@
 
 Releases are driven by [release-plz](https://release-plz.dev), configured in `release-plz.toml`.
 
-1. Every push to `main` updates a release PR. It bumps `[workspace.package].version` in `Cargo.toml` and adds the commits since the last `v*` tag to `CHANGELOG.md`.
-2. Merging the release PR tags `v<version>` and creates a draft GitHub release with the changelog.
+1. Every push to `main` updates a release PR. It bumps `[workspace.package].version` in `Cargo.toml` and adds the commits since the last `v*` tag to `CHANGELOG.md`. The `release-pr` job then commits `tools/versions.py --write` to the PR branch, which brings the Python and Node SDK versions and the Node lock file to the same version. It pushes nothing when they already match.
+2. You review the PR (edit `CHANGELOG.md` if you want hand-written notes) and merge it. That tags `v<version>` and creates a draft GitHub release with the changelog.
 3. The same workflow runs `release.yml` for the tag. It builds `lbx` for the six targets, checks that the Linux binaries are static, tests the installer against the new archives, attaches everything to the draft and publishes it.
-4. `image.yml` then builds and pushes `ghcr.io/bnusunny/lambox-base` for the tag.
+4. `image.yml` builds and pushes `ghcr.io/bnusunny/lambox-base` for the tag.
+5. When the binaries are attached, the `sdks` job starts `publish-sdks.yml` for the tag (`gh workflow run`, `dry_run` off). Its `build` job runs unattended. The `crates-io`, `pypi` and `npm` jobs each wait for your approval in the Actions run; approve the three and the release is done.
+
+Still manual: merging the release PR, the three approvals, creating the `RELEASE_PLZ_TOKEN` secret below, and the one-time registry setup further down.
+
+### CI on the release PR
+
+A push or PR made with the default `GITHUB_TOKEN` starts no workflows, so the release PR and the version-sync commit get no CI until you create a `RELEASE_PLZ_TOKEN` repository secret: a fine-grained token (or GitHub App token) with `contents` and `pull-requests` write on this repository. `release-plz.yml` uses it when set and falls back to `GITHUB_TOKEN`. Without it the release PR still works, but its required checks never run, so push an empty commit or close and reopen the PR yourself to get them.
+
+The sync commit cannot loop: `release-plz.yml` runs on pushes to `main` only, and the commit goes to the release branch. After the merge the `release-pr` job finds nothing to release and does nothing.
+
+### Why `publish-sdks.yml` is started with `gh workflow run`
+
+PyPI, crates.io and npm trusted publishers match the top-level workflow file. PyPI documents that [reusable workflows cannot be the workflow in a trusted publisher](https://docs.pypi.org/trusted-publishers/troubleshooting/#reusable-workflows-on-github): when `release-plz.yml` calls `publish-sdks.yml` with `uses:`, the OIDC token names `release-plz.yml`, and a publisher registered for `publish-sdks.yml` is refused. A `workflow_dispatch` run is its own top-level run, so the publishers, environments and approvals stay as registered. `GITHUB_TOKEN` is allowed to start a `workflow_dispatch` run. The cost is that a failure of the publish run does not show on the release-plz run; watch the Actions tab. A failed publish run can be re-run: each job skips a version the registry already has.
 
 ## Versions
 
@@ -17,15 +30,15 @@ Releases are driven by [release-plz](https://release-plz.dev), configured in `re
 
 `.github/workflows/publish-sdks.yml` publishes the Rust crates `lambox-proto` and `lambox` to crates.io, the Python package `lambox` to PyPI and the Node.js package `lambox` to npm. It needs one-time setup by the repository owner, described below.
 
-The version in `[workspace.package]` is the single source of truth. `tools/versions.py` (run by `make check`, so by CI) fails when `sdks/python/pyproject.toml`, `sdks/node/package.json`, its lock file or the `version` next to the `lambox` and `lambox-proto` path dependencies in `Cargo.toml` differ from it. release-plz bumps only `Cargo.toml`, so run `python3 tools/versions.py --write` and commit the result to the release PR.
+The version in `[workspace.package]` is the single source of truth. `tools/versions.py` (run by `make check`, so by CI) fails when `sdks/python/pyproject.toml`, `sdks/node/package.json`, its lock file or the `version` next to the `lambox` and `lambox-proto` path dependencies in `Cargo.toml` differ from it. release-plz bumps only `Cargo.toml`, so the `release-pr` job runs `python3 tools/versions.py --write` and commits the result to the release PR. Run it yourself if that job fails.
 
 The workflow:
 
-- Runs on a published GitHub release, for the release's tag, or by hand from the Actions tab. A by-hand run defaults to a dry run.
+- Runs when `release-plz.yml` starts it for the release tag, on a published GitHub release, or by hand from the Actions tab (set `tag` and run it from that tag to publish; a by-hand run defaults to a dry run).
 - Starts with a `build` job that has no credentials. It checks that the tag and every version agree, runs `cargo publish --dry-run`, builds the Python sdist and wheel, runs `twine check` and installs the wheel, packs the npm tarball and installs it on Node 22. A dry run stops here.
 - Then runs `crates-io`, `pypi` and `npm` jobs, each in the GitHub environment of the same name, each the only job with `id-token: write`. Each skips a version the registry already has, so a failed run can be re-run. Within `crates-io`, `lambox-proto` is published before `lambox`.
 
-A release that `release.yml` publishes with the workflow's own `GITHUB_TOKEN` does not trigger `release` events. Until `release.yml` calls `publish-sdks.yml`, start it from the Actions tab (Run workflow, `dry_run` off) after the release is published.
+A release that `release.yml` publishes with the workflow's own `GITHUB_TOKEN` does not trigger `release` events, which is why `release-plz.yml` starts `publish-sdks.yml` itself. For a release made by pushing a tag by hand, run it from the Actions tab (Run workflow from the tag, `tag` set, `dry_run` off).
 
 ### One-time setup (owner)
 

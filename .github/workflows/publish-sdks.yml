@@ -4,26 +4,23 @@ name: publish-sdks
 # package `lambox` to PyPI and the Node.js package `lambox` to npm. Setup the owner does once
 # (accounts, trusted publishers, GitHub environments, secrets) is in docs/book/src/releasing.md.
 #
-# - A published GitHub release publishes for its tag. Note that a release published with the
-#   workflow's GITHUB_TOKEN (as release.yml does) does not trigger `release` events, so until
-#   release.yml calls this workflow, run it by hand from the Actions tab.
+# - release-plz.yml starts it with `gh workflow run` after the binaries are attached, with
+#   `tag` set and `dry_run` off. It is deliberately not a reusable workflow: PyPI trusted
+#   publishing (and the crates.io and npm ones) match the TOP-LEVEL workflow file, so a
+#   `workflow_call` from release-plz.yml would present `release-plz.yml` and be rejected.
+# - A published GitHub release also publishes for its tag. A release published with the
+#   workflow's GITHUB_TOKEN (as release.yml does) does not trigger `release` events.
 # - Running it by hand defaults to a dry run: everything is built and checked, nothing is
 #   published and no environment approval is asked for.
 on:
   release:
     types: [published]
-  workflow_call:
-    inputs:
-      tag:
-        description: The release tag, vX.Y.Z
-        required: true
-        type: string
-      dry_run:
-        description: Build and check only; publish nothing
-        type: boolean
-        default: false
   workflow_dispatch:
     inputs:
+      tag:
+        description: The release tag, vX.Y.Z (also run the workflow from that tag). Empty checks the selected ref only.
+        type: string
+        default: ""
       dry_run:
         description: Build and check only; publish nothing
         type: boolean

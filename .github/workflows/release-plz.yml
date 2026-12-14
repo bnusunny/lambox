@@ -3,7 +3,9 @@ name: release-plz
 # On every push to main, release-plz keeps a release PR open that bumps the workspace
 # version and updates CHANGELOG.md (configured in release-plz.toml). Merging that PR tags
 # vX.Y.Z and creates a draft GitHub release; the `binaries` job then runs release.yml,
-# which builds, attaches the archives and publishes the release.
+# which builds, attaches the archives and publishes the release. The `sdks` job then starts
+# publish-sdks.yml for the tag; its three publish jobs wait for the owner's approval.
+# The `release-pr` job also syncs the SDK versions into the release PR.
 #
 # The `release` and `release-pr` jobs are paused until the repository variable
 # RELEASE_PLZ_ENABLED is 'true'. release-plz reads the latest vX.Y.Z tag, and v0.0.1 predates
@@ -65,6 +67,22 @@ jobs:
       # The base image, pushed to GHCR by image.yml.
       packages: write
 
+  # Starts publish-sdks.yml as its own top-level run. A reusable-workflow call would break
+  # PyPI trusted publishing, which matches the top-level workflow file name. GITHUB_TOKEN may
+  # start a workflow_dispatch run. Failures of that run do not show in this one.
+  sdks:
+    needs: [release, binaries]
+    if: needs.release.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start publish-sdks.yml for the tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh workflow run publish-sdks.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$TAG" -f dry_run=false
+
   release-pr:
     if: vars.RELEASE_PLZ_ENABLED == 'true'
     runs-on: ubuntu-latest
@@ -81,7 +99,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - run: rustup toolchain install
-      - uses: release-plz/action@c9b2af555d8665af2c6ade3b71b996702975ee79 # v0.5.149
+      - id: release-plz
+        uses: release-plz/action@c9b2af555d8665af2c6ade3b71b996702975ee79 # v0.5.149
         with:
           command: release-pr
           version: 0.5.0
@@ -90,3 +109,25 @@ jobs:
           # fine-grained token or GitHub App token with contents and pull-requests write)
           # to have CI check the release PR.
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+      # release-plz bumps only the Cargo versions. Bring the SDK versions to the workspace
+      # version on the release PR branch, so `make versions` passes. A release-plz update of
+      # the PR rewrites the branch and this step adds the commit again; with nothing to
+      # change it pushes nothing. The push goes to the release branch, never to main, and
+      # release-plz.yml runs on pushes to main only, so it cannot trigger itself.
+      - name: Sync the SDK versions into the release PR
+        env:
+          PR: ${{ steps.release-plz.outputs.pr }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          branch=$(jq -r '.head_branch // empty' <<< "${PR:-null}")
+          if [ -z "$branch" ]; then echo "no release PR"; exit 0; fi
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch origin "$branch"
+          git checkout -B "$branch" "origin/$branch"
+          python3 tools/versions.py --write
+          if git diff --quiet; then echo "versions already in sync"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.toml sdks/python/pyproject.toml sdks/node/package.json sdks/node/package-lock.json
+          git commit -m "chore: sync SDK versions to $(python3 tools/versions.py --print)"
+          git push origin "$branch"
