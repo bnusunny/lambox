@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/bnusunny/lambox/compare/v0.1.0...v0.2.0) - 2026-12-14
+
+### Added
+
+- *(lbx)* image ensure builds an image only when its inputs changed
+- *(lbx)* lbx schema, agent instructions and llms.txt
+- *(lbx)* map E_TCP_PORT_DENIED to exit 4
+- *(lbx)* [**breaking**] error contract with distinct exit codes, and --json on every command
+- *(sdk)* opt-in keepalive, and port forwards that survive a suspend
+- *(lbx)* build x86_64 images with image build --arch
+- *(init)* LAMBOX_INIT_TCP_ALLOWED_PORTS limits the guest ports a tunnel may reach
+
+### Fixed
+
+- *(e2e)* print each build's reason once; reset forwarded connections on tunnel failure
+- *(e2e)* bad-build reasons, cli hang, honest concurrency check
+
 > **Output contract change, released as 0.2.0.** Errors and exit statuses of `lbx` changed, and
 > `--json` now covers every command. Scripts that read the old behaviour need an update; see
 > [Exit codes and errors](docs/book/src/reference/exit-codes.md).
