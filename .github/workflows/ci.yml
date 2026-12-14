@@ -81,6 +81,16 @@ jobs:
       - run: cargo build --locked -p lbx
       - run: 'cargo test --locked -p lbx --bin lbx -- sync:: watch:: portable_tests::'
 
+  # The Intel macOS build of lbx, which release.yml also makes: the Apple silicon runner links it
+  # for x86_64-apple-darwin the way the release job does.
+  build-macos-x86_64:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && rustup target add x86_64-apple-darwin
+      - run: cargo build --locked -p lbx --target x86_64-apple-darwin
+      - run: file target/x86_64-apple-darwin/debug/lbx | grep -q x86_64
+
   # Line coverage of the code that ships, at least 94% for each of the Rust workspace, the
   # Python SDK and the Node.js SDK; any one under fails the job. The Rust figure leaves out
   # crates that never ship (lambox-probe, lambox-testkit, xtask), whose tests still run.
