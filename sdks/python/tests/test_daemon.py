@@ -32,7 +32,7 @@ def test_wait_ready_waits_for_the_run_hook(daemon_process):
     started = time.monotonic()
     health = d.wait_ready(timeout=10)
     assert time.monotonic() - started >= 0.5
-    assert health.features == ["exec", "fs", "tcp", "exec-start-stream"]
+    assert health.features == ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]
 
 
 def test_run_returns_status_and_output(daemon_both):
@@ -128,6 +128,23 @@ def test_tar_up_and_down(daemon, scratch):
         daemon.tar_upload(str(scratch / "dest"), evil.getvalue())
     assert e.value.code == types.ErrorCode.E_FS_INVALID
     assert not (scratch / "escaped").exists()
+
+
+def test_manifest_and_remove(daemon, scratch):
+    (scratch / "tree" / "a").mkdir(parents=True)
+    (scratch / "tree" / "a" / "f").write_bytes(b"abc")
+    (scratch / "tree" / "g").write_bytes(b"x")
+    plain = daemon.fs_manifest(str(scratch / "tree"))
+    assert plain.exists and [e.path for e in plain.entries] == ["a", "a/f", "g"]
+    assert all(e.sha256 is None for e in plain.entries)
+    hashed = daemon.fs_manifest(str(scratch / "tree"), hashes=True)
+    assert hashed.entries[1].sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert not daemon.fs_manifest(str(scratch / "none")).exists
+    assert daemon.fs_remove(str(scratch / "tree"), ["a", "none"]).removed == 1
+    assert not (scratch / "tree" / "a").exists() and (scratch / "tree" / "g").exists()
+    with pytest.raises(ApiError) as e:
+        daemon.fs_remove(str(scratch / "tree"), ["../x"])
+    assert e.value.code == types.ErrorCode.E_FS_INVALID
 
 
 def _upper_server():

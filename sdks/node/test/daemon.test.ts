@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { createReadStream, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
@@ -94,7 +94,7 @@ describe("Daemon against lambox-init", { skip }, () => {
       const t0 = Date.now();
       const health = await w.waitReady(10_000);
       assert.ok(Date.now() - t0 >= 500);
-      assert.deepEqual(health.features, ["exec", "fs", "tcp", "exec-start-stream"]);
+      assert.deepEqual(health.features, ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]);
     } finally {
       await fresh.stop();
     }
@@ -207,6 +207,22 @@ describe("Daemon against lambox-init", { skip }, () => {
       const evil = tar([{ name: "../escaped", data: Buffer.from("x") }]);
       await assert.rejects(d.tarUpload(dest, evil), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_FS_INVALID);
       assert.equal(existsSync(path.join(proc.scratch, "escaped")), false);
+    });
+
+    test("a manifest lists a tree and a remove stays beneath its directory", async () => {
+      const root = path.join(proc.scratch, "mtree");
+      mkdirSync(path.join(root, "a"), { recursive: true });
+      writeFileSync(path.join(root, "a", "f"), "abc");
+      writeFileSync(path.join(root, "g"), "x");
+      const plain = await d.fsManifest(root);
+      assert.deepEqual(plain.entries.map((e) => e.path), ["a", "a/f", "g"]);
+      assert.ok(plain.entries.every((e) => e.sha256 === undefined || e.sha256 === null));
+      const hashed = await d.fsManifest(root, { hashes: true });
+      assert.equal(hashed.entries[1]?.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+      assert.equal((await d.fsManifest(path.join(root, "none"))).exists, false);
+      assert.equal((await d.fsRemove(root, ["a", "none"])).removed, 1);
+      assert.equal(existsSync(path.join(root, "a")), false);
+      await assert.rejects(d.fsRemove(root, ["../x"]), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_FS_INVALID);
     });
 
     test("a port forward carries connections both ways, on loopback only", async () => {

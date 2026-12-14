@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FsRemoveRequest",
+  "description": "Body of `POST /v1/fs/remove`.",
+  "type": "object",
+  "properties": {
+    "names": {
+      "description": "Names beneath `path`. A directory is removed with its contents. A name that does not\nexist is skipped.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "path": {
+      "description": "The directory the names are relative to.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "path",
+    "names"
+  ]
+}

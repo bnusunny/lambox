@@ -107,7 +107,10 @@ async fn wait_ready_waits_for_the_run_hook() {
     assert!(!waiter.is_finished(), "ready before the run hook");
     start(port).await;
     let health = waiter.await.unwrap().unwrap();
-    assert_eq!(health.features, ["exec", "fs", "tcp", "exec-start-stream"]);
+    assert_eq!(
+        health.features,
+        ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]
+    );
 }
 
 #[tokio::test]
@@ -670,4 +673,36 @@ async fn a_forward_resets_a_connection_it_cannot_open_a_tunnel_for() {
         .unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::ConnectionReset);
     assert!(d.forward(0, 0).await.is_err(), "port 0 is not a VM port");
+}
+
+#[tokio::test]
+async fn a_manifest_and_a_remove_work_on_a_tree() {
+    let d = daemon().await;
+    let dir = scratch("manifest");
+    std::fs::create_dir_all(dir.join("a")).unwrap();
+    std::fs::write(dir.join("a/f"), b"abc").unwrap();
+    std::fs::write(dir.join("g"), b"x").unwrap();
+    let root = dir.to_str().unwrap();
+    let plain = d.fs_manifest(root, false).await.unwrap();
+    assert!(plain.exists);
+    let names: Vec<_> = plain.entries.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(names, ["a", "a/f", "g"]);
+    assert!(plain.entries.iter().all(|e| e.sha256.is_none()));
+    let hashed = d.fs_manifest(root, true).await.unwrap();
+    assert_eq!(
+        hashed.entries[1].sha256.as_deref(),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+    let gone = d.fs_manifest(&format!("{root}/nope"), false).await.unwrap();
+    assert!(!gone.exists && gone.entries.is_empty());
+
+    let removed = d
+        .fs_remove(root, &["a".into(), "none".into()])
+        .await
+        .unwrap();
+    assert_eq!(removed.removed, 1);
+    assert!(!dir.join("a").exists() && dir.join("g").exists());
+    let err = d.fs_remove(root, &["../x".into()]).await.err().unwrap();
+    assert_eq!(err.code(), Some(ErrorCode::FsInvalid));
+    let _ = std::fs::remove_dir_all(dir);
 }

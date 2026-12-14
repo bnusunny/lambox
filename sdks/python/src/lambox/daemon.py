@@ -222,6 +222,7 @@ def _decode(message: Union[str, bytes], offsets: Offsets) -> Optional[ExecEvent]
 
 #: The health feature of a daemon that starts and streams an exec on one socket.
 FEATURE_EXEC_START_STREAM = "exec-start-stream"
+FEATURE_FS_MANIFEST = "fs-manifest"
 
 
 def _start_stream_path(request: t.ExecStartRequest, offsets: Offsets) -> str:
@@ -810,6 +811,17 @@ class Daemon:
 
     def stat(self, path: str) -> t.FsStat:
         return t.FsStat.from_dict(self._json("GET", f"/v1/fs/stat?path={_quote(path)}"))
+
+    def fs_manifest(self, path: str, *, hashes: bool = False) -> t.FsManifest:
+        """What is under the directory `path`, sorted, with a SHA-256 per file when `hashes`.
+        Needs the daemon feature `fs-manifest` (`FEATURE_FS_MANIFEST`)."""
+        query = f"/v1/fs/manifest?path={_quote(path)}" + ("&hash=1" if hashes else "")
+        return t.FsManifest.from_dict(self._json("GET", query))
+
+    def fs_remove(self, path: str, names: List[str]) -> t.FsRemoveResult:
+        """Remove `names` beneath the directory `path` (a directory with its contents). Names
+        that do not exist are skipped, so a repeat is harmless. Needs `fs-manifest`."""
+        return t.FsRemoveResult.from_dict(self._json("POST", "/v1/fs/remove", {"path": path, "names": list(names)}))
 
     def download(self, path: str) -> Tuple[Optional[int], Iterator[bytes]]:
         """A file's length (from Content-Length) and its bytes, in chunks."""

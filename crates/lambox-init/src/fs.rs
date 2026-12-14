@@ -20,13 +20,17 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use futures_util::StreamExt;
-use lambox_proto::{ErrorCode, FsStat, FsTarResult, FsType, FsWriteResult};
+use lambox_proto::{
+    ErrorCode, FsManifest, FsRemoveRequest, FsRemoveResult, FsStat, FsTarResult, FsType,
+    FsWriteResult,
+};
 use serde::Deserialize;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::io::{ReaderStream, StreamReader, SyncIoBridge};
 
 use crate::exec::{Failure, rfc3339};
 use crate::state::Shared;
+use crate::syncfs;
 use crate::tarx::{self, Limits, Owner};
 use crate::users;
 
@@ -555,6 +559,61 @@ pub async fn tar_download(
         HeaderValue::from_static("application/x-tar"),
     );
     response
+}
+
+// ------------------------------------------------------------------------ manifest, remove
+
+#[derive(Deserialize)]
+pub struct ManifestQuery {
+    path: String,
+    #[serde(default)]
+    hash: Option<String>,
+}
+
+/// `GET /v1/fs/manifest?path=&hash=1`: what is under a directory, for `lbx sync`.
+pub async fn manifest(
+    State(shared): State<Arc<Shared>>,
+    Query(q): Query<ManifestQuery>,
+) -> Response {
+    let path = match absolute(&q.path) {
+        Ok(p) => p,
+        Err(f) => return f.into_response(),
+    };
+    let hashes = flag(&q.hash);
+    let max = shared.config.fs_max_members;
+    match tokio::task::spawn_blocking(move || syncfs::manifest(&path, hashes, max)).await {
+        Ok(Ok(found)) => Json(FsManifest {
+            exists: found.is_some(),
+            entries: found.unwrap_or_default(),
+        })
+        .into_response(),
+        Ok(Err(e)) => from_tar(e).into_response(),
+        Err(e) => join_error(e).into_response(),
+    }
+}
+
+/// `POST /v1/fs/remove`: remove names beneath a directory, confined to it.
+pub async fn remove(State(shared): State<Arc<Shared>>, body: Bytes) -> Response {
+    let Ok(request) = serde_json::from_slice::<FsRemoveRequest>(&body) else {
+        return invalid("expected {\"path\":\"/dir\",\"names\":[...]}").into_response();
+    };
+    let path = match absolute(&request.path) {
+        Ok(p) => p,
+        Err(f) => return f.into_response(),
+    };
+    if request.names.len() as u64 > shared.config.fs_max_members {
+        return failure(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::FsLimit,
+            format!("more than {} names", shared.config.fs_max_members),
+        )
+        .into_response();
+    }
+    match tokio::task::spawn_blocking(move || syncfs::remove(&path, &request.names)).await {
+        Ok(Ok(removed)) => Json(FsRemoveResult { removed }).into_response(),
+        Ok(Err(e)) => from_tar(e).into_response(),
+        Err(e) => join_error(e).into_response(),
+    }
 }
 
 #[cfg(test)]

@@ -48,7 +48,7 @@ fn join_remote(dir: &str, name: &str) -> String {
 // ------------------------------------------------------------------- sync/async bridges
 
 /// A `Write` that hands its bytes to an async consumer in chunks.
-struct ChannelWriter {
+pub(crate) struct ChannelWriter {
     tx: mpsc::Sender<io::Result<Bytes>>,
     buf: Vec<u8>,
 }
@@ -56,6 +56,13 @@ struct ChannelWriter {
 const CHUNK: usize = 256 * 1024;
 
 impl ChannelWriter {
+    pub(crate) fn new(tx: mpsc::Sender<io::Result<Bytes>>) -> Self {
+        Self {
+            tx,
+            buf: Vec::with_capacity(CHUNK),
+        }
+    }
+
     fn send(&mut self) -> io::Result<()> {
         if self.buf.is_empty() {
             return Ok(());
@@ -351,7 +358,7 @@ fn set_unix_mode(_path: &Path, _mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) mod testing {
     use std::sync::Arc;
 
@@ -389,7 +396,7 @@ pub(crate) mod testing {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
 

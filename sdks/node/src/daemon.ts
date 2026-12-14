@@ -169,6 +169,8 @@ function decodeFrame(data: Buffer, offsets: Offsets): ExecEvent | null {
 
 /** The health feature of a daemon that starts and streams an exec on one socket. */
 export const FEATURE_EXEC_START_STREAM = "exec-start-stream";
+/** The health feature of a daemon that serves `fsManifest` and `fsRemove`. */
+export const FEATURE_FS_MANIFEST = "fs-manifest";
 
 function controlFrame(op: Record<string, unknown>): Buffer {
   return Buffer.concat([Buffer.from([5]), Buffer.from(JSON.stringify(op))]);
@@ -911,6 +913,19 @@ export class Daemon {
 
   async stat(path: string): Promise<t.FsStat> {
     return t.FsStat.decode(await this.json("GET", `/v1/fs/stat?path=${quote(path)}`));
+  }
+
+  /** What is under the directory `path`, sorted, with a SHA-256 per file when `hashes` is set.
+   * Needs the daemon feature `fs-manifest` (`FEATURE_FS_MANIFEST`). */
+  async fsManifest(path: string, options: { hashes?: boolean } = {}): Promise<t.FsManifest> {
+    const query = `/v1/fs/manifest?path=${quote(path)}${options.hashes ? "&hash=1" : ""}`;
+    return t.FsManifest.decode(await this.json("GET", query));
+  }
+
+  /** Remove `names` beneath the directory `path` (a directory with its contents). Names that do
+   * not exist are skipped, so a repeat is harmless. Needs `fs-manifest`. */
+  async fsRemove(path: string, names: string[]): Promise<t.FsRemoveResult> {
+    return t.FsRemoveResult.decode(await this.json("POST", "/v1/fs/remove", { path, names }));
   }
 
   /** A file's length (from Content-Length) and its bytes, in chunks (`for await`). */

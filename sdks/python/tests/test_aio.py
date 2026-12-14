@@ -44,7 +44,7 @@ def test_wait_ready_waits_for_the_run_hook(daemon_process):
         assert time.monotonic() - started >= 0.5
         return health
 
-    assert run(go()).features == ["exec", "fs", "tcp", "exec-start-stream"]
+    assert run(go()).features == ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]
 
 
 def test_run_returns_status_output_and_feeds_async_callbacks(adaemon_both):
@@ -158,6 +158,10 @@ def test_files_and_tar_round_trip(adaemon, scratch):
         assert await adaemon.read_file(target) == data
         result = await adaemon.tar_upload(str(scratch / "dest"), buf.getvalue(), mkdirs=True)
         assert (result.members, result.bytes) == (1, 5)
+        listing = await adaemon.fs_manifest(str(scratch / "dest"), hashes=True)
+        assert [e.path for e in listing.entries] == ["proj", "proj/a.txt"]
+        assert (await adaemon.fs_remove(str(scratch / "dest"), ["proj/a.txt"])).removed == 1
+        await adaemon.tar_upload(str(scratch / "dest"), buf.getvalue(), mkdirs=True)
         return b"".join([c async for c in adaemon.tar_download(str(scratch / "dest"))])
 
     back = run(go())

@@ -1,5 +1,6 @@
 //! `lbx image`: the binary against local stand-ins for the MicroVMs API, S3 and CloudWatch
 //! Logs.
+#![cfg(target_os = "linux")]
 
 mod support;
 

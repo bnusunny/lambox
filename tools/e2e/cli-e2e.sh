@@ -33,6 +33,7 @@ cleanup() {
   [ -n "${pf_pid:-}" ] && kill "$pf_pid" 2>/dev/null
   [ -n "${pf2_pid:-}" ] && kill "$pf2_pid" 2>/dev/null
   [ -n "${exec_pid:-}" ] && kill "$exec_pid" 2>/dev/null
+  [ -n "${watch_pid:-}" ] && kill "$watch_pid" 2>/dev/null
   if [ -n "$id" ]; then "$lbx" terminate "$id" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
@@ -96,6 +97,111 @@ exec_pid=""
 check "a long exec survives suspend and resume" test "$status" = 0
 check "its output is complete and in order" test "$(tr '\n' ' ' <"$work/long.out")" = "$(seq 1 30 | tr '\n' ' ')"
 echo "long exec: $(cat "$work/long.err")"
+
+step "sync"
+# `lbx sync` against the daemon from this commit. Every round is read from its --json event:
+# `requests` is 2 or 3 on the manifest path and 1 on the fallback, so a daemon without
+# fs-manifest cannot pass these checks by accident.
+check "health lists fs-manifest" sh -c "'$lbx' health '$id' | grep -q 'fs-manifest'"
+src=$work/sync-src
+mkdir -p "$src/lib" "$src/ignored" "$src/secret" "$src/.git"
+for n in $(seq 1 20); do echo "file $n" >"$src/lib/f$n.txt"; done
+printf '#!/bin/sh\necho main\n' >"$src/main.sh"
+chmod 755 "$src/main.sh"
+printf 'ignored/\n*.log\n' >"$src/.gitignore"
+echo log >"$src/a.log"
+echo db >"$src/ignored/x"
+echo s >"$src/secret/s"
+echo ref >"$src/.git/HEAD"
+ln -s main.sh "$src/link"
+ln -s ../../etc/passwd "$src/escape"
+# Old mtimes, so the rule that resends a file modified in the last 2 seconds stays out of it.
+age() { touch -h -d '5 minutes ago' "$@"; }
+age "$src"/lib/* "$src/main.sh" "$src/.gitignore"
+remote=/work/sync
+vmsh() { "$lbx" exec "$id" -- /bin/sh -c "$1"; }
+sync_json() { # output file, then the arguments after `sync`
+  local out=$1
+  shift
+  local t0=$SECONDS
+  "$lbx" --json sync "$@" >"$out" 2>"${out%.json}.err"
+  local status=$?
+  echo "sync: $(jq -r '"round \(.round) requests \(.requests) uploaded \(.uploaded) bytes \(.bytes) removed \(.removed) unchanged \(.unchanged)"' "$out" 2>/dev/null) in $((SECONDS - t0)) s"
+  return $status
+}
+sx="--exclude secret"
+
+want=$(cat "$src"/lib/* "$src/main.sh" "$src/.gitignore" | wc -c)
+sync_json "$work/s1.json" $sx "$src" "$id:$remote"
+check "sync: the first push is a manifest and one upload" jq -e --argjson b "$want" '.event=="synced" and .trigger=="once" and .requests==2 and .uploaded==22 and .bytes==$b and .removed==0' "$work/s1.json"
+check "sync: only what is not ignored arrived" test "$(vmsh "cd $remote && ls -A | tr '\n' ' '")" = ".gitignore lib link main.sh "
+check "sync: the mode and the symlink arrived" test "$(vmsh "cd $remote && stat -c %a main.sh && readlink link")" = "$(printf '755\nmain.sh')"
+check "sync: a symlink that escapes is skipped with a warning" sh -c "jq -e '(.skipped|length)==1 and .skipped[0].path==\"escape\"' '$work/s1.json' && grep -q 'warning: skipped escape' '$work/s1.err'"
+
+sync_json "$work/s2.json" $sx "$src" "$id:$remote"
+check "sync: a second push sends nothing and asks once" jq -e '.requests==1 and .uploaded==0 and .bytes==0 and .removed==0' "$work/s2.json"
+
+echo "changed on purpose" >"$src/lib/f3.txt"
+age "$src/lib/f3.txt"
+sync_json "$work/s3.json" $sx "$src" "$id:$remote"
+check "sync: one edited file sends only that file" jq -e '.requests==2 and .uploaded==1 and (.upload_paths==["lib/f3.txt"]) and .bytes==19' "$work/s3.json"
+check "sync: the edit is in the VM" test "$(vmsh "cat $remote/lib/f3.txt")" = "changed on purpose"
+
+chmod 600 "$src/lib/f4.txt"
+sync_json "$work/s4.json" $sx "$src" "$id:$remote"
+check "sync: a mode change sends that file" jq -e '(.upload_paths==["lib/f4.txt"])' "$work/s4.json"
+check "sync: the new mode is in the VM" test "$(vmsh "stat -c %a $remote/lib/f4.txt")" = 600
+
+# Extras in the VM: a stray file, an ignored directory the app wrote, and a sibling of the target.
+vmsh "echo x >$remote/extra.txt; mkdir -p $remote/ignored; echo db >$remote/ignored/db; echo mine >/work/sibling.txt" >/dev/null
+rm "$src/lib/f5.txt"
+sync_json "$work/s5.json" $sx --delete --dry-run "$src" "$id:$remote"
+check "sync: --dry-run lists the deletes" jq -e '.dry_run==true and (.remove_paths|sort)==["extra.txt","lib/f5.txt"]' "$work/s5.json"
+check "sync: --dry-run changed nothing" test "$(vmsh "ls $remote/extra.txt $remote/lib/f5.txt | wc -l")" = 2
+sync_json "$work/s6.json" $sx --delete "$src" "$id:$remote"
+check "sync: --delete removes the extras" jq -e '.removed==2 and .uploaded==0' "$work/s6.json"
+check "sync: the deleted files are gone" test "$(vmsh "ls $remote/extra.txt $remote/lib/f5.txt 2>&1 | grep -c 'No such file'")" = 2
+check "sync: an ignored path, and a sibling outside the target, survive" test "$(vmsh "cat $remote/ignored/db /work/sibling.txt | tr '\n' ' '")" = "db mine "
+
+# --watch in the background, bounded by the wrapper's own timeout. It is stopped with SIGTERM.
+events() { grep -c '"event":"synced"' "$work/w.out"; }
+await_events() { # count to reach, within 90 s
+  for _ in $(seq 1 90); do [ "$(events)" -ge "$1" ] && return 0; sleep 1; done
+  return 1
+}
+"$lbx" --json sync --watch --delete $sx "$src" "$id:$remote" >"$work/w.out" 2>"$work/w.err" &
+watch_pid=$!
+check "sync --watch: the first round reports" await_events 1
+# No `age` here: touching a file is itself a write the watcher reports. --watch does not need
+# old mtimes, because the events name the files that were written.
+echo "watched edit" >"$src/lib/f6.txt"
+check "sync --watch: an edit is sent" await_events 2
+check "sync --watch: ... and only that file" sh -c "tail -n 1 '$work/w.out' | jq -e '.trigger==\"change\" and (.upload_paths==[\"lib/f6.txt\"]) and .requests==2'"
+check "sync --watch: the edit is in the VM" test "$(vmsh "cat $remote/lib/f6.txt")" = "watched edit"
+mkdir -p "$src/newdir/deeper"
+echo one >"$src/newdir/deeper/a.txt"
+check "sync --watch: a new directory with a file is sent" await_events 3
+sleep 1
+echo two >"$src/newdir/deeper/b.txt"
+check "sync --watch: a file in that new directory is seen" await_events 4
+check "sync --watch: both are in the VM" test "$(vmsh "cat $remote/newdir/deeper/a.txt $remote/newdir/deeper/b.txt | tr '\n' ' '")" = "one two "
+rm "$src/lib/f7.txt"
+check "sync --watch: a delete is sent" await_events 5
+check "sync --watch: ... as one removal" sh -c "tail -n 1 '$work/w.out' | jq -e '.removed==1 and (.remove_paths==[\"lib/f7.txt\"])'"
+"$lbx" suspend "$id" --wait
+check "the VM is suspended" sh -c "'$lbx' get '$id' | grep -q SUSPENDED"
+echo "after the suspend" >"$src/lib/f8.txt"
+check "sync --watch: an edit made while suspended resumes the VM and is sent" await_events 6
+check "sync --watch: it is in the VM after the resume" test "$(vmsh "cat $remote/lib/f8.txt")" = "after the suspend"
+kill -TERM "$watch_pid"
+wait "$watch_pid"
+status=$?
+watch_pid=""
+check "sync --watch: SIGTERM exits 0" test "$status" = 0
+check "sync --watch: it prints a summary" sh -c "tail -n 1 '$work/w.out' | jq -e '.event==\"stopped\" and .rounds>=6 and .uploaded>=4 and .removed>=1' && grep -q 'stopped after' '$work/w.err'"
+echo "sync --watch: $(tail -n 1 "$work/w.out")"
+# The suite has one image, built from this commit, so there is no older daemon to test the
+# fallback against; `crates/lbx/tests/sync.rs` covers it with a daemon that hides fs-manifest.
 
 step "peer check as nobody"
 # The daemon serves no unprivileged process in the guest. A second probe runs as nobody on

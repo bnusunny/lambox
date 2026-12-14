@@ -289,7 +289,7 @@ async fn run_to<W: Write>(daemon: &Daemon, args: ExecArgs, stdout: W) -> Result<
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

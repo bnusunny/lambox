@@ -631,6 +631,219 @@
           "choices": [],
           "default": null,
           "env": null,
+          "help": "The local directory",
+          "kind": "positional",
+          "long": null,
+          "name": "local",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "LOCAL"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "`ID:/absolute/dir` in the VM",
+          "kind": "positional",
+          "long": null,
+          "name": "destination",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "DESTINATION"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Keep running: sync again after each change, until Ctrl-C",
+          "kind": "flag",
+          "long": "--watch",
+          "name": "watch",
+          "repeatable": false,
+          "required": false,
+          "short": "-w",
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "200",
+          "env": null,
+          "help": "Wait this long after the last change before syncing, in milliseconds",
+          "kind": "flag",
+          "long": "--debounce",
+          "name": "debounce",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "MS"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Remove files in the VM's directory that LOCAL does not have (never anything outside it)",
+          "kind": "flag",
+          "long": "--delete",
+          "name": "delete",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Show what would be sent and removed, and change nothing",
+          "kind": "flag",
+          "long": "--dry-run",
+          "name": "dry_run",
+          "repeatable": false,
+          "required": false,
+          "short": "-n",
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Compare file contents (SHA-256) instead of size and modification time",
+          "kind": "flag",
+          "long": "--checksum",
+          "name": "checksum",
+          "repeatable": false,
+          "required": false,
+          "short": "-c",
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Leave out paths matching this .gitignore-style pattern. Repeatable",
+          "kind": "flag",
+          "long": "--exclude",
+          "name": "exclude",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATTERN"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Send paths matching this pattern even when .gitignore or --exclude leaves them out. To bring back a path inside an ignored directory, include the directory too",
+          "kind": "flag",
+          "long": "--include",
+          "name": "include",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATTERN"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Do not read .gitignore files (`.git` and --exclude still apply)",
+          "kind": "flag",
+          "long": "--no-gitignore",
+          "name": "no_gitignore",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Send paths matching this pattern with mode 0755. Only where files have no permission bits (Windows), which sends `.exe`, `.com`, `.bat`, `.cmd`, `.ps1` and `.sh` files as 0755 and the rest as 0644. On Linux and macOS it has no effect",
+          "kind": "flag",
+          "long": "--executable",
+          "name": "executable",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATTERN"
+        }
+      ],
+      "commands": [],
+      "name": "sync",
+      "output": {
+        "lines": [
+          {
+            "event": "watching",
+            "fields": {
+              "debounce_ms": "number, with --watch only, first",
+              "source": "string",
+              "target": "string"
+            }
+          },
+          {
+            "event": "synced",
+            "fields": {
+              "bytes": "number, file content sent",
+              "dry_run": "boolean",
+              "paths_truncated": "boolean",
+              "remove_paths": "array of string, first 200",
+              "removed": "number, entries removed in the VM",
+              "requests": "number, requests this round made to the VM",
+              "round": "number",
+              "seconds": "number",
+              "skipped": "array of {path, reason}: left out as unsafe to sync",
+              "source": "string",
+              "target": "string",
+              "trigger": "string: once|initial|change|retry",
+              "unchanged": "number",
+              "upload_paths": "array of string, first 200: files, directories and links sent",
+              "uploaded": "number, files sent"
+            }
+          },
+          {
+            "event": "error",
+            "fields": {
+              "message": "string",
+              "retry_in_seconds": "number, a failed --watch round tried again after this",
+              "retryable": "boolean, always true here"
+            }
+          },
+          {
+            "event": "stopped",
+            "fields": {
+              "bytes": "number",
+              "errors": "number",
+              "removed": "number",
+              "rounds": "number",
+              "seconds": "number",
+              "uploaded": "number"
+            }
+          }
+        ]
+      },
+      "path": "sync",
+      "summary": "Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
           "help": null,
           "kind": "positional",
           "long": null,

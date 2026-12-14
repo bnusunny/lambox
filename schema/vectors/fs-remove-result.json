@@ -1,0 +1,7 @@
+{
+  "type": "FsRemoveResult",
+  "cases": [
+    {"name": "removed", "valid": true, "value": {"removed": 2}},
+    {"name": "negative", "valid": false, "value": {"removed": -1}}
+  ]
+}

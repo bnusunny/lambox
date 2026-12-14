@@ -1,0 +1,13 @@
+{
+  "type": "FsRemoveRequest",
+  "cases": [
+    {"name": "two-names", "valid": true,
+     "value": {"path": "/work", "names": ["old.txt", "build/out"]}},
+    {"name": "no-names", "valid": true,
+     "value": {"path": "/work", "names": []}},
+    {"name": "names-is-a-string", "valid": false,
+     "value": {"path": "/work", "names": "old.txt"}},
+    {"name": "missing-path", "valid": false,
+     "value": {"names": []}}
+  ]
+}

@@ -51,7 +51,7 @@ Hook routes are reachable from inside the guest and by anyone with a token for t
 
 ## 4. Versioning
 
-- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LAMBOX_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
+- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream","fs-manifest"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), `fs-manifest` is `GET /v1/fs/manifest` and `POST /v1/fs/remove` (§7), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LAMBOX_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
 - `GET /v1/ping` (authenticated) returns `{"ok":true}`. Clients use it to check the token after a start or a resume.
 - Every authorized request carries `X-Lambox-Proto: 1`. The daemon returns 426 with the supported range if it does not speak that major version.
 - Within a major version, only additive changes: new optional fields, new routes, new feature names. The CLI ignores unknown response fields and the daemon ignores unknown request fields except where a route says otherwise.
@@ -163,11 +163,15 @@ All paths are absolute guest paths. Single-file routes are privileged by design:
 | `GET /v1/fs/file?path=` | streams the file (following symlinks). Supports one `Range: bytes=` range: 206 with `Content-Range`, or 416 with `Content-Range: bytes */N` |
 | `PUT /v1/fs/file?path=&mode=0644&mkdirs=1&user=` | streams the body to a temp file in the target directory, `fsync`, then `rename`, then `fsync` of the directory. A failed upload never leaves a partial target or a temp file. Returns 201 `{"path":"...","size":N}`. `mode` is octal (default `0644`). `mkdirs=1` creates missing parents |
 | `PUT /v1/fs/tar?path=&mkdirs=1&user=` | extracts an uncompressed tar stream under `path`, which must be a directory. Returns 200 `{"members":N,"bytes":N}` |
+| `GET /v1/fs/manifest?path=&hash=1` | what is under the directory `path`, for `lbx sync` (`LBX-SYNC.md`). `{"exists":true,"entries":[{"path":"src/a.rs","type":"file|dir|symlink","size":N,"mode":"0644","mtime":1765700000,"sha256":"...","target":"..."}]}`, sorted by path, relative to `path`. `mtime` is whole seconds. `sha256` is present for files only when `hash=1`. A missing `path` is `{"exists":false,"entries":[]}`; a file is 400 `E_FS_INVALID`. Symlinks are listed, never followed. Sockets, devices, FIFOs and names that are not UTF-8 are left out. More than `LAMBOX_INIT_FS_MAX_MEMBERS` entries is 413 `E_FS_LIMIT` |
+| `POST /v1/fs/remove` | body `{"path":"/dir","names":["a","b/c"]}`. Removes each name beneath `path`, a directory with its contents, and returns `{"removed":N}` (names that existed). A name that is absolute, has `..`, or names nothing beneath `path` is 400 `E_FS_INVALID`. A missing name, or one that goes through a symlink, is skipped. Repeating it is harmless |
 | `GET /v1/fs/tar?path=` | streams a tar of `path`. A directory's contents are named relative to it, without `./`, sorted. A single file is named by its base name. Symlinks are stored as symlinks. Sockets, devices and FIFOs are skipped |
 
 Errors: 400 `E_FS_INVALID` (not absolute, wrong type, refused member), 403 `E_FS_DENIED`, 404 `E_FS_NOT_FOUND`, 413 `E_FS_LIMIT`, 500 `E_FS_IO`. A `GET /v1/fs/tar` that fails after the response has started (an unreadable file, a limit) aborts the body, so the client sees a broken transfer rather than a short archive that looks complete.
 
 Ownership for both uploads: created files and directories belong to `?user=`, else the daemon's default user (`LAMBOX_INIT_DEFAULT_USER`), else the daemon itself. `user=root` asks for root explicitly. A daemon that is not root refuses to give files to another user (403).
+
+Remove uses the same confinement as extraction: each name is walked one plain component at a time with `O_NOFOLLOW`, so a symlink is removed as a link and never followed. A tree deeper than 256 directories is refused. At most `LAMBOX_INIT_FS_MAX_MEMBERS` names per request.
 
 Tar extraction rules (a tar's member names come from an archive, not from the caller's intent):
 - Absolute names, `..` components, and device or FIFO members are refused. Hard links and symlinks are created only if their targets stay beneath `path`. An absolute symlink target is refused.

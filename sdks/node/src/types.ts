@@ -173,6 +173,67 @@ export const ExecState = {
 export type ExecState = (typeof ExecState)[keyof typeof ExecState];
 defineEnum("ExecState", Object.values(ExecState));
 
+/** Body of `GET /v1/fs/manifest`: what is under a directory, sorted by path. */
+export interface FsManifest {
+  entries: FsManifestEntry[];
+  /** False when the root does not exist (then `entries` is empty). */
+  exists: boolean;
+}
+export const FsManifest = defineModel<FsManifest>("FsManifest", [
+  ["entries", ["list", ["named", "FsManifestEntry"]], true, false, undefined],
+  ["exists", "bool", true, false, undefined],
+]);
+
+/** One entry of `GET /v1/fs/manifest`. A symlink is reported, never followed. */
+export interface FsManifestEntry {
+  /** Permission bits in octal, for example `0644`. */
+  mode: string;
+  /** Modification time, whole seconds since the Unix epoch. */
+  mtime: number;
+  /** Path relative to the manifest's root, with `/` separators and no leading `./`. */
+  path: string;
+  /** SHA-256 of a file's content, hex. Present only when the request asked for hashes. */
+  sha256?: string | null;
+  /** File content bytes (0 for other kinds). */
+  size: number;
+  /** Where a symlink points. */
+  target?: string | null;
+  type: FsType;
+}
+export const FsManifestEntry = defineModel<FsManifestEntry>("FsManifestEntry", [
+  ["mode", "str", true, false, undefined],
+  ["mtime", ["int", 0], true, false, undefined],
+  ["path", "str", true, false, undefined],
+  ["sha256", ["nullable", "str"], false, true, null],
+  ["size", ["int", 0], true, false, undefined],
+  ["target", ["nullable", "str"], false, true, null],
+  ["type", ["named", "FsType"], true, false, undefined],
+]);
+
+/** Body of `POST /v1/fs/remove`. */
+export interface FsRemoveRequest {
+  /**
+   * Names beneath `path`. A directory is removed with its contents. A name that does not
+   * exist is skipped.
+   */
+  names: string[];
+  /** The directory the names are relative to. */
+  path: string;
+}
+export const FsRemoveRequest = defineModel<FsRemoveRequest>("FsRemoveRequest", [
+  ["names", ["list", "str"], true, false, undefined],
+  ["path", "str", true, false, undefined],
+]);
+
+/** Body of a successful `POST /v1/fs/remove`. */
+export interface FsRemoveResult {
+  /** Names that existed and were removed. */
+  removed: number;
+}
+export const FsRemoveResult = defineModel<FsRemoveResult>("FsRemoveResult", [
+  ["removed", ["int", 0], true, false, undefined],
+]);
+
 /** Body of `GET /v1/fs/stat`. */
 export interface FsStat {
   exists: boolean;

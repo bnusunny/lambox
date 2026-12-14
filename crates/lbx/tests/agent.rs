@@ -3,6 +3,7 @@
 //! The daemon is real, but what it runs is not the agent's tools: the VM wrapper runs a script
 //! the test names in place of each command (see `fake_vm`), so no git, no agent and no
 //! network is involved. The tests see what the CLI asked for in `Vm::execs`.
+#![cfg(target_os = "linux")]
 
 mod support;
 

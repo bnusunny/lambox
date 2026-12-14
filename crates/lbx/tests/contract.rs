@@ -1,5 +1,6 @@
 //! The error contract and `--json` output of the `lbx` binary: which exit status and error
 //! object each failure gets, and what every command prints to stdout with `--json`.
+#![cfg(target_os = "linux")]
 
 mod support;
 

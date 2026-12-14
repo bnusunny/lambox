@@ -10,6 +10,7 @@ A CLI, SDKs and an in-guest daemon for [AWS Lambda MicroVMs](https://aws.amazon.
 id=$(lbx run my-image)            # start a VM and wait until it is ready
 lbx exec "$id" -- uname -a        # run a command; lbx exits with its status
 lbx cp ./src "$id:/workspace"     # copy files in or out
+lbx sync --watch ./src "$id:/workspace"   # keep a directory in sync
 lbx port-forward "$id" 5432       # 127.0.0.1:5432 here -> 5432 in the VM
 lbx ssh "$id"                     # an interactive shell
 lbx terminate "$id"

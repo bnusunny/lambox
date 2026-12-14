@@ -572,3 +572,16 @@ What follows:
 6. Timing of suspend, resume and run, measured in the driver.
 7. Transfer speed: rerun `xfer_order` with a 2048 MiB VM, with upload and download interleaved, and after an idle pause, to learn whether the sustained rate scales with memory, whether the directions share a budget, and how the burst refills. Ask the MicroVMs team whether a per-VM network limit is documented.
 8. T11: send on a held WebSocket while the VM is `SUSPENDED` (before resuming) to learn whether the cut happens at suspend or at resume, and check an exec stream the same way.
+
+## `lbx sync` against a real VM: 2026-12-14
+
+One 512 MiB arm64 VM from an image built with `lbx image ensure` on this branch's `lambox-init` (feature `fs-manifest`), account 048972532408, us-west-2. A tree of 44 entries (40 small files, a symlink, an executable, a `.gitignore`, an ignored `node_modules` and a `.git`).
+
+- First round: 42 entries, 330 bytes, 2 requests (manifest, tar), 0.08 s. `node_modules` and `.git` stayed out, the symlink and the executable bit arrived intact.
+- Same tree again: 1 request (the manifest, 6 ms in the VM), nothing sent. After editing one file: 2 requests, only that file (8 bytes).
+- `--watch --delete` through an edit, a delete and a new directory with a file: each change was one round of 2 requests and sent only the changed paths.
+- Suspend and resume: after `lbx suspend --wait` (state SUSPENDED), an edit and a delete made the next round resume the VM by itself (auto-resume on). That round took 0.55 s against 0.01 s on a running VM and made 3 requests (manifest, remove, upload); the files were right in the VM.
+- Ctrl-C printed the summary and exited 0.
+- An older daemon (`lmv-start-stream-test`, `lambox-init` 0.0.1, no `fs-manifest`): the first round sent all 41 files in 1 request with the note on stderr, `--watch` sent only a later edit (12 bytes), and `--delete` exited 2 with the rebuild hint.
+- Cleanup: both VMs terminated, the test image deleted. One 5 MB build-context zip per image build remains under `probe/lmv-images/` in the probe bucket; the agent cannot delete S3 objects.
+- A first image build with the default key prefix failed with "Access denied when fetching artifact from S3": the build role `lmv-probe-build-role` reads only under `probe/lmv-images/`.

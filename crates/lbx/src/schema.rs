@@ -357,6 +357,67 @@ pub fn outputs() -> Map<String, Value> {
         )),
     );
     put(
+        "sync",
+        many(vec![
+            line(
+                Some("watching"),
+                &[
+                    ("source", "string"),
+                    ("target", "string"),
+                    ("debounce_ms", "number, with --watch only, first"),
+                ],
+            ),
+            line(
+                Some("synced"),
+                &[
+                    ("source", "string"),
+                    ("target", "string"),
+                    ("round", "number"),
+                    ("trigger", "string: once|initial|change|retry"),
+                    ("dry_run", "boolean"),
+                    ("uploaded", "number, files sent"),
+                    ("bytes", "number, file content sent"),
+                    ("removed", "number, entries removed in the VM"),
+                    ("unchanged", "number"),
+                    (
+                        "skipped",
+                        "array of {path, reason}: left out as unsafe to sync",
+                    ),
+                    ("requests", "number, requests this round made to the VM"),
+                    ("seconds", "number"),
+                    (
+                        "upload_paths",
+                        "array of string, first 200: files, directories and links sent",
+                    ),
+                    ("remove_paths", "array of string, first 200"),
+                    ("paths_truncated", "boolean"),
+                ],
+            ),
+            line(
+                Some("error"),
+                &[
+                    ("message", "string"),
+                    ("retryable", "boolean, always true here"),
+                    (
+                        "retry_in_seconds",
+                        "number, a failed --watch round tried again after this",
+                    ),
+                ],
+            ),
+            line(
+                Some("stopped"),
+                &[
+                    ("rounds", "number"),
+                    ("uploaded", "number"),
+                    ("bytes", "number"),
+                    ("removed", "number"),
+                    ("errors", "number"),
+                    ("seconds", "number"),
+                ],
+            ),
+        ]),
+    );
+    put(
         "port-forward",
         one(line(
             Some("listening"),

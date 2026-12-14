@@ -22,7 +22,10 @@ use std::fmt;
 use std::ops::RangeInclusive;
 
 pub use control::{Info, Microvms, RunOptions, Started};
-pub use daemon::{Daemon, ExecEvent, ExecFollower, ExecStream, Offsets, Tunnel, UploadOptions};
+pub use daemon::{
+    Daemon, ExecEvent, ExecFollower, ExecStream, FEATURE_FS_MANIFEST, Offsets, Tunnel,
+    UploadOptions,
+};
 pub use error::{Error, Result};
 pub use forward::PortForward;
 pub use lambox_proto as proto;

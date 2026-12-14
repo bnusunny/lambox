@@ -13,8 +13,8 @@ use bytes::Bytes;
 use futures_util::{SinkExt, Stream, StreamExt, TryStreamExt};
 use lambox_proto::{
     ApiError, DaemonState, ExecInfo, ExecList, ExecResult, ExecSignalRequest, ExecStartRequest,
-    FsStat, FsTarResult, FsWriteResult, Health, PROTO_HEADER, PROTO_VERSION, SessionInfo,
-    SessionList, SessionSpec,
+    FsManifest, FsRemoveRequest, FsRemoveResult, FsStat, FsTarResult, FsWriteResult, Health,
+    PROTO_HEADER, PROTO_VERSION, SessionInfo, SessionList, SessionSpec,
 };
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -176,6 +176,9 @@ impl Drop for KeepaliveTask {
 
 /// The health feature of a daemon that starts and streams an exec on one socket.
 pub const FEATURE_EXEC_START_STREAM: &str = "exec-start-stream";
+
+/// The health feature of a daemon that serves `GET /v1/fs/manifest` and `POST /v1/fs/remove`.
+pub const FEATURE_FS_MANIFEST: &str = "fs-manifest";
 
 /// Options for a single-file upload.
 #[derive(Debug, Clone, Default)]
@@ -678,6 +681,29 @@ impl Daemon {
             .json()
             .await
             .map_err(|e| Error::Invalid(format!("unexpected tar upload response: {e}")))
+    }
+
+    /// What is under the directory `path`, sorted, with a SHA-256 per file when `hashes` is
+    /// set. Needs the `fs-manifest` feature ([`FEATURE_FS_MANIFEST`]).
+    pub async fn fs_manifest(&self, path: &str, hashes: bool) -> Result<FsManifest> {
+        let hash = if hashes { "&hash=1" } else { "" };
+        self.json(
+            Method::GET,
+            &format!("/v1/fs/manifest?path={}{hash}", encode(path)),
+            None,
+        )
+        .await
+    }
+
+    /// Remove `names` beneath the directory `path`; a directory goes with its contents. Names
+    /// that do not exist are skipped, so a repeat is harmless. Needs `fs-manifest`.
+    pub async fn fs_remove(&self, path: &str, names: &[String]) -> Result<FsRemoveResult> {
+        let body = serde_json::to_vec(&FsRemoveRequest {
+            path: path.into(),
+            names: names.to_vec(),
+        })
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+        self.json(Method::POST, "/v1/fs/remove", Some(body)).await
     }
 
     /// A tar of `path`: a directory's contents, or a single file under its base name.
