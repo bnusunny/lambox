@@ -16,6 +16,8 @@ pub enum ImageCommand {
     Init { dir: PathBuf },
     /// Build DIR (a Dockerfile and its build context) into an image, or a new version of it.
     Build(Box<BuildArgs>),
+    /// Like build, but reuse an ACTIVE version of NAME built from the same inputs instead of building a new one.
+    Ensure(Box<BuildArgs>),
     /// List the account's images, or with --managed the platform's base images.
     List {
         #[arg(long)]
@@ -207,7 +209,53 @@ fn changed_builds<'a>(
         .collect()
 }
 
+/// The newest ACTIVE version of `name` built with `fingerprint`, and its image. An image that
+/// is still building is waited for first: its version may be the one asked for.
+async fn find_reusable(
+    microvms: &Microvms,
+    name: &str,
+    fingerprint: &str,
+    json: bool,
+) -> Result<Option<(ImageInfo, image::VersionInfo)>> {
+    let Some(mut image) = microvms.find_image(name).await? else {
+        return Ok(None);
+    };
+    // An image being deleted has nothing to reuse; the build then says it is being deleted.
+    if image.state == "DELETING" {
+        return Ok(None);
+    }
+    if !image::settled(&image.state) {
+        step(
+            json,
+            serde_json::json!({"event": "waiting", "image": image.arn, "state": image.state}),
+            format!("{name} is {}; waiting for it to settle", image.state),
+        );
+        image = microvms
+            .wait_image(
+                &image.arn,
+                Duration::from_secs(5),
+                Duration::from_secs(45 * 60),
+                |_, _| {},
+            )
+            .await?;
+    }
+    let versions = microvms.list_image_versions(&image.arn).await?;
+    let found = image::reusable_version(&versions, fingerprint).cloned();
+    Ok(found.map(|v| (image, v)))
+}
+
 pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32> {
+    run_build(microvms, a, json, false).await
+}
+
+/// `build`, or with `ensure` `lbx image ensure`: the version is stamped with the build's
+/// fingerprint, and an ACTIVE version with the same fingerprint is used instead of building.
+pub async fn run_build(microvms: &Microvms, a: BuildArgs, json: bool, ensure: bool) -> Result<i32> {
+    if ensure && a.no_wait {
+        return Err(Error::Usage(
+            "--no-wait does not apply to `image ensure`: it prints the version it ends with".into(),
+        ));
+    }
     if !valid_name(&a.name) {
         return Err(Error::Invalid(format!(
             "image name {:?}: 1 to 64 of A-Z, a-z, 0-9, '-' or '_', starting with a letter or digit",
@@ -268,14 +316,6 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
 
     let key = context_key(&a.prefix, &a.name, &pkg.sha256);
     let uri = format!("s3://{}/{key}", a.bucket);
-    let uploaded = microvms.upload_context(&a.bucket, &key, pkg.zip).await?;
-    step(
-        json,
-        serde_json::json!({"event": "uploaded", "uri": uri, "new": uploaded}),
-        format!("{} {uri}", if uploaded { "uploaded" } else { "already in" }),
-    );
-
-    // 4: create, or a new version.
     let mut spec = ImageSpec::lambox(&a.name, &uri, &a.build_role, microvms.region());
     if let Some(base) = &a.base_image {
         spec.base_image_arn = base.clone();
@@ -290,6 +330,34 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
     spec.tags = tags;
     spec.kms_key = a.kms_key.clone();
 
+    let fingerprint = ensure.then(|| spec.fingerprint(&pkg.sha256));
+    if let Some(fp) = &fingerprint {
+        spec.description = Some(spec.description_with(fp));
+        if let Some((found, v)) = find_reusable(microvms, &a.name, fp, json).await? {
+            step(
+                json,
+                serde_json::json!({"event": "reused", "image": found.arn, "state": found.state, "version": v.version, "fingerprint": fp}),
+                format!(
+                    "reusing {} version {}: built from the same inputs; start it with `lbx run {} --image-version {}`",
+                    a.name, v.version, a.name, v.version
+                ),
+            );
+            if !json {
+                println!("{} {}", found.arn, v.version);
+            }
+            return Ok(0);
+        }
+    }
+
+    // 3b: upload the context.
+    let uploaded = microvms.upload_context(&a.bucket, &key, pkg.zip).await?;
+    step(
+        json,
+        serde_json::json!({"event": "uploaded", "uri": uri, "new": uploaded}),
+        format!("{} {uri}", if uploaded { "uploaded" } else { "already in" }),
+    );
+
+    // 4: create, or a new version.
     let started_at = SystemTime::now();
     let t0 = Instant::now();
     let started = microvms.build_image(&spec).await?;
@@ -361,7 +429,7 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
     let secs = t0.elapsed().as_secs_f64();
     step(
         json,
-        serde_json::json!({"event": "built", "image": done.arn, "state": done.state, "version": version, "seconds": secs}),
+        serde_json::json!({"event": "built", "image": done.arn, "state": done.state, "version": version, "seconds": secs, "fingerprint": fingerprint}),
         format!(
             "built {} version {} in {secs:.0} s; start it with `lbx run {}`",
             a.name,
@@ -370,7 +438,10 @@ pub async fn build(microvms: &Microvms, a: BuildArgs, json: bool) -> Result<i32>
         ),
     );
     if !json {
-        println!("{}", done.arn);
+        match (ensure, &version) {
+            (true, Some(v)) => println!("{} {v}", done.arn),
+            _ => println!("{}", done.arn),
+        }
     }
     Ok(0)
 }
@@ -407,6 +478,7 @@ pub async fn dispatch(microvms: &Microvms, cmd: ImageCommand, json: bool) -> Res
     match cmd {
         ImageCommand::Init { dir } => write_starter(&dir, json)?,
         ImageCommand::Build(a) => return build(microvms, *a, json).await,
+        ImageCommand::Ensure(a) => return run_build(microvms, *a, json, true).await,
         ImageCommand::List { managed: true } => {
             for arn in microvms.list_managed_images().await? {
                 if json {

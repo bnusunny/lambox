@@ -59,6 +59,72 @@ impl ImageSpec {
     }
 }
 
+/// Marks the build fingerprint in a version's description (see [`ImageSpec::fingerprint`]).
+const FINGERPRINT_MARK: &str = "lbx-fp:";
+
+/// Hex digits of the fingerprint kept: 128 bits.
+const FINGERPRINT_LEN: usize = 32;
+
+impl ImageSpec {
+    /// A digest of everything that makes one image build differ from another: the build
+    /// context's digest (`code_sha256`, [`package::Package::sha256`]), the base image and its
+    /// version, the architecture, memory, privilege, environment, egress connectors and KMS key.
+    /// Not the name, the build role, the description, tags or the context's S3 location, which
+    /// do not change the image. The leading `v1` changes whenever [`lambox_hooks`] does, so
+    /// versions built with other hooks are not reused.
+    pub fn fingerprint(&self, code_sha256: &str) -> String {
+        let mut text = format!(
+            "lbx-image v1\ncode={code_sha256}\nbase={:?}\nbaseVersion={:?}\narch={}\nmemory={}\nprivileged={}\nkms={:?}\n",
+            self.base_image_arn,
+            self.base_image_version,
+            self.arch.machine_name(),
+            self.memory_mib,
+            self.privileged,
+            self.kms_key,
+        );
+        for (k, v) in &self.environment {
+            text.push_str(&format!("env {k:?}={v:?}\n"));
+        }
+        let mut egress = self.egress_connectors.clone();
+        egress.sort();
+        for c in egress {
+            text.push_str(&format!("egress {c:?}\n"));
+        }
+        let mut digest = crate::package::sha256_hex(text.as_bytes());
+        digest.truncate(FINGERPRINT_LEN);
+        digest
+    }
+
+    /// The description to build with: the spec's own, then the fingerprint marker.
+    pub fn description_with(&self, fingerprint: &str) -> String {
+        match self.description.as_deref().map(str::trim) {
+            Some(d) if !d.is_empty() => format!("{d} {FINGERPRINT_MARK}{fingerprint}"),
+            _ => format!("{FINGERPRINT_MARK}{fingerprint}"),
+        }
+    }
+}
+
+/// The fingerprint a version's description ends with, if it does.
+pub fn description_fingerprint(description: &str) -> Option<&str> {
+    description
+        .split_whitespace()
+        .next_back()?
+        .strip_prefix(FINGERPRINT_MARK)
+        .filter(|f| f.len() == FINGERPRINT_LEN && f.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The newest version that a VM can start from and was built with `fingerprint`.
+pub fn reusable_version<'a>(
+    versions: &'a [VersionInfo],
+    fingerprint: &str,
+) -> Option<&'a VersionInfo> {
+    versions.iter().rev().find(|v| {
+        v.state == "SUCCESSFUL"
+            && v.status == "ACTIVE"
+            && v.description.as_deref().and_then(description_fingerprint) == Some(fingerprint)
+    })
+}
+
 /// The platform's name for `arch` in a CPU configuration.
 fn architecture(arch: Arch) -> Architecture {
     match arch {
@@ -117,6 +183,7 @@ pub struct VersionInfo {
     pub status: String,
     pub created_at: String,
     pub reason: Option<String>,
+    pub description: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,6 +489,7 @@ impl Microvms {
                 status: v.status.as_str().into(),
                 created_at: time(&v.created_at),
                 reason: v.state_reason,
+                description: v.description,
             }));
             next = page.next_token;
             if next.is_none() {
@@ -691,6 +759,7 @@ mod tests {
             status: "ACTIVE".into(),
             created_at: "t".into(),
             reason: None,
+            description: None,
         }
     }
 
@@ -745,6 +814,112 @@ mod tests {
             e.contains("has no version \"4\"; it has 1.0, 2.0, 3.0"),
             "{e}"
         );
+    }
+
+    fn spec() -> ImageSpec {
+        ImageSpec::lambox("demo", "s3://b/k.zip", "arn:role", "us-west-2")
+    }
+
+    #[test]
+    fn the_fingerprint_follows_every_build_input_and_nothing_else() {
+        let base = spec().fingerprint("aa");
+        assert_eq!(base.len(), 32);
+        assert_eq!(base, spec().fingerprint("aa"), "stable");
+        type Change = Box<dyn Fn(&mut ImageSpec)>;
+        let changed: [(&str, Change); 8] = [
+            ("base", Box::new(|s| s.base_image_arn = "arn:other".into())),
+            (
+                "base version",
+                Box::new(|s| s.base_image_version = Some("2".into())),
+            ),
+            ("arch", Box::new(|s| s.arch = Arch::X86_64)),
+            ("memory", Box::new(|s| s.memory_mib = 1024)),
+            ("privileged", Box::new(|s| s.privileged = true)),
+            (
+                "env",
+                Box::new(|s| {
+                    s.environment.insert("A".into(), "1".into());
+                }),
+            ),
+            (
+                "egress",
+                Box::new(|s| s.egress_connectors = vec!["arn:nc".into()]),
+            ),
+            ("kms", Box::new(|s| s.kms_key = Some("arn:kms".into()))),
+        ];
+        for (what, change) in changed {
+            let mut s = spec();
+            change(&mut s);
+            assert_ne!(s.fingerprint("aa"), base, "{what}");
+        }
+        assert_ne!(spec().fingerprint("bb"), base, "context");
+        let mut same = spec();
+        same.name = "other".into();
+        same.code_uri = "s3://elsewhere/k.zip".into();
+        same.build_role_arn = "arn:other-role".into();
+        same.description = Some("words".into());
+        same.tags.insert("t".into(), "v".into());
+        assert_eq!(same.fingerprint("aa"), base);
+        // Connector order is not a difference; a value moving between fields is.
+        let mut a = spec();
+        a.egress_connectors = vec!["x".into(), "y".into()];
+        let mut b = spec();
+        b.egress_connectors = vec!["y".into(), "x".into()];
+        assert_eq!(a.fingerprint("aa"), b.fingerprint("aa"));
+        a.environment.insert("k".into(), "v".into());
+        let mut c = spec();
+        c.egress_connectors = vec!["x".into(), "y".into()];
+        c.environment.insert("kv".into(), String::new());
+        assert_ne!(a.fingerprint("aa"), c.fingerprint("aa"));
+    }
+
+    #[test]
+    fn the_description_carries_the_fingerprint_after_the_users_words() {
+        let fp = spec().fingerprint("aa");
+        let mut s = spec();
+        assert_eq!(s.description_with(&fp), format!("lbx-fp:{fp}"));
+        s.description = Some(" my image ".into());
+        let d = s.description_with(&fp);
+        assert_eq!(d, format!("my image lbx-fp:{fp}"));
+        assert_eq!(description_fingerprint(&d), Some(fp.as_str()));
+        for bad in [
+            "",
+            "my image",
+            "lbx-fp:short",
+            &format!("lbx-fp:{fp} trailing"),
+            &format!("lbx-fp:{}", "g".repeat(32)),
+        ] {
+            assert_eq!(description_fingerprint(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_an_active_successful_version_with_the_fingerprint_is_reused() {
+        let fp = "0123456789abcdef0123456789abcdef";
+        let with = |v: &str, state: &str, status: &str, fp: &str| VersionInfo {
+            state: state.into(),
+            status: status.into(),
+            description: Some(format!("lbx-fp:{fp}")),
+            ..version(v)
+        };
+        let other = "f".repeat(32);
+        let vs = [
+            with("1.0", "SUCCESSFUL", "ACTIVE", fp),
+            with("2.0", "SUCCESSFUL", "ACTIVE", fp),
+            with("3.0", "FAILED", "INACTIVE", fp),
+            with("3.1", "FAILED", "ACTIVE", fp),
+            with("4.0", "SUCCESSFUL", "INACTIVE", fp),
+            with("5.0", "SUCCESSFUL", "ACTIVE", &other),
+            version("6.0"),
+        ];
+        assert_eq!(
+            reusable_version(&vs, fp).unwrap().version,
+            "2.0",
+            "newest match"
+        );
+        assert!(reusable_version(&vs[2..5], fp).is_none(), "failed, retired");
+        assert!(reusable_version(&vs, &"e".repeat(32)).is_none());
+        assert!(reusable_version(&[], fp).is_none());
     }
 
     #[test]

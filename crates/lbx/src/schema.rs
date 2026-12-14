@@ -202,6 +202,70 @@ fn image_event(event: &str) -> Value {
     line(Some(event), &[("image", "string"), ("version", "string")])
 }
 
+fn image_build_lines(ensure: bool) -> Vec<Value> {
+    let mut lines = vec![
+        line(
+            Some("packaged"),
+            &[
+                ("files", "number"),
+                ("bytes", "number"),
+                ("zipBytes", "number"),
+                ("sha256", "string"),
+            ],
+        ),
+        line(Some("uploaded"), &[("uri", "string"), ("new", "boolean")]),
+        line(
+            Some("requested"),
+            &[
+                ("image", "string"),
+                ("created", "boolean"),
+                ("state", "string"),
+            ],
+        ),
+        line(
+            Some("state"),
+            &[
+                ("state", "string"),
+                ("builds", "{version,chipset,state,reason}[]"),
+            ],
+        ),
+        line(
+            Some("built"),
+            &[
+                ("image", "string"),
+                ("state", "string"),
+                ("version", "string|null"),
+                ("seconds", "number"),
+                ("fingerprint", "string|null, set by image ensure"),
+            ],
+        ),
+        line(
+            Some("failed"),
+            &[
+                ("image", "string"),
+                ("state", "string"),
+                ("version", "string|null"),
+            ],
+        ),
+    ];
+    if ensure {
+        lines.insert(
+            1,
+            line(Some("waiting"), &[("image", "string"), ("state", "string")]),
+        );
+        lines.push(line(
+            Some("reused"),
+            &[
+                ("image", "string"),
+                ("state", "string"),
+                ("version", "string"),
+                ("fingerprint", "string"),
+            ],
+        ));
+    }
+    lines
+}
+
 /// What each command prints on stdout with `--json`, by command path. The text mode of a
 /// command is not described: it is for people.
 #[allow(clippy::too_many_lines)] // one table, read top to bottom
@@ -345,53 +409,8 @@ pub fn outputs() -> Map<String, Value> {
             ],
         )]),
     );
-    put(
-        "image build",
-        many(vec![
-            line(
-                Some("packaged"),
-                &[
-                    ("files", "number"),
-                    ("bytes", "number"),
-                    ("zipBytes", "number"),
-                    ("sha256", "string"),
-                ],
-            ),
-            line(Some("uploaded"), &[("uri", "string"), ("new", "boolean")]),
-            line(
-                Some("requested"),
-                &[
-                    ("image", "string"),
-                    ("created", "boolean"),
-                    ("state", "string"),
-                ],
-            ),
-            line(
-                Some("state"),
-                &[
-                    ("state", "string"),
-                    ("builds", "{version,chipset,state,reason}[]"),
-                ],
-            ),
-            line(
-                Some("built"),
-                &[
-                    ("image", "string"),
-                    ("state", "string"),
-                    ("version", "string|null"),
-                    ("seconds", "number"),
-                ],
-            ),
-            line(
-                Some("failed"),
-                &[
-                    ("image", "string"),
-                    ("state", "string"),
-                    ("version", "string|null"),
-                ],
-            ),
-        ]),
-    );
+    put("image build", many(image_build_lines(false)));
+    put("image ensure", many(image_build_lines(true)));
     put(
         "image list",
         one(line(

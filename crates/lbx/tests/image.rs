@@ -27,6 +27,9 @@ struct World {
     /// VMs running from the image, as `ListMicrovms` shows them.
     vms: Vec<(&'static str, &'static str, &'static str)>,
     log_lines: Vec<&'static str>,
+    /// The state the first `first_lists` calls of `ListMicrovmImages` show the image in.
+    first_listed: &'static str,
+    first_lists: usize,
 }
 
 impl Default for World {
@@ -36,6 +39,8 @@ impl Default for World {
             settles: "CREATED",
             vms: Vec::new(),
             log_lines: vec!["step 1", "step 2"],
+            first_listed: "CREATED",
+            first_lists: 1,
         }
     }
 }
@@ -44,6 +49,9 @@ fn service(w: World) -> Stub {
     let reads = Arc::new(AtomicUsize::new(0));
     let uploaded = Arc::new(Mutex::new(false));
     let exists = Arc::new(Mutex::new(w.exists));
+    // The description of the last build request, which version 1.0 then carries.
+    let listed = Arc::new(AtomicUsize::new(0));
+    let stamped = Arc::new(Mutex::new(Value::Null));
     Stub::start(move |req| {
         // S3 and CloudWatch Logs come first: they are not under the API's version prefix.
         if req.target() == Some("FilterLogEvents") {
@@ -66,16 +74,22 @@ fn service(w: World) -> Stub {
         match (req.method.as_str(), req.path.as_str()) {
             ("GET", p) if p == imgs => {
                 if *exists.lock().unwrap() {
-                    Resp::ok(json!({"items": [image("demo", "CREATED")]}))
+                    let first = listed.fetch_add(1, Ordering::SeqCst) < w.first_lists;
+                    let state = if first { w.first_listed } else { "CREATED" };
+                    Resp::ok(json!({"items": [image("demo", state)]}))
                 } else {
                     Resp::ok(json!({"items": []}))
                 }
             }
             ("POST", p) if p == imgs => {
+                *stamped.lock().unwrap() = req.json()["description"].clone();
                 *exists.lock().unwrap() = true;
                 Resp::json(201, image("demo", "CREATING"))
             }
-            ("PUT", p) if p == one => Resp::ok(image("demo", "UPDATING")),
+            ("PUT", p) if p == one => {
+                *stamped.lock().unwrap() = req.json()["description"].clone();
+                Resp::ok(image("demo", "UPDATING"))
+            }
             ("GET", p) if p == one => {
                 let n = reads.fetch_add(1, Ordering::SeqCst);
                 let mut i = image("demo", if n == 0 { "CREATING" } else { w.settles });
@@ -84,10 +98,14 @@ fn service(w: World) -> Stub {
                 }
                 Resp::ok(i)
             }
-            ("GET", p) if p == vp => Resp::ok(json!({"items": [
-                version("1.0", "SUCCESSFUL", "ACTIVE", None),
-                version("2.0", "FAILED", "INACTIVE", Some("bad Dockerfile")),
-            ]})),
+            ("GET", p) if p == vp => {
+                let mut v1 = version("1.0", "SUCCESSFUL", "ACTIVE", None);
+                v1["description"] = stamped.lock().unwrap().clone();
+                Resp::ok(json!({"items": [
+                    v1,
+                    version("2.0", "FAILED", "INACTIVE", Some("bad Dockerfile")),
+                ]}))
+            }
             ("GET", p) if p == format!("{vp}/2.0/builds") => {
                 Resp::ok(json!({"items": [build("2.0", "FAILED", Some("exit 1")),
                                           build("2.0", "SUCCEEDED", None)]}))
@@ -783,4 +801,162 @@ async fn the_remaining_image_commands_print_json_events() {
         .await;
     assert_eq!(out.code, 6, "{}", out.stderr);
     assert_eq!(out.stdout, "");
+}
+
+fn requests_of(cp: &Stub, method: &str) -> usize {
+    cp.requests()
+        .iter()
+        .filter(|r| r.method == method && !r.path.starts_with("/bucket/"))
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_builds_once_then_reuses_the_version_until_an_input_changes() {
+    let cp = service(World::default());
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let args = |extra: &[&'static str]| {
+        let mut a = vec!["--json", "image", "ensure"];
+        a.extend(&build_args(&dir, &init)[2..]);
+        a.extend(extra);
+        a.into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    let run = |a: Vec<String>| {
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        let cmd = lbx(&cp, &a);
+        async move { cmd.run().await }
+    };
+
+    // Nothing carries the fingerprint yet: a new version is built and stamped.
+    let first = run(args(&["--description", "mine"])).await;
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    assert_eq!(requests_of(&cp, "PUT"), 1);
+    let events = first.json_lines();
+    let built = events.last().unwrap();
+    assert_eq!(built["event"], "built");
+    let fp = built["fingerprint"].as_str().unwrap().to_string();
+    let put = cp
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "PUT" && !r.path.starts_with("/bucket/"))
+        .unwrap()
+        .json();
+    assert_eq!(put["description"], format!("mine lbx-fp:{fp}"));
+
+    // The same inputs: the version is reused. No upload, no build request.
+    let before = cp.requests().len();
+    let second = run(args(&["--description", "different words"])).await;
+    assert_eq!(second.code, 0, "{}", second.stderr);
+    let events = second.json_lines();
+    let reused = events.last().unwrap();
+    assert_eq!(reused["event"], "reused");
+    assert_eq!(reused["version"], "1.0");
+    assert_eq!(reused["fingerprint"], fp.as_str());
+    assert_eq!(reused["image"], image_arn("demo"));
+    assert!(events.iter().all(|e| e["event"] != "uploaded"));
+    let new: Vec<_> = cp.requests().into_iter().skip(before).collect();
+    assert!(
+        new.iter()
+            .all(|r| r.method == "GET" && !r.path.starts_with("/bucket/")),
+        "only reads: {:?}",
+        new.iter().map(|r| (&r.method, &r.path)).collect::<Vec<_>>()
+    );
+
+    // Each build input that differs builds again.
+    for extra in [
+        &["--memory", "1024"][..],
+        &["--arch", "x86_64"],
+        &["--privileged"],
+    ] {
+        let puts = requests_of(&cp, "PUT");
+        let mut a = args(extra);
+        if extra[0] == "--arch" {
+            // An x86_64 image needs an x86_64 lambox-init.
+            let (_, init64) = context_for("FROM base\n", 62);
+            let i = a.iter().position(|x| x == &init).unwrap();
+            a[i] = init64;
+        }
+        let out = run(a).await;
+        assert_eq!(out.code, 0, "{extra:?}: {}", out.stderr);
+        assert_eq!(requests_of(&cp, "PUT"), puts + 1, "{extra:?} builds");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_in_text_mode_prints_the_image_and_says_which_version() {
+    let cp = service(World::default());
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = build_args(&dir, &init);
+    args[1] = "ensure";
+    let built = lbx(&cp, &args).run().await;
+    assert_eq!(built.code, 0, "{}", built.stderr);
+    assert_eq!(built.stdout.trim(), format!("{} 1.0", image_arn("demo")));
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(out.stdout.trim(), format!("{} 1.0", image_arn("demo")));
+    assert!(
+        out.stderr.contains("reusing demo version 1.0"),
+        "{}",
+        out.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_refuses_no_wait_before_calling_aws() {
+    let cp = service(World::default());
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = build_args(&dir, &init);
+    args[1] = "ensure";
+    args.push("--no-wait");
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 2, "{}", out.stderr);
+    assert!(out.stderr.contains("--no-wait"), "{}", out.stderr);
+    assert!(cp.requests().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_waits_for_an_image_that_is_still_building_before_it_decides() {
+    let cp = service(World {
+        first_listed: "UPDATING",
+        ..World::default()
+    });
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = vec!["--json", "image", "ensure"];
+    args.extend(&build_args(&dir, &init)[2..]);
+    let out = lbx(&cp, &args).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let events: Vec<String> = out
+        .json_lines()
+        .iter()
+        .map(|v| v["event"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        events[..3],
+        ["packaged", "waiting", "uploaded"],
+        "{events:?}"
+    );
+    assert_eq!(requests_of(&cp, "PUT"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ensure_reuses_nothing_from_an_image_being_deleted() {
+    let cp = service(World {
+        first_listed: "DELETING",
+        first_lists: 2,
+        ..World::default()
+    });
+    let (dir, init) = context("FROM base\nCOPY lambox-init /x\n");
+    let dir = dir.display().to_string();
+    let mut args = build_args(&dir, &init);
+    args[1] = "ensure";
+    let out = lbx(&cp, &args).run().await;
+    assert_ne!(out.code, 0, "{}", out.stderr);
+    assert!(out.stderr.contains("is being deleted"), "{}", out.stderr);
+    assert!(
+        !cp.requests().iter().any(|r| r.path.ends_with("/versions")),
+        "no versions read"
+    );
 }
