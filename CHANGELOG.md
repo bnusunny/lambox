@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--json` on every command: `exec`, `cp`, `suspend`, `resume`, `terminate`, `port-forward`, `ssh --config`, `ssh --revoke`, and `image init`, `retire`, `restore`, `delete` and `logs`. Existing shapes did not change.
 - `lbx --help` lists the exit codes, and the book has a page on them and on the error object.
 - A failure without `--json` prints a `lbx: hint: ...` line when `lbx` knows what to do next.
+- `lbx schema` prints every command, argument, flag, default, environment variable, exit code and `--json` output shape as one JSON document. It is read from the command line definitions, and CI fails when the checked-in `lbx-schema.json` differs.
+- Instructions for coding agents to copy into an `AGENTS.md` or `CLAUDE.md` (`agent/lbx-agent-instructions.txt`), and `llms.txt` and `llms-full.txt` on the docs site, all generated and checked in CI. See [For coding agents](docs/book/src/guides/agent-files.md).
 - `lbx image build --arch x86_64` builds an x86_64 image (default `arm64`). The `lambox-init` check is per architecture and names both when they differ. The Rust SDK's `ImageSpec` has an `arch` field.
 
 ### Fixed

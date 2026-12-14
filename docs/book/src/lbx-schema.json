@@ -1,0 +1,1993 @@
+{
+  "commands": [
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Image name or ARN, or in plugin mode the template's logical ID. Optional when the template has exactly one MicroVM image",
+          "kind": "positional",
+          "long": null,
+          "name": "image",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "IMAGE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The app's own run-hook payload, delivered to its /run hook",
+          "kind": "flag",
+          "long": "--payload",
+          "name": "payload",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PAYLOAD"
+        },
+        {
+          "choices": [],
+          "default": "900",
+          "env": null,
+          "help": "Seconds without outside traffic before the VM suspends",
+          "kind": "flag",
+          "long": "--idle-timeout",
+          "name": "idle_timeout",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "IDLE_TIMEOUT"
+        },
+        {
+          "choices": [],
+          "default": "300",
+          "env": null,
+          "help": "Seconds a suspended VM is kept before it ends",
+          "kind": "flag",
+          "long": "--suspended-for",
+          "name": "suspended_for",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "SUSPENDED_FOR"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Do not resume a suspended VM when a request arrives",
+          "kind": "flag",
+          "long": "--no-auto-resume",
+          "name": "no_auto_resume",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "3600",
+          "env": null,
+          "help": "Most seconds the VM may live",
+          "kind": "flag",
+          "long": "--max-duration",
+          "name": "max_duration",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "MAX_DURATION"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "A network connector ARN for outbound traffic. Repeatable. In plugin mode, defaults to the connectors the template's image declares",
+          "kind": "flag",
+          "long": "--egress-connector",
+          "name": "egress_connector",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ARN"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": "LAMBOX_EXECUTION_ROLE",
+          "help": "The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it",
+          "kind": "flag",
+          "long": "--execution-role",
+          "name": "execution_role",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ARN"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Return once the platform accepts the VM, without waiting for the daemon",
+          "kind": "flag",
+          "long": "--no-wait",
+          "name": "no_wait",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The image version to start. Default: the image's latest active version",
+          "kind": "flag",
+          "long": "--image-version",
+          "name": "image_version",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "VERSION"
+        }
+      ],
+      "commands": [],
+      "name": "run",
+      "output": {
+        "lines": [
+          {
+            "event": "ready",
+            "fields": {
+              "endpoint": "string",
+              "image": "string",
+              "logicalId": "string|null",
+              "microvmId": "string"
+            }
+          },
+          {
+            "event": "started",
+            "fields": {
+              "endpoint": "string, absent when stopped while waiting",
+              "image": "string, absent when stopped while waiting",
+              "logicalId": "string|null, absent when stopped while waiting",
+              "microvmId": "string"
+            }
+          }
+        ]
+      },
+      "path": "run",
+      "summary": "Start a MicroVM from an image and wait until its daemon is ready. Prints the id"
+    },
+    {
+      "arguments": [],
+      "commands": [],
+      "name": "list",
+      "output": {
+        "lines": [
+          {
+            "event": null,
+            "fields": {
+              "endpoint": "string",
+              "executionRoleArn": "string|null",
+              "imageArn": "string",
+              "imageVersion": "string",
+              "microvmId": "string",
+              "startedAt": "string",
+              "state": "string",
+              "stateReason": "string|null"
+            }
+          }
+        ]
+      },
+      "path": "list",
+      "summary": "List MicroVMs in the region"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        }
+      ],
+      "commands": [],
+      "name": "get",
+      "output": {
+        "lines": [
+          {
+            "event": null,
+            "fields": {
+              "endpoint": "string",
+              "executionRoleArn": "string|null",
+              "imageArn": "string",
+              "imageVersion": "string",
+              "microvmId": "string",
+              "startedAt": "string",
+              "state": "string",
+              "stateReason": "string|null"
+            }
+          }
+        ]
+      },
+      "path": "get",
+      "summary": "Show one MicroVM"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        }
+      ],
+      "commands": [],
+      "name": "health",
+      "output": {
+        "lines": [
+          {
+            "event": null,
+            "fields": {
+              "app_exited": "number, only when the app has ended and the daemon keeps running",
+              "daemon": "string",
+              "features": "string[]",
+              "proto": "number",
+              "resumed": "boolean",
+              "state": "string: waiting|ready"
+            }
+          }
+        ]
+      },
+      "path": "health",
+      "summary": "Report the daemon's health and protocol version"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": null,
+          "kind": "flag",
+          "long": "--wait",
+          "name": "wait",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        }
+      ],
+      "commands": [],
+      "name": "suspend",
+      "output": {
+        "lines": [
+          {
+            "event": "suspend",
+            "fields": {
+              "microvmId": "string",
+              "state": "string|null, the state --wait ended in",
+              "waited": "boolean"
+            }
+          }
+        ]
+      },
+      "path": "suspend",
+      "summary": "Suspend a MicroVM"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": null,
+          "kind": "flag",
+          "long": "--wait",
+          "name": "wait",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        }
+      ],
+      "commands": [],
+      "name": "resume",
+      "output": {
+        "lines": [
+          {
+            "event": "resume",
+            "fields": {
+              "microvmId": "string",
+              "state": "string|null, the state --wait ended in",
+              "waited": "boolean"
+            }
+          }
+        ]
+      },
+      "path": "resume",
+      "summary": "Resume a suspended MicroVM"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        }
+      ],
+      "commands": [],
+      "name": "terminate",
+      "output": {
+        "lines": [
+          {
+            "event": "terminate",
+            "fields": {
+              "microvmId": "string",
+              "state": "string|null, the state --wait ended in",
+              "waited": "boolean"
+            }
+          }
+        ]
+      },
+      "path": "terminate",
+      "summary": "Terminate a MicroVM"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Forward this terminal's stdin to the command",
+          "kind": "flag",
+          "long": "--interactive",
+          "name": "interactive",
+          "repeatable": false,
+          "required": false,
+          "short": "-i",
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "flag",
+          "long": "--cwd",
+          "name": "cwd",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "CWD"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "KEY=VALUE, added to an otherwise empty environment. Repeatable",
+          "kind": "flag",
+          "long": "--env",
+          "name": "env",
+          "repeatable": true,
+          "required": false,
+          "short": "-e",
+          "takesValue": true,
+          "valueName": "KEY=VALUE"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Start from the image's environment instead of an empty one",
+          "kind": "flag",
+          "long": "--inherit-env",
+          "name": "inherit_env",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "flag",
+          "long": "--user",
+          "name": "user",
+          "repeatable": false,
+          "required": false,
+          "short": "-u",
+          "takesValue": true,
+          "valueName": "USER"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Seconds before the daemon stops the command",
+          "kind": "flag",
+          "long": "--timeout",
+          "name": "timeout",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "TIMEOUT"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The program and its arguments",
+          "kind": "positional",
+          "long": null,
+          "name": "command",
+          "repeatable": true,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "COMMAND"
+        }
+      ],
+      "commands": [],
+      "name": "exec",
+      "output": {
+        "lines": [
+          {
+            "event": "stdout",
+            "fields": {
+              "data": "string",
+              "lossy": "boolean, only when bytes were not UTF-8"
+            }
+          },
+          {
+            "event": "stderr",
+            "fields": {
+              "data": "string",
+              "lossy": "boolean, only when bytes were not UTF-8"
+            }
+          },
+          {
+            "event": "gap",
+            "fields": {
+              "bytes": "number",
+              "from": "number",
+              "stream": "string",
+              "to": "number"
+            }
+          },
+          {
+            "event": "exit",
+            "fields": {
+              "code": "number|null, the command's exit status",
+              "event": "string, \"exit\"",
+              "exitCode": "number, the status lbx exits with",
+              "kind": "string: exited|signaled|timeout|killed",
+              "signal": "string|null",
+              "stderrBytes": "number",
+              "stdoutBytes": "number",
+              "truncated": "boolean"
+            }
+          }
+        ]
+      },
+      "path": "exec",
+      "summary": "Run a command in a MicroVM. Exits with the command's status"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "source",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "SOURCE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "destination",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "DESTINATION"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Create missing parent directories of a file's destination in the VM",
+          "kind": "flag",
+          "long": "--parents",
+          "name": "parents",
+          "repeatable": false,
+          "required": false,
+          "short": "-p",
+          "takesValue": false,
+          "valueName": null
+        }
+      ],
+      "commands": [],
+      "name": "cp",
+      "output": {
+        "lines": [
+          {
+            "event": "copied",
+            "fields": {
+              "bytes": "number",
+              "direction": "string: upload|download",
+              "members": "number|null, archive members of a directory upload",
+              "seconds": "number",
+              "source": "string",
+              "target": "string"
+            }
+          }
+        ]
+      },
+      "path": "cp",
+      "summary": "Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "`[LOCAL:]REMOTE`, for example `5432` or `15432:5432`. LOCAL 0 picks a free port",
+          "kind": "positional",
+          "long": null,
+          "name": "ports",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PORTS"
+        }
+      ],
+      "commands": [],
+      "name": "port-forward",
+      "output": {
+        "lines": [
+          {
+            "event": "listening",
+            "fields": {
+              "local": "string, host:port",
+              "microvmId": "string",
+              "port": "number, the local port chosen",
+              "remote": "number"
+            }
+          }
+        ]
+      },
+      "path": "port-forward",
+      "summary": "Forward a port on this machine's loopback to a port inside the MicroVM"
+    },
+    {
+      "arguments": [],
+      "commands": [
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "Image name or ARN: one with lambox-init and git, created with `additionalOsCapabilities: [\"ALL\"]` so the daemon can fence a session. An agent the image lacks is installed first (npm, or Kiro's installer)",
+              "kind": "positional",
+              "long": null,
+              "name": "image",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "IMAGE"
+            },
+            {
+              "choices": [
+                "claude",
+                "codex",
+                "kiro"
+              ],
+              "default": "claude",
+              "env": null,
+              "help": "The coding agent",
+              "kind": "flag",
+              "long": "--agent",
+              "name": "agent",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "AGENT"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The task: the prompt the agent gets",
+              "kind": "flag",
+              "long": "--task",
+              "name": "task",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "TASK"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "Read the task from a file",
+              "kind": "flag",
+              "long": "--task-file",
+              "name": "task_file",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "FILE"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "Run many tasks, each in its own VM: a JSON array of tasks (a string, or an object with `task` and optional `name`, `branch`, `agent`, `model`), or a text file with one task per line (`#` lines skipped). The other options apply to every task",
+              "kind": "flag",
+              "long": "--tasks",
+              "name": "tasks",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "FILE"
+            },
+            {
+              "choices": [],
+              "default": "3",
+              "env": null,
+              "help": "With --tasks, how many run at once (1 to 16)",
+              "kind": "flag",
+              "long": "--parallel",
+              "name": "parallel",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "PARALLEL"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "A GitHub repository to clone into the agent's workspace: OWNER/NAME",
+              "kind": "flag",
+              "long": "--repo",
+              "name": "repo",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "OWNER/NAME"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_GIT_VENDOR",
+              "help": "The token vendor for github.com: a Lambda function name or ARN. Needed with --repo",
+              "kind": "flag",
+              "long": "--git-vendor",
+              "name": "git_vendor",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "FUNCTION"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The branch the agent works on, created from the default branch. Default `lbx/agent-<VM id prefix>`",
+              "kind": "flag",
+              "long": "--branch",
+              "name": "branch",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "BRANCH"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Commit the agent's changes and push the branch. The session's token then gets `contents: write`; otherwise read only, and the changes are saved as a patch",
+              "kind": "flag",
+              "long": "--push",
+              "name": "push",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Push the branch and open a pull request against the repository's default branch, with the task and the agent's summary as its description. The session's token gets `pull_requests: write` too, so the GitHub App behind --git-vendor needs that permission; the pull request is opened by the App",
+              "kind": "flag",
+              "long": "--pr",
+              "name": "pr",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lbx-agent-5bb53452.patch`",
+              "kind": "flag",
+              "long": "--patch",
+              "name": "patch",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "FILE"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_EXECUTION_ROLE",
+              "help": "The VM's execution role. It must be allowed to assume --session-role and to invoke --git-vendor",
+              "kind": "flag",
+              "long": "--execution-role",
+              "name": "execution_role",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_SESSION_ROLE",
+              "help": "The role the agent's AWS calls use. Narrowed to Bedrock InvokeModel unless --session-policy is given. Needed for the Bedrock agents (claude, codex)",
+              "kind": "flag",
+              "long": "--session-role",
+              "name": "session_role",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "An IAM policy document (JSON file) that narrows --session-role instead",
+              "kind": "flag",
+              "long": "--session-policy",
+              "name": "session_policy",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "FILE"
+            },
+            {
+              "choices": [
+                "allow",
+                "open"
+              ],
+              "default": "allow",
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--egress",
+              "name": "egress",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "EGRESS"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "Another host, `*.domain`, address or network the agent may reach, optionally with `:port`. Repeatable. For example `registry.npmjs.org` or `pypi.org`",
+              "kind": "flag",
+              "long": "--allow",
+              "name": "allow",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ENTRY"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The model. Default: `us.anthropic.claude-sonnet-4-6` for claude, `us.openai.gpt-6-astra` for codex (Bedrock inference profiles), Kiro's own default for kiro",
+              "kind": "flag",
+              "long": "--model",
+              "name": "model",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "MODEL"
+            },
+            {
+              "choices": [],
+              "default": "us.anthropic.claude-haiku-4-5-20251001-v1:0",
+              "env": null,
+              "help": "Claude Code's model for small, fast calls",
+              "kind": "flag",
+              "long": "--small-model",
+              "name": "small_model",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "SMALL_MODEL"
+            },
+            {
+              "choices": [],
+              "default": "50",
+              "env": null,
+              "help": "Most turns (claude only)",
+              "kind": "flag",
+              "long": "--max-turns",
+              "name": "max_turns",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "MAX_TURNS"
+            },
+            {
+              "choices": [],
+              "default": "1800",
+              "env": null,
+              "help": "Seconds the agent may run before it is stopped",
+              "kind": "flag",
+              "long": "--timeout",
+              "name": "timeout",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "TIMEOUT"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Leave the VM running at the end, and print its id, instead of terminating it",
+              "kind": "flag",
+              "long": "--keep",
+              "name": "keep",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "run",
+          "output": {
+            "lines": [
+              {
+                "event": "agent",
+                "fields": {
+                  "branch": "string|null",
+                  "changed": "boolean, with --tasks",
+                  "error": "string, with --tasks when the task could not run",
+                  "microvmId": "string",
+                  "ok": "boolean",
+                  "patch": "string|null",
+                  "pullRequest": "string|null",
+                  "pushed": "boolean",
+                  "seconds": "number, with --tasks",
+                  "task": "string, with --tasks"
+                }
+              }
+            ]
+          },
+          "path": "agent run",
+          "summary": "Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM"
+        }
+      ],
+      "name": "agent",
+      "path": "agent",
+      "summary": "Run a coding agent on a task in a fresh MicroVM"
+    },
+    {
+      "arguments": [],
+      "commands": [
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "dir",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "DIR"
+            }
+          ],
+          "commands": [],
+          "name": "init",
+          "output": {
+            "lines": [
+              {
+                "event": "initialized",
+                "fields": {
+                  "dockerfile": "string"
+                }
+              }
+            ]
+          },
+          "path": "image init",
+          "summary": "Write a starter Dockerfile for an lbx image into DIR"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The directory with the Dockerfile; its contents are the build context",
+              "kind": "positional",
+              "long": null,
+              "name": "dir",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "DIR"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The image's name. An existing image of this name gets a new version",
+              "kind": "flag",
+              "long": "--name",
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_BUILD_ROLE",
+              "help": "The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log",
+              "kind": "flag",
+              "long": "--build-role",
+              "name": "build_role",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_IMAGE_BUCKET",
+              "help": "The S3 bucket the build context goes to",
+              "kind": "flag",
+              "long": "--bucket",
+              "name": "bucket",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "BUCKET"
+            },
+            {
+              "choices": [],
+              "default": "lambox-images",
+              "env": null,
+              "help": "The key prefix in the bucket",
+              "kind": "flag",
+              "long": "--prefix",
+              "name": "prefix",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "PREFIX"
+            },
+            {
+              "choices": [
+                "arm64",
+                "x86_64"
+              ],
+              "default": "arm64",
+              "env": null,
+              "help": "The CPU architecture to build the image for. --lambox-init must be a static build for it",
+              "kind": "flag",
+              "long": "--arch",
+              "name": "arch",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARCH"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": "LAMBOX_INIT_BIN",
+              "help": "The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch",
+              "kind": "flag",
+              "long": "--lambox-init",
+              "name": "lambox_init",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "PATH"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN",
+              "kind": "flag",
+              "long": "--no-lambox-init",
+              "name": "no_lambox_init",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": "512",
+              "env": null,
+              "help": "Minimum memory, in MiB",
+              "kind": "flag",
+              "long": "--memory",
+              "name": "memory",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "MEMORY"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "additionalOsCapabilities [\"ALL\"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)",
+              "kind": "flag",
+              "long": "--privileged",
+              "name": "privileged",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "KEY=VALUE baked into the image. Repeatable",
+              "kind": "flag",
+              "long": "--env",
+              "name": "env",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "KEY=VALUE"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "A network connector ARN for the image's egress. Repeatable",
+              "kind": "flag",
+              "long": "--egress-connector",
+              "name": "egress_connector",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "The base image. Default: the platform's Amazon Linux 2023 base",
+              "kind": "flag",
+              "long": "--base-image",
+              "name": "base_image",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--base-image-version",
+              "name": "base_image_version",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "VERSION"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--description",
+              "name": "description",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "DESCRIPTION"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "KEY=VALUE tag, on a new image. Repeatable",
+              "kind": "flag",
+              "long": "--tag",
+              "name": "tag",
+              "repeatable": true,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "KEY=VALUE"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--kms-key",
+              "name": "kms_key",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "ARN"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Return once the platform has the request, without waiting for the build",
+              "kind": "flag",
+              "long": "--no-wait",
+              "name": "no_wait",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "build",
+          "output": {
+            "lines": [
+              {
+                "event": "packaged",
+                "fields": {
+                  "bytes": "number",
+                  "files": "number",
+                  "sha256": "string",
+                  "zipBytes": "number"
+                }
+              },
+              {
+                "event": "uploaded",
+                "fields": {
+                  "new": "boolean",
+                  "uri": "string"
+                }
+              },
+              {
+                "event": "requested",
+                "fields": {
+                  "created": "boolean",
+                  "image": "string",
+                  "state": "string"
+                }
+              },
+              {
+                "event": "state",
+                "fields": {
+                  "builds": "{version,chipset,state,reason}[]",
+                  "state": "string"
+                }
+              },
+              {
+                "event": "built",
+                "fields": {
+                  "image": "string",
+                  "seconds": "number",
+                  "state": "string",
+                  "version": "string|null"
+                }
+              },
+              {
+                "event": "failed",
+                "fields": {
+                  "image": "string",
+                  "state": "string",
+                  "version": "string|null"
+                }
+              }
+            ]
+          },
+          "path": "image build",
+          "summary": "Build DIR (a Dockerfile and its build context) into an image, or a new version of it"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--managed",
+              "name": "managed",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "list",
+          "output": {
+            "lines": [
+              {
+                "event": null,
+                "fields": {
+                  "createdAt": "string",
+                  "imageArn": "string",
+                  "latestActiveVersion": "string|null",
+                  "latestFailedVersion": "string|null",
+                  "name": "string",
+                  "state": "string",
+                  "updatedAt": "string|null"
+                }
+              }
+            ]
+          },
+          "path": "image list",
+          "summary": "List the account's images, or with --managed the platform's base images"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            }
+          ],
+          "commands": [],
+          "name": "get",
+          "output": {
+            "lines": [
+              {
+                "event": null,
+                "fields": {
+                  "createdAt": "string",
+                  "imageArn": "string",
+                  "latestActiveVersion": "string|null",
+                  "latestFailedVersion": "string|null",
+                  "name": "string",
+                  "state": "string",
+                  "updatedAt": "string|null"
+                }
+              },
+              {
+                "event": null,
+                "fields": {
+                  "buildId": "string",
+                  "chipset": "string",
+                  "createdAt": "string",
+                  "reason": "string|null",
+                  "state": "string",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "image get",
+          "summary": "Show one image and the builds of its latest version"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            }
+          ],
+          "commands": [],
+          "name": "versions",
+          "output": {
+            "lines": [
+              {
+                "event": null,
+                "fields": {
+                  "createdAt": "string",
+                  "reason": "string|null",
+                  "state": "string",
+                  "status": "string",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "image versions",
+          "summary": "List an image's versions"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            },
+            {
+              "choices": [],
+              "default": "60",
+              "env": null,
+              "help": "Minutes of log to print, back from now",
+              "kind": "flag",
+              "long": "--since",
+              "name": "since",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "SINCE"
+            },
+            {
+              "choices": [],
+              "default": "200",
+              "env": null,
+              "help": "Lines at most",
+              "kind": "flag",
+              "long": "--lines",
+              "name": "lines",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "LINES"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Keep printing new lines until interrupted",
+              "kind": "flag",
+              "long": "--follow",
+              "name": "follow",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "logs",
+          "output": {
+            "lines": [
+              {
+                "event": "log",
+                "fields": {
+                  "line": "string"
+                }
+              }
+            ]
+          },
+          "path": "image logs",
+          "summary": "Print an image's build log from CloudWatch"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "version",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "VERSION"
+            }
+          ],
+          "commands": [],
+          "name": "retire",
+          "output": {
+            "lines": [
+              {
+                "event": "retired",
+                "fields": {
+                  "image": "string",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "image retire",
+          "summary": "Mark a version INACTIVE"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "version",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "VERSION"
+            }
+          ],
+          "commands": [],
+          "name": "restore",
+          "output": {
+            "lines": [
+              {
+                "event": "restored",
+                "fields": {
+                  "image": "string",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "image restore",
+          "summary": "Mark a version ACTIVE again"
+        },
+        {
+          "arguments": [
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "positional",
+              "long": null,
+              "name": "name",
+              "repeatable": false,
+              "required": true,
+              "short": null,
+              "takesValue": true,
+              "valueName": "NAME"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": null,
+              "kind": "flag",
+              "long": "--version",
+              "name": "version",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "VERSION"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Do not ask first",
+              "kind": "flag",
+              "long": "--yes",
+              "name": "yes",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "delete",
+          "output": {
+            "lines": [
+              {
+                "event": "deleting",
+                "fields": {
+                  "image": "string",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "image delete",
+          "summary": "Delete an image, or one of its versions"
+        }
+      ],
+      "name": "image",
+      "path": "image",
+      "summary": "Build and manage MicroVM images"
+    },
+    {
+      "arguments": [
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "id",
+          "repeatable": false,
+          "required": true,
+          "short": null,
+          "takesValue": true,
+          "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": "root",
+          "env": null,
+          "help": "The user to log in as",
+          "kind": "flag",
+          "long": "--user",
+          "name": "user",
+          "repeatable": false,
+          "required": false,
+          "short": "-u",
+          "takesValue": true,
+          "valueName": "USER"
+        },
+        {
+          "choices": [],
+          "default": "2222",
+          "env": null,
+          "help": "The guest port sshd listens on, on 127.0.0.1",
+          "kind": "flag",
+          "long": "--port",
+          "name": "port",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PORT"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH) instead of connecting. Its key, in ~/.lambox/ssh/ID/, stays authorized until --revoke",
+          "kind": "flag",
+          "long": "--config",
+          "name": "config",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Remove the --config key from the VM and delete it here",
+          "kind": "flag",
+          "long": "--revoke",
+          "name": "revoke",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": null,
+          "kind": "positional",
+          "long": null,
+          "name": "ssh_args",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "SSH_ARGS"
+        }
+      ],
+      "commands": [],
+      "name": "ssh",
+      "output": {
+        "lines": [
+          {
+            "event": "ssh-config",
+            "fields": {
+              "config": "string, the Host block",
+              "host": "string",
+              "keyDir": "string",
+              "microvmId": "string"
+            }
+          },
+          {
+            "event": "revoked",
+            "fields": {
+              "hadKey": "boolean",
+              "microvmId": "string"
+            }
+          }
+        ]
+      },
+      "path": "ssh",
+      "summary": "Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)"
+    },
+    {
+      "arguments": [],
+      "commands": [],
+      "name": "plugin-manifest",
+      "output": {
+        "lines": []
+      },
+      "path": "plugin-manifest",
+      "summary": "Print the plugin manifest SAM CLI reads before it launches this binary"
+    },
+    {
+      "arguments": [],
+      "commands": [],
+      "name": "schema",
+      "output": {
+        "lines": [],
+        "note": "prints this document, pretty-printed, as one JSON value"
+      },
+      "path": "schema",
+      "summary": "Print every command, flag, exit code and `--json` output shape as one JSON document"
+    }
+  ],
+  "errorObject": {
+    "fields": {
+      "code": "string, stable, for example E_THROTTLED",
+      "event": "string, always \"error\"",
+      "exitCode": "number, the exit status",
+      "hint": "string|null",
+      "message": "string, for people; do not parse",
+      "retryable": "boolean"
+    },
+    "where": "stderr, last line, with --json"
+  },
+  "exitCodeNote": "`exec` and `agent run` exit with the remote command's own status when it ran (124 for --timeout, 128+N for signal N, 137 when killed), which can equal a code above. With --json, `exec` ends with an `exit` event that says what the command did.",
+  "exitCodes": [
+    {
+      "code": 0,
+      "meaning": "success",
+      "name": "SUCCESS"
+    },
+    {
+      "code": 1,
+      "meaning": "failure with no more specific code",
+      "name": "FAILURE"
+    },
+    {
+      "code": 2,
+      "meaning": "the command line or a setting is wrong",
+      "name": "USAGE"
+    },
+    {
+      "code": 3,
+      "meaning": "AWS credentials missing, expired or invalid",
+      "name": "CREDENTIALS"
+    },
+    {
+      "code": 4,
+      "meaning": "access denied",
+      "name": "ACCESS_DENIED"
+    },
+    {
+      "code": 5,
+      "meaning": "throttled: wait and run it again",
+      "name": "THROTTLED"
+    },
+    {
+      "code": 6,
+      "meaning": "the VM, image, version or path does not exist",
+      "name": "NOT_FOUND"
+    },
+    {
+      "code": 7,
+      "meaning": "timed out waiting for a state",
+      "name": "TIMEOUT"
+    },
+    {
+      "code": 8,
+      "meaning": "the platform or the VM's daemon failed or could not be reached",
+      "name": "PLATFORM"
+    }
+  ],
+  "globalFlags": [
+    {
+      "choices": [],
+      "default": null,
+      "env": null,
+      "help": "AWS region. Defaults to the AWS configuration",
+      "kind": "flag",
+      "long": "--region",
+      "name": "region",
+      "repeatable": false,
+      "required": false,
+      "short": null,
+      "takesValue": true,
+      "valueName": "REGION"
+    },
+    {
+      "choices": [],
+      "default": null,
+      "env": null,
+      "help": "AWS profile",
+      "kind": "flag",
+      "long": "--profile",
+      "name": "profile",
+      "repeatable": false,
+      "required": false,
+      "short": null,
+      "takesValue": true,
+      "valueName": "PROFILE"
+    },
+    {
+      "choices": [],
+      "default": "false",
+      "env": null,
+      "help": "Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`",
+      "kind": "flag",
+      "long": "--json",
+      "name": "json",
+      "repeatable": false,
+      "required": false,
+      "short": null,
+      "takesValue": false,
+      "valueName": null
+    },
+    {
+      "choices": [],
+      "default": null,
+      "env": null,
+      "help": "A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works",
+      "kind": "flag",
+      "long": "--context",
+      "name": "context",
+      "repeatable": false,
+      "required": false,
+      "short": null,
+      "takesValue": true,
+      "valueName": "FILE"
+    }
+  ],
+  "jsonOutput": {
+    "enable": "--json, or LAMBOX_OUTPUT_MODE=json, or SAM_OUTPUT_MODE=json",
+    "stderr": "Progress and logs as text. With --json a failure of lbx is one JSON object on the last line.",
+    "stdout": "One JSON object per line. Results only."
+  },
+  "name": "lbx",
+  "schemaVersion": 1,
+  "summary": "CLI for AWS Lambda MicroVMs"
+}

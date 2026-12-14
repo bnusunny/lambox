@@ -39,6 +39,7 @@ generated: ## Fail when a generated file differs from its source
 	cargo xtask schema --check
 	cargo xtask types --check
 	$(PYTHON) docs/book/cli_reference.py --check
+	$(PYTHON) docs/book/agent_files.py --check
 
 versions: ## Fail when an SDK version differs from the workspace version (tools/versions.py --write syncs them)
 	$(PYTHON) tools/versions.py
