@@ -8,11 +8,22 @@ Releases are driven by [release-plz](https://release-plz.dev), configured in `re
 4. `image.yml` builds and pushes `ghcr.io/bnusunny/lambox-base` for the tag.
 5. When the binaries are attached, the `sdks` job starts `publish-sdks.yml` for the tag (`gh workflow run`, `dry_run` off). Its `build` job runs unattended. The `crates-io`, `pypi` and `npm` jobs each wait for your approval in the Actions run; approve the three and the release is done.
 
-Still manual: merging the release PR, the three approvals, creating the `RELEASE_PLZ_TOKEN` secret below, and the one-time registry setup further down.
+Still manual: merging the release PR, the three approvals, creating the GitHub App for release PR CI below, and the one-time registry setup further down.
 
 ### CI on the release PR
 
-A push or PR made with the default `GITHUB_TOKEN` starts no workflows, so the release PR and the version-sync commit get no CI until you create a `RELEASE_PLZ_TOKEN` repository secret: a fine-grained token (or GitHub App token) with `contents` and `pull-requests` write on this repository. `release-plz.yml` uses it when set and falls back to `GITHUB_TOKEN`. Without it the release PR still works, but its required checks never run, so push an empty commit or close and reopen the PR yourself to get them.
+A push or PR made with the default `GITHUB_TOKEN` starts no workflows, so the release PR and the version-sync commit get no CI. The `release-pr` job therefore uses a GitHub App installation token when the repository variable `RELEASE_APP_CLIENT_ID` is set, limited to this repository with `contents` and `pull-requests` write. Without the variable it falls back to `GITHUB_TOKEN`: the release PR still works, but its required checks never run, so push an empty commit or close and reopen the PR yourself to get them. The `release`, `binaries` and `sdks` jobs keep `GITHUB_TOKEN` on purpose. A tag it pushes starts no workflow, so the binaries are built once, by the `binaries` job, and `gh workflow run` may start a `workflow_dispatch` run with it.
+
+One-time app setup, as the repository owner (steps follow GitHub's [registering a GitHub App](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app), [installing your own GitHub App](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app) and [using an app in a workflow](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/making-authenticated-api-requests-with-a-github-app-in-a-github-actions-workflow)):
+
+1. Under the `bnusunny` account, open Settings, Developer settings, GitHub Apps, and click New GitHub App.
+2. Give it a name (for example `lambox-release`) and a homepage URL (the repository URL works). Clear **Active** under Webhook, so there is no webhook. Under "Where can this GitHub App be installed?" choose **Only on this account**.
+3. Under Repository permissions set **Contents** to Read and write and **Pull requests** to Read and write. Leave everything else at No access. Click Create GitHub App.
+4. On the app's settings page, under Private keys, click Generate a private key. The browser downloads a `.pem` file.
+5. Click Install App, then Install next to `bnusunny`, choose **Only select repositories**, select `lambox` only, and click Install.
+6. In the repository, open Settings, Secrets and variables, Actions. Add the repository variable `RELEASE_APP_CLIENT_ID` with the app's **Client ID**, shown on its settings page (this is not the numeric App ID). Add the repository secret `RELEASE_APP_PRIVATE_KEY` with the whole contents of the `.pem` file, including the BEGIN and END lines. Delete the downloaded file.
+
+The next push to `main` then opens or updates the release PR as the app, and its checks run. To rotate the key, generate a new one, replace the secret and delete the old key on the app's settings page.
 
 The sync commit cannot loop: `release-plz.yml` runs on pushes to `main` only, and the commit goes to the release branch. After the merge the `release-pr` job finds nothing to release and does nothing.
 
