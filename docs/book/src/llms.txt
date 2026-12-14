@@ -1,0 +1,54 @@
+# lambox
+
+> CLI for AWS Lambda MicroVMs. `lbx` starts AWS Lambda MicroVMs and runs commands, copies files and forwards ports in them. lambox also has Rust, Python and Node.js SDKs and an in-guest daemon.
+
+Use `--json` on every `lbx` command: results are JSON lines on stdout, a failure is a JSON object on stderr, and the exit status says what kind of failure it was.
+
+## For agents
+
+- [Agent instructions](https://bnusunny.github.io/lambox/agent/lbx-agent-instructions.txt): rules and commands to copy into your repository's AGENTS.md or CLAUDE.md
+- [lbx schema](https://bnusunny.github.io/lambox/lbx-schema.json): every command, flag, exit code and `--json` output shape (the same as `lbx schema`)
+- [llms-full.txt](https://bnusunny.github.io/lambox/llms-full.txt): all the pages below in one file
+
+## Overview
+
+- [Introduction](https://bnusunny.github.io/lambox/introduction.html): lambox is a command-line tool, a set of SDKs and an in-guest daemon for AWS Lambda MicroVMs.
+
+## Getting started
+
+- [Install](https://bnusunny.github.io/lambox/install.html): Install lbx with the installer, from a release archive or from source.
+- [Quickstart](https://bnusunny.github.io/lambox/quickstart.html): This page takes you from nothing to a running MicroVM: build an image that runs lambox-init, start a VM from it, use it, and end it.
+- [Upgrading from 0.0.1](https://bnusunny.github.io/lambox/upgrading.html): Version 0.0.1 was published as **lmv**.
+
+## Guides
+
+- [Working with MicroVMs](https://bnusunny.github.io/lambox/guides/microvms.html): Every command takes --region and --profile, and --json for machine-readable output.
+- [SSH and editors](https://bnusunny.github.io/lambox/guides/ssh.html): lbx ssh needs OpenSSH on your machine.
+- [Images](https://bnusunny.github.io/lambox/guides/images.html): A MicroVM starts from an image version that the platform builds from a Dockerfile.
+- [The base image](https://bnusunny.github.io/lambox/guides/base-image.html): ghcr.io/bnusunny/lambox-base is the Lambda MicroVMs Amazon Linux 2023 image (public.ecr.aws/lambda/microvms:al2023-minimal) with lambox-init installed as /usr/local/bin/lambox-init and set as the entrypoint.
+- [Coding agents](https://bnusunny.github.io/lambox/guides/agents.html): lbx agent run starts a VM, runs a coding agent on a task in a fenced session, streams what the agent does, saves or pushes its changes, and terminates the VM.
+- [For coding agents: schema and llms.txt](https://bnusunny.github.io/lambox/guides/agent-files.html): Three things help a coding agent use lbx without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, and an llms.txt index of these docs.
+- [SAM CLI plugin](https://bnusunny.github.io/lambox/guides/sam-plugin.html): lbx is also a plugin for the AWS SAM CLI, meant to appear as sam microvm.
+
+## SDKs
+
+- [Rust](https://bnusunny.github.io/lambox/sdks/rust.html): The lambox crate is the SDK the CLI is built on
+- [Python](https://bnusunny.github.io/lambox/sdks/python.html): The lambox package has the same operations as the Rust SDK, in two APIs
+- [Node.js](https://bnusunny.github.io/lambox/sdks/node.html): The lambox package for Node.js 22 or later is ESM, written in TypeScript, and ships its types.
+
+## Concepts
+
+- [How lbx works](https://bnusunny.github.io/lambox/concepts/architecture.html): lambox-init is the image's entrypoint, so it runs as the VM's first process.
+- [Access and security](https://bnusunny.github.io/lambox/concepts/security.html): Access to a VM is the AWS permission to call CreateMicrovmAuthToken on it.
+
+## Reference
+
+- [CLI](https://bnusunny.github.io/lambox/reference/cli.html): Every lbx command with its --help text.
+- [Exit codes and errors](https://bnusunny.github.io/lambox/reference/exit-codes.html): lbx reports a failure the same way on every command, so a script or a coding agent can tell what went wrong and whether to try again.
+- [Environment variables](https://bnusunny.github.io/lambox/reference/environment.html): The environment variables lbx, the installer and lambox-init read.
+- [Design documents](https://bnusunny.github.io/lambox/reference/design.html): Where the design notes live and what each covers.
+
+## Project
+
+- [Contributing](https://bnusunny.github.io/lambox/contributing.html): You need rustup (the toolchain is pinned in rust-toolchain.toml and installs itself), Python 3.10 or later for the Python SDK and the probe driver, and Node.js 22 or later for the Node.js SDK.
+- [Releasing](https://bnusunny.github.io/lambox/releasing.html): Releases are driven by release-plz, configured in release-plz.toml.

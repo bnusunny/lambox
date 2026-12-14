@@ -1,0 +1,1893 @@
+# lambox: full documentation
+
+> CLI for AWS Lambda MicroVMs. This file is every page of https://bnusunny.github.io/lambox/ in order, for reading in one go. The index is llms.txt.
+
+---
+
+Source: https://bnusunny.github.io/lambox/introduction.html
+
+# lambox: the Lambda MicroVMs CLI
+
+lambox is a command-line tool, a set of SDKs and an in-guest daemon for [AWS Lambda MicroVMs](https://aws.amazon.com/lambda/). It lets you start a MicroVM from an image, then work inside it the way you would on any Linux machine: run commands, copy files, forward ports and open an SSH session.
+
+```sh
+id=$(lbx run my-image)            # start a VM and wait until it is ready
+lbx exec "$id" -- uname -a        # run a command; lbx exits with its status
+lbx cp ./src "$id:/workspace"     # copy files in or out
+lbx ssh "$id"                     # an interactive shell
+lbx terminate "$id"
+```
+
+## The parts
+
+| Part | What it is |
+|---|---|
+| `lbx` | The CLI. Also runs as a [SAM CLI plugin](guides/sam-plugin.md). |
+| `lambox-init` | The daemon inside the VM. It is the image's entrypoint, supervises your app, forwards the platform's lifecycle hooks to it, and serves exec, files and TCP tunnels. |
+| `lambox-base` | A [base image](guides/base-image.md): the Lambda MicroVMs Amazon Linux 2023 image with `lambox-init` as the entrypoint. |
+| `lambox` | The SDKs, for [Rust](sdks/rust.md) (the CLI is built on it), [Python](sdks/python.md) and [Node.js](sdks/node.md). |
+
+Every command works on any VM whose image runs `lambox-init`, from any machine, as long as your AWS identity may call `CreateMicrovmAuthToken` on that VM. [Access and security](concepts/security.md) explains why that is the only credential.
+
+## Status
+
+lambox is at version 0.1. The CLI, the SDKs and the daemon are tested end to end against the service, and each release publishes the CLI for Linux, macOS and Windows plus the base image. The SDKs are not on crates.io, PyPI or npm yet.
+
+- **Stable:** the `lbx` commands and their flags, and protocol major version 1 between the clients and `lambox-init`. A breaking change to either needs a new minor version before 1.0 and is called out in the changelog.
+- **Not yet stable:** the Rust crate API, the SDKs' internals, and the fields of the SAM CLI plugin context.
+
+Coming from 0.0.1, when the tool was called lmv? See [Upgrading from 0.0.1](upgrading.md).
+
+---
+
+Source: https://bnusunny.github.io/lambox/install.html
+
+# Install
+
+## The installer
+
+```sh
+curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh
+```
+
+The installer:
+- picks the build for your OS and CPU: Linux (static, any distribution), macOS or Windows under Git Bash, on x86_64 or arm64;
+- checks the archive against the release's `SHA256SUMS` and refuses it on a mismatch;
+- installs `lbx` to `~/.local/bin` without root, and tells you when that directory is not on your `PATH`.
+
+| Variable | Effect |
+|---|---|
+| `LAMBOX_VERSION=v0.1.0` | Install that release instead of the latest. |
+| `LAMBOX_INSTALL_DIR=DIR` | Install into `DIR`. |
+
+Check the install:
+
+```sh
+lbx --version
+```
+
+## From a release archive
+
+Each [release](https://github.com/bnusunny/lambox/releases) carries an archive per platform: `lbx-<target>.tar.gz`, or `.zip` on Windows. Each holds the binary, the license and the README.
+
+| Target | Platform |
+|---|---|
+| `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl` | Linux, statically linked |
+| `x86_64-apple-darwin`, `aarch64-apple-darwin` | macOS |
+| `x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc` | Windows |
+
+A release also carries `lambox-init-aarch64-unknown-linux-musl.tar.gz` and `lambox-init-x86_64-unknown-linux-musl.tar.gz`, the guest daemon, for both architectures. `lbx image build --arch` decides which one `--lambox-init` must be. The binaries are not signed or notarized yet.
+
+## From source
+
+```sh
+git clone https://github.com/bnusunny/lambox
+cd lambox
+cargo install --path crates/lbx --locked
+```
+
+The Rust toolchain is pinned in `rust-toolchain.toml`, and `rustup` installs it on first use.
+
+## AWS setup
+
+lbx reads credentials and the region from the usual AWS configuration: environment variables, `~/.aws/config` and `~/.aws/credentials`, SSO. `--profile` and `--region` choose explicitly. You need permission for the Lambda MicroVMs API calls you make, and `CreateMicrovmAuthToken` on a VM to reach its daemon.
+
+---
+
+Source: https://bnusunny.github.io/lambox/quickstart.html
+
+# Quickstart
+
+This page takes you from nothing to a running MicroVM: build an image that runs `lambox-init`, start a VM from it, use it, and end it. It takes about five minutes, most of it the image build.
+
+You need [lbx installed](install.md), the AWS CLI, and credentials for an account and Region where Lambda MicroVMs is available. The commands use `us-west-2`.
+
+## 1. A build role and a bucket
+
+The platform builds images from a zip of the build context in S3, using a role you give it. Create both once per account:
+
+```sh
+aws s3 mb s3://my-lambox-artifacts-123456789012 --region us-west-2
+
+aws iam create-role --role-name lambox-build-role --assume-role-policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]
+}'
+
+aws iam put-role-policy --role-name lambox-build-role --policy-name lambox-build --policy-document '{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": "s3:GetObject",
+     "Resource": "arn:aws:s3:::my-lambox-artifacts-123456789012/lambox-images/*"},
+    {"Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+     "Resource": "arn:aws:logs:us-west-2:123456789012:log-group:/aws/lambda-microvms/*"}
+  ]
+}'
+```
+
+`lbx image build` uploads under `lambox-images/` by default (`--prefix`), so the role only needs to read that prefix.
+
+## 2. An image
+
+Start from the [base image](guides/base-image.md), which already has `lambox-init` as its entrypoint:
+
+```sh
+mkdir hello && cd hello
+cat > Dockerfile <<'EOF'
+FROM ghcr.io/bnusunny/lambox-base:0
+RUN dnf install -y python3 && dnf clean all
+EOF
+```
+
+Build it. The base image already has the daemon, so lbx adds nothing:
+
+```sh
+export LAMBOX_BUILD_ROLE=arn:aws:iam::123456789012:role/lambox-build-role
+export LAMBOX_IMAGE_BUCKET=my-lambox-artifacts-123456789012
+lbx image build . --name hello --region us-west-2
+```
+
+The build takes about two minutes and ends with `built hello version 1.0`.
+
+## 3. A VM
+
+```sh
+export AWS_REGION=us-west-2
+id=$(lbx run hello)                         # waits until lambox-init is ready
+lbx exec "$id" -- python3 -c 'print(6 * 7)'
+echo 'print("from my laptop")' > hi.py
+lbx cp hi.py "$id:/tmp/hi.py"
+lbx exec "$id" -- python3 /tmp/hi.py
+lbx ssh "$id"                               # exit the shell to come back
+```
+
+The VM suspends after 15 minutes without traffic (`--idle-timeout`) and resumes on the next request. It ends after an hour at most (`--max-duration`).
+
+## 4. Clean up
+
+```sh
+lbx terminate "$id"
+lbx image delete hello      # asks first; --yes skips the question
+```
+
+## Next
+
+- [Working with MicroVMs](guides/microvms.md): every command for running VMs.
+- [Images](guides/images.md): your own Dockerfiles, versions and build logs.
+- [Coding agents](guides/agents.md): Claude Code, Codex or Kiro on a task in a fenced VM.
+
+---
+
+Source: https://bnusunny.github.io/lambox/upgrading.html
+
+# Upgrading from 0.0.1
+
+Version 0.0.1 was published as **lmv**. Version 0.1.0 renames the project to **lambox** and the CLI to **lbx**. Nothing else about how the tool works changed in the rename, but every name below did. Update scripts, CI, Dockerfiles and SDK imports.
+
+## What was renamed
+
+| What | 0.0.1 | 0.1.0 |
+|---|---|---|
+| CLI | `lmv` | `lbx` |
+| CLI release archives | `lmv-<target>` | `lbx-<target>` |
+| In-guest daemon | `lmv-init` (`/usr/local/bin/lmv-init`) | `lambox-init` (`/usr/local/bin/lambox-init`) |
+| `lbx image build` flags | `--lmv-init`, `--no-lmv-init` | `--lambox-init`, `--no-lambox-init` |
+| Environment variables | `LMV_*`, `LMV_INIT_*` (`LMV_BUILD_ROLE`, `LMV_IMAGE_BUCKET`, `LMV_INIT_BIN`, `LMV_VERSION`, ...) | `LAMBOX_*`, `LAMBOX_INIT_*` (`LAMBOX_BUILD_ROLE`, `LAMBOX_IMAGE_BUCKET`, `LAMBOX_INIT_BIN`, `LAMBOX_VERSION`, ...). The suffix is unchanged. |
+| Protocol header | `X-Lmv-Proto` | `X-Lambox-Proto` |
+| Base image | `ghcr.io/bnusunny/lmv-base` | `ghcr.io/bnusunny/lambox-base` |
+| Image build prefix in the bucket | `lmv-images` | `lambox-images` |
+| lbx's local state | `~/.lmv/` (SSH keys in `~/.lmv/ssh/<id>/`) | `~/.lambox/` |
+| Paths in the guest | `/run/lmv`, `/sys/fs/cgroup/lmv` | `/run/lambox`, `/sys/fs/cgroup/lambox` |
+| Exec ids | `lmv-<12 hex>` | `lbx-<12 hex>` |
+| Rust SDK | crate `lambda-microvm` | crate `lambox` |
+| Rust protocol crate | `lambda-microvm-proto` | `lambox-proto` |
+| Python SDK | `lambda-microvms`, `import lambda_microvms` | `lambox`, `import lambox` |
+| Node.js SDK | `lambda-microvms` | `lambox` |
+| Repository and docs | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `bnusunny.github.io/lambox` |
+
+Names that belong to AWS did not change: the `lambda-microvms` service name, the `aws-sdk-lambdamicrovms` and `@aws-sdk/client-lambda-microvms` packages, and the `lambda-microvms` WebSocket subprotocol.
+
+## Rebuild your images
+
+Images built with 0.0.1 contain `lmv-init`. Rebuild them for 0.1.0, either `FROM ghcr.io/bnusunny/lambox-base:0` or with `lbx image build --lambox-init`. Do not mix a 0.0.1 image with `lbx` 0.1.0 or the new SDKs.
+
+This is a support statement, not a tested failure. What the code shows is that the protocol major version is 1 on both sides and that neither daemon checks the protocol header, so plain calls may still reach an old daemon. The renamed guest paths (`/run/lambox`, `/sys/fs/cgroup/lambox`), environment variables and exec ids are where an old image and the new client disagree, and sessions and `lbx ssh` depend on them. 0.1.0 was not run against a 0.0.1 image.
+
+## Move your setup
+
+1. Install `lbx` ([Install](install.md)) and remove `lmv`.
+2. Rename the `LMV_*` variables in your shell profile and CI to `LAMBOX_*`.
+3. In Dockerfiles, change `FROM ghcr.io/bnusunny/lmv-base` to `FROM ghcr.io/bnusunny/lambox-base`, and `lmv-init` to `lambox-init`.
+4. Rebuild each image with `lbx image build`. New builds upload under `lambox-images/`. If your build role is limited to the old `lmv-images/` prefix, allow the new one.
+5. Replace the SDK packages and imports ([Rust](sdks/rust.md), [Python](sdks/python.md), [Node.js](sdks/node.md)).
+6. Optionally delete `~/.lmv/`. Keys there belong to VMs that 0.1.0 cannot reach.
+
+## Compatibility between lbx and lambox-init
+
+The protocol major version, 1, is the compatibility contract. A client refuses a daemon of another major version, and `lbx health` shows both. New features are added to the protocol without changing the major version, and a daemon lists them in `features`, so an older client ignores what it does not know and a newer client checks `features` before it relies on one.
+
+Only the combinations that ship together are tested. Use the `lambox-base` image of the same release as `lbx` (the tag `0.1.0` for `lbx` 0.1.0, or `0.1` to take patch releases), and rebuild images when you move to a new minor version.
+
+## What is stable
+
+See [Status](introduction.md#status) for what 0.1 promises.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/microvms.html
+
+# Working with MicroVMs
+
+Every command takes `--region` and `--profile`, and `--json` for machine-readable output. The full flag list is in the [CLI reference](../reference/cli.md).
+
+## Start, inspect and end
+
+```sh
+id=$(lbx run my-image)                    # prints the id once lambox-init is ready
+lbx run my-image --image-version 2        # a pinned version (2 means 2.0); it must be ACTIVE
+lbx list
+lbx get "$id"                             # includes the execution role
+lbx health "$id"                          # the daemon's version, protocol and features
+lbx suspend "$id"
+lbx resume "$id"
+lbx terminate "$id"
+```
+
+`lbx run` options that shape the VM's life:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--idle-timeout SECONDS` | 900 | Seconds without outside traffic before the VM suspends. |
+| `--suspended-for SECONDS` | 300 | How long a suspended VM is kept before it ends. |
+| `--no-auto-resume` | off | Do not resume a suspended VM when a request arrives. |
+| `--max-duration SECONDS` | 3600 | The most a VM may live. |
+| `--egress-connector ARN` | none | A network connector for outbound traffic. Repeatable. |
+| `--execution-role ARN` | none (`LAMBOX_EXECUTION_ROLE`) | The IAM role the VM runs as. Without one the VM has no AWS access and no runtime logs. You need `iam:PassRole` on it. |
+| `--payload TEXT` | none | Delivered to your app's own `/run` hook. |
+| `--no-wait` | off | Return once the platform accepts the VM, without waiting for the daemon. |
+
+## Run commands
+
+```sh
+lbx exec "$id" -- uname -a                       # lbx exits with the command's status
+printf 'data' | lbx exec -i "$id" -- cat         # -i forwards stdin
+lbx exec "$id" -e GREETING=hi -- sh -c 'echo $GREETING'
+lbx exec "$id" --cwd /workspace -u nobody --timeout 60 -- ls
+```
+
+- The daemon runs the program directly, never through a shell, so use `sh -c` for pipes and variables.
+- A command starts with an empty environment plus `-e` values. `--inherit-env` starts from the image's environment instead.
+- `--timeout` is enforced inside the VM, so a dropped connection never leaves a command running forever. A timed-out command exits 124.
+- If the VM suspends and resumes while a command runs, `lbx exec` reconnects and carries on from the last byte it received.
+
+## Copy files
+
+```sh
+lbx cp ./src "$id:/workspace"        # a file or a directory, into the VM
+lbx cp "$id:/workspace/out" ./out    # and back
+```
+
+Directories travel as tar streams. The daemon confines extraction to the target directory: it never follows a symbolic link on the way, and it refuses a link that would point out of the target. Files keep their permission bits on Linux and macOS.
+
+Transfers into and out of a 512 MiB VM settle at about 2 to 3 MiB/s after the first few MiB. For large data, have the VM fetch it itself, from S3 or a registry.
+
+## Forward a port
+
+```sh
+lbx port-forward "$id" 5432          # 127.0.0.1:5432 here -> 5432 in the VM
+lbx port-forward "$id" 15432:5432    # a different local port
+lbx port-forward "$id" 0:8080        # any free local port; lbx prints it
+```
+
+The local end listens on loopback only. Each local connection opens its own tunnel, so the forward keeps running when the VM suspends and resumes, and you do not run the command again. Connections open at the suspend are reset (the client sees `ECONNRESET` and not a clean end, so a cut reply is not taken for a whole one). The next connection dials a new tunnel: the platform resumes the VM for it, which takes a few seconds the first time. The SDKs' `forward` behave the same way.
+
+## Suspend and resume
+
+The platform suspends an idle VM and keeps its memory, then resumes it on the next request. Running commands survive a suspend. A tunnel does not: connections through `lbx port-forward` are reset and an SSH session ends. The forward itself keeps listening, as described above; reconnect the SSH session after the resume.
+
+### Keep a VM from suspending
+
+The platform counts a request from outside as activity. Work inside the VM does not, and neither does a tunnel or an exec stream that is open with no traffic on it (in the measurements, `PLATFORM-FINDINGS.md` T24, a VM with an idle 60 s limit and an open silent tunnel suspended at 68 s). To hold a VM while your program uses it, ask the SDK for a keepalive: it requests the daemon's health at the interval you give, for as long as you hold the handle.
+
+```python
+d = vms.daemon(vm.microvm_id, keepalive=30)   # seconds; set it to half the idle timeout or less
+...
+d.close()                                      # stop it, for example before suspend()
+```
+
+Node takes `vms.daemon(id, { keepalive: 30 })` and `d.close()`. Rust takes `daemon.keepalive(Duration::from_secs(30))?` and stops when the last clone is dropped. The option is off by default. A failed request is skipped and the next one tries again. A request to a VM you suspended resumes it (with auto-resume on), so close the handle before you suspend on purpose. `lbx` has no keepalive.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/ssh.html
+
+# SSH and editors
+
+## One session
+
+```sh
+lbx ssh "$id"                    # a shell as root
+lbx ssh "$id" -u ec2-user        # as another user
+lbx ssh "$id" -- -L 8080:localhost:8080   # after --: ssh options or a remote command
+lbx ssh "$id" -- uptime
+```
+
+`lbx ssh` needs OpenSSH on your machine. In the VM it starts an `sshd` that listens on `127.0.0.1:2222` only (`--port` changes it), so the only way in is the daemon's tunnel and the IAM permission behind it. If the image has no `sshd`, the first session installs `openssh-server` with `dnf`.
+
+Each session:
+1. makes a throwaway key and authorizes it for the user;
+2. pins the VM's host key, read through the same authenticated channel, so there is no trust-on-first-use prompt;
+3. removes the key when `ssh` exits.
+
+`sshd` accepts keys only. For a user whose password is locked (`!`), lbx changes the field to `*`: still no password login, but the key is accepted.
+
+## A Host entry for ssh, scp and VS Code
+
+```sh
+lbx ssh "$id" --config >> ~/.ssh/config
+ssh lambox-"$id"
+scp ./file lambox-"$id":/tmp/
+rsync -a ./src/ lambox-"$id":/workspace/
+```
+
+`--config` prints a `Host lambox-<id>` entry instead of connecting, for any tool that reads `~/.ssh/config`, including VS Code Remote-SSH. Its key and pinned host key are kept in `~/.lambox/ssh/<id>/` (mode 0700). Running `--config` again reuses them. The entry's `ProxyCommand` repeats `--region` and `--profile`, so it works from any shell.
+
+The key stays authorized until you revoke it or the VM ends:
+
+```sh
+lbx ssh "$id" --revoke
+```
+
+`--revoke` removes the key in the VM when it can reach it, and always deletes the local copy.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/images.html
+
+# Images
+
+A MicroVM starts from an image version that the platform builds from a Dockerfile. lbx packages the build context, asks for the build, and waits for it.
+
+## The commands
+
+```sh
+lbx image init ./my-image          # a starter Dockerfile with lambox-init as the entrypoint
+lbx image build ./my-image --name my-image \
+  --build-role arn:aws:iam::123456789012:role/lambox-build-role \
+  --bucket my-artifact-bucket \
+  --lambox-init ./lambox-init
+lbx image list                     # your images; --managed lists the platform's bases
+lbx image get my-image
+lbx image versions my-image
+lbx image logs my-image --follow   # the build log from CloudWatch
+lbx image retire my-image 1        # a retired version cannot be started
+lbx image restore my-image 1
+lbx image delete my-image          # or --version V; asks first unless --yes
+```
+
+Building again with the same `--name` makes a new version. Versions are named `1.0`, `2.0` and so on, and `1` means `1.0` wherever a version is asked for.
+
+## Getting lambox-init into the image
+
+The image must run `lambox-init` as its entrypoint. There are two ways:
+
+- **From the base image.** `FROM ghcr.io/bnusunny/lambox-base:<version>` and build as usual: lbx knows the base image has the daemon, so it needs no `--lambox-init` and prints no warning. See [The base image](base-image.md).
+- **Copied in by lbx.** The Dockerfile from `lbx image init` has `COPY lambox-init /usr/local/bin/lambox-init`. `lbx image build` puts the binary into the build context from `--lambox-init PATH` or `LAMBOX_INIT_BIN`. Download it from a release: `lambox-init-aarch64-unknown-linux-musl.tar.gz` for an arm64 image, `lambox-init-x86_64-unknown-linux-musl.tar.gz` for an x86_64 one. lbx checks that it is a static build for the image's architecture (`--arch`), because anything else cannot run in the guest.
+
+## What `build` does
+
+1. Reads the directory, honouring `.dockerignore`. Symbolic links are refused, and the context may be at most 512 MiB.
+2. Adds `lambox-init`, unless `--no-lambox-init` or the Dockerfile is `FROM lambox-base`.
+3. Zips it the same way every time and uploads it to `s3://BUCKET/PREFIX/NAME/<sha256>.zip`. An identical upload is skipped.
+4. Creates the image, or a new version of it, with `lambox-init`'s lifecycle hooks on port 9100.
+5. Waits for the platform's builds of the image: two for each architecture (Graviton for arm64, Intel for x86_64). On a failure it prints each build's reason and the end of the build log.
+
+## Architecture
+
+Images are built for arm64 by default. `--arch x86_64` builds for x86_64 instead; the architecture is chosen per build, so one image name can have versions of either:
+
+```sh
+lbx image build ./my-image --name my-image --arch x86_64 \
+  --lambox-init ./lambox-init-x86_64 --build-role "$ROLE" --bucket "$BUCKET"
+```
+
+`--lambox-init` must match. lbx reads the binary's ELF header and refuses an arm64 binary for an x86_64 image, or the other way round, before it uploads anything. A Dockerfile `FROM` [`lambox-base`](base-image.md) needs no binary, because the base image is published for both architectures. The default base and the `lbx image init` Dockerfile (`FROM public.ecr.aws/lambda/microvms:al2023-minimal`) build as they are for either architecture. `lbx run` and every other command work the same for both.
+
+Options for the image itself: `--arch` (`arm64` or `x86_64`, default `arm64`), `--memory` (minimum MiB, default 512), `--env KEY=VALUE`, `--egress-connector ARN`, `--privileged` (`additionalOsCapabilities: ["ALL"]`, needed for [coding agents](agents.md)), `--base-image ARN`, `--kms-key`, `--tag`, `--description`. `--no-wait` returns once the platform has the request.
+
+## The build role
+
+The role must be trusted by `lambda.amazonaws.com`. It needs `s3:GetObject` on the upload prefix, and `logs:CreateLogGroup`, `CreateLogStream` and `PutLogEvents` on `/aws/lambda-microvms/*`. The [quickstart](../quickstart.md) creates one. lbx never creates roles or buckets itself. `LAMBOX_BUILD_ROLE` and `LAMBOX_IMAGE_BUCKET` can stand in for the flags.
+
+## Platform limits worth knowing
+
+- Layers must be gzip; zstd is not supported.
+- The base can be any image the build can pull: the Lambda base, a public ECR or GHCR image, or a plain distribution image. Private registries need permissions on the build role.
+- A build takes about 100 seconds.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/base-image.html
+
+# The base image
+
+`ghcr.io/bnusunny/lambox-base` is the Lambda MicroVMs Amazon Linux 2023 image (`public.ecr.aws/lambda/microvms:al2023-minimal`) with `lambox-init` installed as `/usr/local/bin/lambox-init` and set as the entrypoint. It has no `CMD`.
+
+```dockerfile
+FROM ghcr.io/bnusunny/lambox-base:0
+RUN dnf install -y git python3 && dnf clean all
+# Optional: your app. lambox-init starts it and passes on the platform's hooks.
+CMD ["/app/server"]
+```
+
+Build it with `lbx image build`. lbx sees the `FROM lambox-base` line and does not add the daemon, which the image already has.
+
+## Tags
+
+Each release pushes:
+
+| Tag | Points at |
+|---|---|
+| `0.1.0` | That release. Never moves. |
+| `0.0` | The newest `0.0.x`. |
+| `0` | The newest `0.x`. |
+| `latest` | The newest release. |
+
+Pin an exact version, or a digest, for builds you need to reproduce. The image is built for `linux/arm64` and `linux/amd64` with gzip layers, the only compression Lambda MicroVMs accepts.
+
+## Without an app
+
+With no `CMD`, the VM runs `lambox-init` alone. That is enough for `lbx exec`, `cp`, `ssh` and coding agents.
+
+## With an app
+
+Give the image a `CMD` and `lambox-init` supervises it:
+- it starts the app with the daemon's own settings (`LAMBOX_INIT_*`) removed from its environment;
+- it forwards the platform's lifecycle hooks (such as run, suspend, resume and terminate) to the app when you set `LAMBOX_INIT_APP_HOOK_PORT` to the port the app serves them on;
+- by default it exits with the app's status, so the platform ends the VM when the app ends. `LAMBOX_INIT_ON_CHILD_EXIT=keep` keeps the daemon serving, so you can look inside.
+
+The settings are listed under [Environment variables](../reference/environment.md#lambox-init).
+
+## Copying lambox-init into another base
+
+If your image starts from another base, copy the daemon from this one:
+
+```dockerfile
+FROM python:3.13-slim
+COPY --from=ghcr.io/bnusunny/lambox-base:0 /usr/local/bin/lambox-init /usr/local/bin/lambox-init
+ENTRYPOINT ["/usr/local/bin/lambox-init", "--"]
+CMD ["python3", "-m", "http.server", "8080"]
+```
+
+`lambox-init` is a static binary, so it does not depend on the base's C library. `COPY --from` picks the architecture that matches the build. Non-Lambda bases have been tested with busybox; a glibc distribution base such as this one has not been tested on the platform yet.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/agents.html
+
+# Coding agents
+
+`lbx agent run` starts a VM, runs a coding agent on a task in a fenced session, streams what the agent does, saves or pushes its changes, and terminates the VM.
+
+```sh
+lbx agent run my-agent-image \
+  --repo OWNER/NAME --git-vendor my-github-vendor \
+  --execution-role arn:aws:iam::123456789012:role/my-exec-role \
+  --session-role arn:aws:iam::123456789012:role/my-agent-role \
+  --allow registry.npmjs.org \
+  --task "Fix the failing test in sdks/node and explain the cause"
+```
+
+## Agents
+
+| `--agent` | Runs on | Credentials |
+|---|---|---|
+| `claude` (default) | Bedrock | `--session-role`. Default model `us.anthropic.claude-sonnet-4-6`. |
+| `codex` | Bedrock, through Codex's built-in `amazon-bedrock-runtime` provider | `--session-role`. Default model `us.openai.gpt-6-astra`. No OpenAI login. |
+| `kiro` | Kiro's own service | `KIRO_API_KEY` from your environment (a paid Kiro plan). lbx passes the key to that one command and nowhere else. |
+
+`--model` picks another model. An agent the image lacks is installed first, which costs time on every run; bake it into the image instead.
+
+## The image
+
+The image needs `lambox-init`, git, and `additionalOsCapabilities: ["ALL"]` so that `lambox-init`'s root can fence sessions. Build it with `lbx image build --privileged`. [`image/probe/variants/agent`](https://github.com/bnusunny/lambox/tree/main/image/probe/variants/agent) is a Dockerfile with all three agents baked in.
+
+## What the agent can reach
+
+The agent runs as an unprivileged user in a session that lambox-init fences with a cgroup BPF program:
+
+- **AWS:** `--session-role`, narrowed to Bedrock `InvokeModel` unless you give `--session-policy FILE`. The VM's execution role (`--execution-role`) must be allowed to assume it.
+- **git:** a GitHub token for `--repo` only, from the `--git-vendor` Lambda function, which holds a GitHub App's key and hands out short-lived installation tokens. The execution role must be allowed to invoke it. The token is read-only unless you ask for `--push` or `--pr`. A reference vendor is in [`image/probe/github-vendor`](https://github.com/bnusunny/lambox/tree/main/image/probe/github-vendor).
+- **Network:** Bedrock in the Region, github.com with `--repo`, and each `--allow` entry (a host, `*.domain`, an address or a network, optionally with `:port`). `--egress open` lifts the list. The instance metadata service is always refused.
+
+## The result
+
+The agent works on a new branch (`--branch`, default `lbx/agent-<id>`). At the end:
+
+| Option | What happens to the changes |
+|---|---|
+| none | Saved here as a patch (`--patch FILE`); apply it with `git am`. |
+| `--push` | Committed and pushed to the branch. |
+| `--pr` | Pushed and opened as a pull request against the default branch, with the task and the agent's summary as its description. The GitHub App then needs the Pull requests: read and write permission. |
+
+`--keep` leaves the VM running and prints its id. `--timeout` (default 1800 s) stops the agent, and `--max-turns` limits Claude Code's turns.
+
+## Many tasks at once
+
+```sh
+lbx agent run my-agent-image --repo OWNER/NAME --tasks tasks.json --parallel 3
+```
+
+Each task runs in its own VM and session. Every output line is labelled `[name]`, and the run ends with a table of task, agent, result, time, and patch or branch. Every task is checked before any VM starts, and the exit status is 0 only when all of them succeed.
+
+`tasks.json` is a JSON array. Each entry is a string, or an object with `task` and optional `name`, `branch`, `agent` and `model`:
+
+```json
+[
+  "Add a test for the empty-input case in src/parse.rs",
+  {"name": "docs", "task": "Document the --json flag in README.md", "agent": "codex"}
+]
+```
+
+A text file with one task per line works too. The other options apply to every task, and each task gets its own branch, `lbx/agent-<name>-<id>` by default.
+
+## Defaults from the environment
+
+`LAMBOX_EXECUTION_ROLE`, `LAMBOX_SESSION_ROLE` and `LAMBOX_GIT_VENDOR` stand in for their flags. With `--json`, lbx prints Claude Code's own `stream-json` lines and a final `{"event":"agent", ...}`.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/agent-files.html
+
+# For coding agents: schema, instructions and llms.txt
+
+Three things help a coding agent use `lbx` without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, and an `llms.txt` index of these docs.
+
+## `lbx schema`
+
+`lbx schema` prints one JSON document that describes the whole command line:
+
+```sh
+lbx schema | jq -r '.commands[].path'
+lbx schema | jq '.commands[] | select(.path == "exec")'
+lbx schema | jq '.exitCodes'
+```
+
+| Key | Content |
+|---|---|
+| `schemaVersion` | The layout of this document. It changes only when the layout does. |
+| `globalFlags` | Flags every command takes (`--region`, `--profile`, `--json`, `--context`). |
+| `commands` | A tree. Each command has `path`, `summary`, `arguments` and `commands`. A command without subcommands also has `output`. |
+| `commands[].arguments[]` | `name`, `kind` (`positional` or `flag`), `long`, `short`, `takesValue`, `valueName`, `required`, `repeatable`, `default`, `env` (the environment variable that sets it), `choices`, `help`. |
+| `commands[].output` | What the command prints on stdout with `--json`: `lines`, each with the `event` name (or null) and its `fields` with their types. |
+| `errorObject` | The object printed on stderr when `lbx` fails with `--json`. |
+| `exitCodes` | Every exit status of `lbx`, with its meaning. See [Exit codes and errors](../reference/exit-codes.md). |
+
+The arguments, defaults and environment variables are read from the same definitions that parse the command line, and the exit statuses from `EXIT_TABLE` in `crates/lbx/src/contract.rs`, next to the constants that choose them. A flag or default cannot differ from what `lbx` parses. The `--json` output shapes are written by hand next to them. A test fails when a command has no entry, and for the error object, the `exec` exit event and `health` it compares the keys with the code that prints them. For the other shapes, [Exit codes and errors](../reference/exit-codes.md) and the code are the authority.
+
+The checked-in copy is [`lbx-schema.json`](../lbx-schema.json). CI fails when it differs from `lbx schema`.
+
+## Instructions for your agent
+
+[`agent/lbx-agent-instructions.txt`](../agent/lbx-agent-instructions.txt) is a section to paste into the `AGENTS.md` (or `CLAUDE.md`, or your agent's equivalent) of a repository where an agent should use `lbx`. It tells the agent to pass `--json`, branch on exit statuses, retry only what is `retryable`, and always terminate the VMs it starts, and it lists the commands and exit statuses. It is generated from `lbx schema`, so the lists match your version of this documentation.
+
+```sh
+curl -sSfL https://bnusunny.github.io/lambox/agent/lbx-agent-instructions.txt >> AGENTS.md
+```
+
+It is Markdown with a `.txt` extension, because mdBook only publishes non-Markdown files as they are. The file is about 60 lines. Edit your copy to fit your project, for example to name the image your agent should use. This is what it contains:
+
+````markdown
+{{#include ../agent/lbx-agent-instructions.txt}}
+````
+
+The `AGENTS.md` at the root of the lambox repository is for people working on lambox itself, not for users of `lbx`.
+
+## `llms.txt`
+
+This site publishes [`llms.txt`](../llms.txt), an index of the pages with a one-line description each, and [`llms-full.txt`](../llms-full.txt), all the pages in one file. An agent that is given the site address can read these instead of crawling.
+
+## Keeping them current
+
+`lbx-schema.json`, the instructions, `llms.txt` and `llms-full.txt` are generated; do not edit them by hand.
+
+```sh
+python3 docs/book/agent_files.py          # regenerate
+python3 docs/book/agent_files.py --check  # what CI runs, as part of `make check`
+```
+
+Run `python3 docs/book/cli_reference.py` first when you changed a flag: `llms-full.txt` includes the CLI reference page. The prose of the instructions is in `docs/book/agent-instructions.template.md`. When you add a command that prints `--json`, add its output to `outputs()` in `crates/lbx/src/schema.rs`.
+
+---
+
+Source: https://bnusunny.github.io/lambox/guides/sam-plugin.html
+
+# SAM CLI plugin
+
+`lbx` is also a plugin for the [AWS SAM CLI](https://github.com/aws/aws-sam-cli), meant to appear as `sam microvm`. SAM CLI asks the binary for its manifest:
+
+```sh
+lbx plugin-manifest
+```
+
+The manifest declares one command group, `microvm`, with lbx's commands under it.
+
+## What plugin mode changes
+
+When SAM CLI launches lbx, it passes a context file (`SAM_CONTEXT_FILE`, schema 1) that describes the project. lbx then takes from it:
+- the Region and profile, so `--region` and `--profile` are not needed;
+- the project's `samconfig` settings;
+- the image: `lbx run MyImage` takes the template's logical ID, and with exactly one MicroVM image in the template the argument can be left out;
+- the egress connectors the template's image declares, as defaults for `--egress-connector`.
+
+Output follows SAM CLI's mode (`SAM_OUTPUT_MODE=json` means `--json`), and lbx stops cleanly on SAM CLI's stop signal.
+
+You can try plugin mode without SAM CLI by passing a context file yourself, with `--context FILE` or `LAMBOX_CONTEXT_FILE`.
+
+## Status
+
+The plugin side is implemented and tested through SAM CLI's own launcher. SAM CLI does not mount `sam microvm` yet, and does not yet write the template's MicroVM images into the context (the proposed `microvm_images` field, [design note](https://github.com/bnusunny/lambox/blob/main/docs/design/CONTEXT-SCHEMA-ADDITION.md)). Until it does, pass the image name to `lbx run`.
+
+---
+
+Source: https://bnusunny.github.io/lambox/sdks/rust.html
+
+# Rust SDK
+
+The `lambox` crate is the SDK the CLI is built on:
+
+- `Microvms`: the control plane (run, get, list, suspend, resume, terminate, wait), over `aws-sdk-lambdamicrovms`.
+- `Daemon`: the client for `lambox-init` in a VM: exec with output that follows reconnects, files and tar, and TCP tunnels.
+- `image` and `package`: MicroVM images, from a build-context directory to a built version.
+- `proto`: the protocol types, re-exported from `lambox-proto`.
+
+From release 0.1.0 the crate is on crates.io (`lambox`, with `lambox-proto` for the protocol types):
+
+```sh
+cargo add lambox
+```
+
+Until then, depend on it from git:
+
+```toml
+[dependencies]
+lambox = { git = "https://github.com/bnusunny/lambox", tag = "v0.0.1" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+## Example
+
+This is [`crates/lambox/examples/quickstart.rs`](https://github.com/bnusunny/lambox/blob/main/crates/lambox/examples/quickstart.rs), which CI compiles:
+
+```rust
+{{#include ../../../../crates/lambox/examples/quickstart.rs}}
+```
+
+Run it with:
+
+```sh
+cargo run -p lambox --example quickstart -- my-image
+```
+
+## Notes
+
+- `Microvms::from_env(profile, region)` reads the usual AWS configuration.
+- `Microvms::daemon` returns a client for the VM's platform endpoint, which authenticates with platform auth tokens for port 9100 (`CreateMicrovmAuthToken`). `Daemon::wait_ready` waits until the daemon reports `ready`.
+- Exec ids are chosen by the client. Repeating an identical start request returns the existing exec, so a retry after a dropped connection is safe.
+- `Daemon::exec_follow` yields `Stdout`, `Stderr`, `Gap` (bytes the daemon's buffer dropped) and `Exit` events, and reconnects from the last byte it received.
+- `Daemon::exec_run` starts an exec and returns its follower. On a daemon that lists `exec-start-stream` in its health, the start and the output share one WebSocket, so a command costs one request against the VM endpoint's request rate instead of three. On older daemons it falls back to `exec_start` plus `exec_follow`. Call `ExecFollower::ack` after the exit to release the exec.
+- `Daemon::keepalive(interval)` keeps the VM from an idle suspend while the handle (or a clone) lives, by asking for its health every `interval`. It is off by default; see [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
+- `Daemon::forward(remote_port, local_port)` listens on `127.0.0.1` and opens a tunnel for each local connection, so it keeps working across a suspend and resume. Connections in flight at the suspend are reset. `PortForward::errors()` lists the failures.
+- The API docs: `cargo doc -p lambox --open`.
+
+---
+
+Source: https://bnusunny.github.io/lambox/sdks/python.html
+
+# Python SDK
+
+The `lambox` package has the same operations as the Rust SDK, in two APIs:
+
+- `lambox`: synchronous. `Microvms` for the control plane, `Daemon` for `lambox-init` in a VM.
+- `lambox.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP tunnels run on the event loop; the short calls (boto3, the daemon's HTTP requests) run in a worker thread through the sync client.
+
+Requires Python 3.10 or later, `boto3>=1.43.35` (the first release with the Lambda MicroVMs model) and `websockets>=14.2`. From release 0.1.0 the package is on PyPI as `lambox`: `pip install lambox`. Until then, install it from git:
+
+```sh
+pip install 'git+https://github.com/bnusunny/lambox@v0.0.1#subdirectory=sdks/python'
+```
+
+## Sync
+
+```python
+from lambox import Microvms
+
+vms = Microvms(region="us-west-2")
+vm = vms.run("my-image")                 # waits until the daemon is ready
+try:
+    d = vms.daemon(vm.microvm_id)
+    r = d.run(["python3", "-c", "print(6 * 7)"])
+    print(r.exit_code, r.stdout)
+    with open("data.csv", "rb") as f:
+        d.upload("/workspace/data.csv", f, mkdirs=True)
+    with d.forward(5432) as fwd:         # 127.0.0.1:<fwd.port> here -> 5432 in the VM
+        print("postgres is at port", fwd.port)
+finally:
+    vms.terminate(vm.microvm_id)
+```
+
+## asyncio
+
+```python
+import asyncio
+from lambox.aio import AsyncMicrovms
+
+async def main():
+    vms = AsyncMicrovms(region="us-west-2")
+    vm = await vms.run("my-image")
+    try:
+        d = await vms.daemon(vm.microvm_id)
+        results = await asyncio.gather(*(d.run(["sh", "-c", f"echo {i}"]) for i in range(10)))
+        print([r.stdout for r in results])
+        async with d.forward(8080) as fwd:
+            print("the VM's port 8080 is at 127.0.0.1:%d" % fwd.port)
+    finally:
+        await vms.terminate(vm.microvm_id)
+
+asyncio.run(main())
+```
+
+Downloads and an exec's events are async iterators (`async for`).
+
+## Commands
+
+`run` starts a command and streams its output over one WebSocket when the daemon lists `exec-start-stream` in its health, so each command costs one request against the VM endpoint's request rate. With older daemons it uses three requests (start, stream, ack). `exec_run(request)` does the same and returns the follower; call its `ack()` after the exit.
+
+## Keepalive and forwards
+
+`vms.daemon(id, keepalive=30)` (the same on `AsyncMicrovms.daemon`) asks for the daemon's health every 30 seconds while the handle lives, so the platform does not suspend the VM for being idle; `d.close()` stops it. Use half the idle timeout or less. See [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
+
+`forward` opens one tunnel per local connection. After the VM suspends and resumes, connections that were open are reset (`ConnectionResetError`) and new ones work, with no reopening.
+
+## Images and versions
+
+`run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(..., image_version="2")` starts version `2.0` instead of the latest active one; an inactive version (a failed build, or one retired) is refused with the reason before anything starts. `image_versions(image)` lists the versions oldest first. `execution_role=ARN` sets the IAM role the VM runs as, and `get(id).execution_role_arn` reports it.
+
+## Types
+
+The protocol types in `lambox._types` are generated from `schema/` by `cargo xtask types`. Do not edit them by hand.
+
+---
+
+Source: https://bnusunny.github.io/lambox/sdks/node.html
+
+# Node.js SDK
+
+The `lambox` package for Node.js 22 or later is ESM, written in TypeScript, and ships its types. It has the same operations as the Python SDK:
+
+- `Microvms`: the control plane (run, get, list, suspend, resume, terminate), over the AWS SDK for JavaScript v3.
+- `Daemon`: the client for `lambox-init` in a VM: commands with output that follows reconnects, files and tar, and TCP port forwarding.
+
+`vms.daemon(id, { keepalive: 30 })` asks for the daemon's health every 30 seconds until `d.close()`, so the platform does not suspend the VM for being idle. `daemon.forward(port)` opens one tunnel per local connection: after a suspend and resume, connections that were open are reset (`ECONNRESET`) and new ones work. See [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
+
+From release 0.1.0 the package is on npm as `lambox`: `npm install lambox`. Until then, build it from a checkout:
+
+```sh
+git clone https://github.com/bnusunny/lambox
+cd lambox/sdks/node && npm ci && npm run build
+npm install /path/to/lambox/sdks/node     # from your project
+```
+
+## Example
+
+```js
+import { Microvms } from "lambox";
+
+const vms = new Microvms({ region: "us-west-2" });
+const vm = await vms.run("my-image"); // resolves once the daemon is ready
+try {
+  const d = await vms.daemon(vm.microvmId);
+  const results = await Promise.all([1, 2, 3].map((i) => d.run(["sh", "-c", `echo ${i}`])));
+  console.log(results.map((r) => r.stdout.toString()));
+  const fwd = await d.forward(8080); // 127.0.0.1:<fwd.port> here -> 8080 in the VM
+  await fwd.close();
+} finally {
+  await vms.terminate(vm.microvmId);
+}
+```
+
+## Commands
+
+`run` starts a command and streams its output over one WebSocket when the daemon lists `exec-start-stream` in its health, so each command costs one request against the VM endpoint's request rate. With older daemons it uses three requests (start, stream, ack). `execRun(request)` does the same and returns the follower; call its `ack()` after the exit.
+
+## Images and versions
+
+`run` takes an image name or ARN. A name is looked up among the account's images, skipping deleted ones. `run(image, { imageVersion: "2" })` starts version `2.0` instead of the latest active one; an inactive version (a failed build, or one retired) is refused with the reason before anything starts. `imageVersions(image)` lists the versions oldest first. `executionRole` sets the IAM role the VM runs as, and `get(id).executionRoleArn` reports it.
+
+## Types
+
+`src/types.ts` is generated from `schema/` by `cargo xtask types`. Do not edit it by hand.
+
+---
+
+Source: https://bnusunny.github.io/lambox/concepts/architecture.html
+
+# How lbx works
+
+```text
+ your machine                                   Lambda MicroVM
+┌──────────────────────┐   HTTPS / WebSocket   ┌───────────────────────────────┐
+│ lbx CLI, or an SDK   │ ───────────────────▶  │ platform endpoint (auth token)│
+│                      │                       │            │                  │
+│ control plane calls ─┼──▶ Lambda MicroVMs    │            ▼  port 9100       │
+│ (run, get, suspend)  │    API                │ lambox-init  (PID 1, entrypoint) │
+└──────────────────────┘                       │   ├─ your app (CMD), hooks    │
+                                               │   ├─ exec, files, tar         │
+                                               │   ├─ TCP tunnels              │
+                                               │   └─ sessions (agents)        │
+                                               └───────────────────────────────┘
+```
+
+## Two planes
+
+- **Control plane.** Starting, listing, suspending, resuming and terminating VMs, and building images, are Lambda MicroVMs API calls, made with your AWS credentials.
+- **Data plane.** Everything inside a VM goes to `lambox-init` on port 9100, through the VM's platform endpoint, with an auth token from `CreateMicrovmAuthToken`.
+
+## lambox-init
+
+`lambox-init` is the image's entrypoint, so it runs as the VM's first process. It:
+
+- **supervises the app** given as the image's `CMD`: starts it, reaps it, and by default exits with the app's status so the platform ends the VM;
+- **answers the platform's lifecycle hooks** (ready, run, suspend, resume, terminate) on port 9100, and forwards them to the app when the app serves its own;
+- **runs commands** with output kept in a per-command buffer (8 MiB per stream by default), so a client that reconnects after a suspend and resume carries on from the last byte it received;
+- **moves files**: single files atomically, directories as tar streams confined to their target;
+- **carries TCP tunnels** to ports inside the VM, for `port-forward` and `ssh`;
+- **runs sessions**: an unprivileged user with a cgroup network fence and brokered AWS and git credentials, for coding agents.
+
+## The protocol
+
+The clients and `lambox-init` speak a versioned HTTP and WebSocket protocol. `lbx health` shows the protocol version. A client refuses a daemon whose protocol major version it does not speak and says which side to update.
+
+The protocol types live in the `lambox-proto` crate. From them:
+- `cargo xtask schema` writes JSON Schemas to `schema/`;
+- `cargo xtask types` generates the Python and Node.js SDKs' types from those schemas;
+- `schema/vectors/*.json` hold language-neutral valid and invalid cases, which the Rust, Python and Node.js tests all run.
+
+CI fails if a committed schema or generated type file is stale. The wire format is specified in [`PROTOCOL-DRAFT.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/PROTOCOL-DRAFT.md).
+
+## The crates
+
+| Crate | Role |
+|---|---|
+| `lbx` | The CLI. |
+| `lambox-init` | The in-guest daemon. |
+| `lambox` | The Rust SDK: control plane, daemon client, images. |
+| `lambox-proto` | Protocol types, the source of the schemas. |
+| `lambox-plugin` | The SAM CLI plugin contract: manifest and context. |
+| `lambox-bpf` | The `bpf(2)` calls behind session fences, the only crate allowed `unsafe`. |
+| `lambox-testkit` | Runs `schema/vectors` against the schemas and the Rust types. |
+| `lambox-probe` | A test server that stands in for `lambox-init` in platform tests. |
+| `xtask` | Code generation: `cargo xtask schema`, `cargo xtask types`. |
+
+---
+
+Source: https://bnusunny.github.io/lambox/concepts/security.html
+
+# Access and security
+
+## Who can use a VM
+
+Access to a VM is the AWS permission to call `CreateMicrovmAuthToken` on it. The CLI and SDKs mint a short-lived token for the daemon's port (9100) and send every request through the platform endpoint, which checks it. `lambox-init` has no token or password of its own.
+
+So the same IAM policies that govern the VM govern everything lbx does in it. To let someone use VMs without starting them, grant `CreateMicrovmAuthToken` (and `GetMicrovm`) on those VMs only.
+
+## Inside the VM
+
+- `lambox-init` listens on `127.0.0.1` and is reached through the platform's proxy. It serves requests that come from that proxy and refuses processes in the container that try to call it (403 `E_FORBIDDEN_PEER`). Commands run as root by default, so this keeps the daemon from being a way for an unprivileged process to become root.
+- Anyone who can create a token for the VM can open a TCP tunnel to any port in the guest, unless the image limits them. Set `LAMBOX_INIT_TCP_ALLOWED_PORTS` (for example `8081`, or `8081,9000-9010`) in the image to list the only ports tunnels may reach. A tunnel to any other port is refused with 403 `E_TCP_PORT_DENIED`, which is not retryable. The daemon's own port and the credentials port are never reachable through a tunnel, whatever the list says. The list limits tunnels only: exec and file transfer still give a token holder a root shell, so it narrows what a port-forward-only caller can reach, not what a token holder can do.. With the list set, `lbx ssh` works only if `2222` is in it. See [Environment variables](../reference/environment.md).
+- Commands run the given program directly, never through a shell, with an empty environment unless asked otherwise, and with a timeout the daemon enforces.
+- File uploads and tar extraction stay beneath their target and never follow a symbolic link on the way.
+
+## Sessions for coding agents
+
+`lbx agent run` runs the agent as an unprivileged user in a session that `lambox-init` creates:
+
+- a cgroup with a BPF program that allows only the session's network allow list (by name, `*.domain`, address or network) and always refuses the instance metadata service;
+- AWS credentials from a session role narrowed by a session policy, served on a loopback endpoint only that session can use;
+- a git credential for one repository, from a token vendor function, read-only unless the run pushes.
+
+The design is in [`CREDENTIAL-BROKER.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CREDENTIAL-BROKER.md).
+
+## SSH
+
+`lbx ssh` starts `sshd` on `127.0.0.1:2222` in the VM, so the daemon's authenticated tunnel is the only way to it. Keys are made per session and removed afterwards, the host key is pinned through the same channel, and password login is off. See [SSH and editors](../guides/ssh.md).
+
+## On your machine
+
+- `lbx port-forward` listens on loopback only.
+- `lbx ssh --config` keeps its key in `~/.lambox/ssh/<id>/`, mode 0700.
+
+## Reporting a vulnerability
+
+Please report a security problem privately, not in a public issue: on the [repository](https://github.com/bnusunny/lambox), choose Security, then Report a vulnerability. See [SECURITY.md](https://github.com/bnusunny/lambox/blob/main/SECURITY.md).
+
+---
+
+Source: https://bnusunny.github.io/lambox/reference/cli.html
+
+# CLI reference
+
+Generated from `lbx --help` by `docs/book/cli_reference.py`; do not edit by hand.
+
+## `lbx`
+
+```text
+CLI for AWS Lambda MicroVMs
+
+Usage: lbx [OPTIONS] <COMMAND>
+
+Commands:
+  run              Start a MicroVM from an image and wait until its daemon is ready. Prints the id
+  list             List MicroVMs in the region
+  get              Show one MicroVM
+  health           Report the daemon's health and protocol version
+  suspend          Suspend a MicroVM
+  resume           Resume a suspended MicroVM
+  terminate        Terminate a MicroVM
+  exec             Run a command in a MicroVM. Exits with the command's status
+  cp               Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
+  port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
+  agent            Run a coding agent on a task in a fresh MicroVM
+  image            Build and manage MicroVM images
+  ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
+  plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
+  schema           Print every command, flag, exit code and `--json` output shape as one JSON document
+  help             Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+  -V, --version            Print version
+
+Exit codes:
+  0  success
+  1  failure with no more specific code
+  2  usage: the command line or a setting is wrong
+  3  AWS credentials missing, expired or invalid
+  4  access denied
+  5  throttled: wait and run it again
+  6  not found: the VM, image, version or path does not exist
+  7  timed out waiting for a state
+  8  the platform or the VM's daemon failed or could not be reached
+
+`exec` and `agent run` exit with the remote command's own status when it ran
+(124 for --timeout), so a status above can also be the command's. With --json an
+`lbx` failure is one JSON object on stderr: code, message, retryable, hint.
+```
+
+### `lbx run`
+
+```text
+Start a MicroVM from an image and wait until its daemon is ready. Prints the id
+
+Usage: lbx run [OPTIONS] [IMAGE]
+
+Arguments:
+  [IMAGE]  Image name or ARN, or in plugin mode the template's logical ID. Optional when the template has exactly one MicroVM image
+
+Options:
+      --payload <PAYLOAD>              The app's own run-hook payload, delivered to its /run hook
+      --region <REGION>                AWS region. Defaults to the AWS configuration
+      --idle-timeout <IDLE_TIMEOUT>    Seconds without outside traffic before the VM suspends [default: 900]
+      --profile <PROFILE>              AWS profile
+      --json                           Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --suspended-for <SUSPENDED_FOR>  Seconds a suspended VM is kept before it ends [default: 300]
+      --context <FILE>                 A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --no-auto-resume                 Do not resume a suspended VM when a request arrives
+      --max-duration <MAX_DURATION>    Most seconds the VM may live [default: 3600]
+      --egress-connector <ARN>         A network connector ARN for outbound traffic. Repeatable. In plugin mode, defaults to the connectors the template's image declares
+      --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LAMBOX_EXECUTION_ROLE=]
+      --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
+      --image-version <VERSION>        The image version to start. Default: the image's latest active version
+  -h, --help                           Print help
+```
+
+### `lbx list`
+
+```text
+List MicroVMs in the region
+
+Usage: lbx list [OPTIONS]
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx get`
+
+```text
+Show one MicroVM
+
+Usage: lbx get [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx health`
+
+```text
+Report the daemon's health and protocol version
+
+Usage: lbx health [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx suspend`
+
+```text
+Suspend a MicroVM
+
+Usage: lbx suspend [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --wait               
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx resume`
+
+```text
+Resume a suspended MicroVM
+
+Usage: lbx resume [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --wait               
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx terminate`
+
+```text
+Terminate a MicroVM
+
+Usage: lbx terminate [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx exec`
+
+```text
+Run a command in a MicroVM. Exits with the command's status
+
+Usage: lbx exec [OPTIONS] <ID> -- <COMMAND>...
+
+Arguments:
+  <ID>          
+  <COMMAND>...  The program and its arguments
+
+Options:
+  -i, --interactive        Forward this terminal's stdin to the command
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --cwd <CWD>          
+      --profile <PROFILE>  AWS profile
+  -e, --env <KEY=VALUE>    KEY=VALUE, added to an otherwise empty environment. Repeatable
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --inherit-env        Start from the image's environment instead of an empty one
+  -u, --user <USER>        
+      --timeout <TIMEOUT>  Seconds before the daemon stops the command
+  -h, --help               Print help
+```
+
+### `lbx cp`
+
+```text
+Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
+
+Usage: lbx cp [OPTIONS] <SOURCE> <DESTINATION>
+
+Arguments:
+  <SOURCE>       
+  <DESTINATION>  
+
+Options:
+  -p, --parents            Create missing parent directories of a file's destination in the VM
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx port-forward`
+
+```text
+Forward a port on this machine's loopback to a port inside the MicroVM
+
+Usage: lbx port-forward [OPTIONS] <ID> <PORTS>
+
+Arguments:
+  <ID>     
+  <PORTS>  `[LOCAL:]REMOTE`, for example `5432` or `15432:5432`. LOCAL 0 picks a free port
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx agent`
+
+```text
+Run a coding agent on a task in a fresh MicroVM
+
+Usage: lbx agent [OPTIONS] <COMMAND>
+
+Commands:
+  run   Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx agent run`
+
+```text
+Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
+
+Usage: lbx agent run [OPTIONS] --execution-role <ARN> <IMAGE>
+
+Arguments:
+  <IMAGE>
+          Image name or ARN: one with lambox-init and git, created with `additionalOsCapabilities: ["ALL"]` so the daemon can fence a session. An agent the image lacks is installed first (npm, or Kiro's installer)
+
+Options:
+      --agent <AGENT>
+          The coding agent
+
+          Possible values:
+          - claude: Claude Code on Bedrock, through the session role
+          - codex:  OpenAI Codex CLI on Bedrock (`amazon-bedrock-runtime`), through the session role
+          - kiro:   Kiro CLI, on Kiro's own service, with `KIRO_API_KEY` from this machine's environment
+          
+          [default: claude]
+
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+      --profile <PROFILE>
+          AWS profile
+
+      --task <TASK>
+          The task: the prompt the agent gets
+
+      --json
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+
+      --task-file <FILE>
+          Read the task from a file
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+
+      --tasks <FILE>
+          Run many tasks, each in its own VM: a JSON array of tasks (a string, or an object with `task` and optional `name`, `branch`, `agent`, `model`), or a text file with one task per line (`#` lines skipped). The other options apply to every task
+
+      --parallel <PARALLEL>
+          With --tasks, how many run at once (1 to 16)
+          
+          [default: 3]
+
+      --repo <OWNER/NAME>
+          A GitHub repository to clone into the agent's workspace: OWNER/NAME
+
+      --git-vendor <FUNCTION>
+          The token vendor for github.com: a Lambda function name or ARN. Needed with --repo
+          
+          [env: LAMBOX_GIT_VENDOR=]
+
+      --branch <BRANCH>
+          The branch the agent works on, created from the default branch. Default `lbx/agent-<VM id prefix>`
+
+      --push
+          Commit the agent's changes and push the branch. The session's token then gets `contents: write`; otherwise read only, and the changes are saved as a patch
+
+      --pr
+          Push the branch and open a pull request against the repository's default branch, with the task and the agent's summary as its description. The session's token gets `pull_requests: write` too, so the GitHub App behind --git-vendor needs that permission; the pull request is opened by the App
+
+      --patch <FILE>
+          Where to save the agent's changes as a patch. Default `./<branch with / as ->.patch`, for example `./lbx-agent-5bb53452.patch`
+
+      --execution-role <ARN>
+          The VM's execution role. It must be allowed to assume --session-role and to invoke --git-vendor
+          
+          [env: LAMBOX_EXECUTION_ROLE=]
+
+      --session-role <ARN>
+          The role the agent's AWS calls use. Narrowed to Bedrock InvokeModel unless --session-policy is given. Needed for the Bedrock agents (claude, codex)
+          
+          [env: LAMBOX_SESSION_ROLE=]
+
+      --session-policy <FILE>
+          An IAM policy document (JSON file) that narrows --session-role instead
+
+      --egress <EGRESS>
+          Possible values:
+          - allow: Only the allow list: Bedrock, github.com with --repo, and each --allow
+          - open:  Everything except the metadata service
+          
+          [default: allow]
+
+      --allow <ENTRY>
+          Another host, `*.domain`, address or network the agent may reach, optionally with `:port`. Repeatable. For example `registry.npmjs.org` or `pypi.org`
+
+      --model <MODEL>
+          The model. Default: `us.anthropic.claude-sonnet-4-6` for claude, `us.openai.gpt-6-astra` for codex (Bedrock inference profiles), Kiro's own default for kiro
+
+      --small-model <SMALL_MODEL>
+          Claude Code's model for small, fast calls
+          
+          [default: us.anthropic.claude-haiku-4-5-20251001-v1:0]
+
+      --max-turns <MAX_TURNS>
+          Most turns (claude only)
+          
+          [default: 50]
+
+      --timeout <TIMEOUT>
+          Seconds the agent may run before it is stopped
+          
+          [default: 1800]
+
+      --keep
+          Leave the VM running at the end, and print its id, instead of terminating it
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+### `lbx image`
+
+```text
+Build and manage MicroVM images
+
+Usage: lbx image [OPTIONS] <COMMAND>
+
+Commands:
+  init      Write a starter Dockerfile for an lbx image into DIR
+  build     Build DIR (a Dockerfile and its build context) into an image, or a new version of it
+  list      List the account's images, or with --managed the platform's base images
+  get       Show one image and the builds of its latest version
+  versions  List an image's versions
+  logs      Print an image's build log from CloudWatch
+  retire    Mark a version INACTIVE
+  restore   Mark a version ACTIVE again
+  delete    Delete an image, or one of its versions
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image init`
+
+```text
+Write a starter Dockerfile for an lbx image into DIR
+
+Usage: lbx image init [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image build`
+
+```text
+Build DIR (a Dockerfile and its build context) into an image, or a new version of it
+
+Usage: lbx image build [OPTIONS] --name <NAME> --build-role <ARN> --bucket <BUCKET> <DIR>
+
+Arguments:
+  <DIR>  The directory with the Dockerfile; its contents are the build context
+
+Options:
+      --name <NAME>                   The image's name. An existing image of this name gets a new version
+      --region <REGION>               AWS region. Defaults to the AWS configuration
+      --build-role <ARN>              The IAM role the platform builds the image with: trusted by lambda.amazonaws.com, may read the bucket and write the build log [env: LAMBOX_BUILD_ROLE=]
+      --profile <PROFILE>             AWS profile
+      --bucket <BUCKET>               The S3 bucket the build context goes to [env: LAMBOX_IMAGE_BUCKET=]
+      --json                          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>                A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --prefix <PREFIX>               The key prefix in the bucket [default: lambox-images]
+      --arch <ARCH>                   The CPU architecture to build the image for. --lambox-init must be a static build for it [default: arm64] [possible values: arm64, x86_64]
+      --lambox-init <PATH>            The lambox-init binary to add to the build context, as ./lambox-init: a static build for --arch [env: LAMBOX_INIT_BIN=]
+      --no-lambox-init                Add no lambox-init: the Dockerfile gets it itself. Wins over --lambox-init and LAMBOX_INIT_BIN
+      --memory <MEMORY>               Minimum memory, in MiB [default: 512]
+      --privileged                    additionalOsCapabilities ["ALL"]: lambox-init's root may then fence sessions (`lbx agent run` needs it)
+      --env <KEY=VALUE>               KEY=VALUE baked into the image. Repeatable
+      --egress-connector <ARN>        A network connector ARN for the image's egress. Repeatable
+      --base-image <ARN>              The base image. Default: the platform's Amazon Linux 2023 base
+      --base-image-version <VERSION>  
+      --description <DESCRIPTION>     
+      --tag <KEY=VALUE>               KEY=VALUE tag, on a new image. Repeatable
+      --kms-key <ARN>                 
+      --no-wait                       Return once the platform has the request, without waiting for the build
+  -h, --help                          Print help
+```
+
+#### `lbx image list`
+
+```text
+List the account's images, or with --managed the platform's base images
+
+Usage: lbx image list [OPTIONS]
+
+Options:
+      --managed            
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image get`
+
+```text
+Show one image and the builds of its latest version
+
+Usage: lbx image get [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image versions`
+
+```text
+List an image's versions
+
+Usage: lbx image versions [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image logs`
+
+```text
+Print an image's build log from CloudWatch
+
+Usage: lbx image logs [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --since <SINCE>      Minutes of log to print, back from now [default: 60]
+      --lines <LINES>      Lines at most [default: 200]
+      --profile <PROFILE>  AWS profile
+      --follow             Keep printing new lines until interrupted
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image retire`
+
+```text
+Mark a version INACTIVE
+
+Usage: lbx image retire [OPTIONS] <NAME> <VERSION>
+
+Arguments:
+  <NAME>     
+  <VERSION>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image restore`
+
+```text
+Mark a version ACTIVE again
+
+Usage: lbx image restore [OPTIONS] <NAME> <VERSION>
+
+Arguments:
+  <NAME>     
+  <VERSION>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx image delete`
+
+```text
+Delete an image, or one of its versions
+
+Usage: lbx image delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --version <VERSION>  
+      --profile <PROFILE>  AWS profile
+      --yes                Do not ask first
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx ssh`
+
+```text
+Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
+
+Usage: lbx ssh [OPTIONS] <ID> [-- <SSH_ARGS>...]
+
+Arguments:
+  <ID>           
+  [SSH_ARGS]...  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+  -u, --user <USER>        The user to log in as [default: root]
+      --port <PORT>        The guest port sshd listens on, on 127.0.0.1 [default: 2222]
+      --profile <PROFILE>  AWS profile
+      --config             Print a `Host` entry for ~/.ssh/config (for ssh, scp and VS Code Remote-SSH) instead of connecting. Its key, in ~/.lambox/ssh/ID/, stays authorized until --revoke
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+      --revoke             Remove the --config key from the VM and delete it here
+  -h, --help               Print help
+```
+
+### `lbx plugin-manifest`
+
+```text
+Print the plugin manifest SAM CLI reads before it launches this binary
+
+Usage: lbx plugin-manifest [OPTIONS]
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx schema`
+
+```text
+Print every command, flag, exit code and `--json` output shape as one JSON document
+
+Usage: lbx schema [OPTIONS]
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+---
+
+Source: https://bnusunny.github.io/lambox/reference/exit-codes.html
+
+# Exit codes and errors
+
+`lbx` reports a failure the same way on every command, so a script or a coding agent can tell what went wrong and whether to try again.
+
+## Exit codes
+
+| Code | Meaning | Error `code` values |
+|---|---|---|
+| 0 | Success | |
+| 1 | Failure with no more specific code | `E_AWS`, `E_INVALID`, `E_IO`, `E_PROTOCOL`, and the daemon's `E_BAD_REQUEST`, `E_EXEC_CONFLICT`, `E_EXEC_START`, `E_EXEC_EVICTED`, `E_FS_LIMIT`, `E_FS_INVALID`, `E_SESSION_CONFLICT`, `E_SESSION_UNFENCED` |
+| 2 | Usage: the command line or a setting is wrong | `E_USAGE` |
+| 3 | AWS credentials missing, expired or invalid | `E_NO_CREDENTIALS`, `E_BAD_CREDENTIALS` |
+| 4 | Access denied | `E_ACCESS_DENIED`, `E_FORBIDDEN_PEER`, `E_FS_DENIED`, `E_TCP_PORT_DENIED`, and an `E_HTTP` of 401 or 403 |
+| 5 | Throttled: wait, then run it again | `E_THROTTLED`, `E_EXEC_LIMIT`, `E_TCP_LIMIT`, and an `E_HTTP` of 429 |
+| 6 | Not found: the VM, image, version or path does not exist | `E_NOT_FOUND`, `E_FS_NOT_FOUND`, `E_EXEC_NOT_FOUND`, `E_SESSION_NOT_FOUND`, and an `E_HTTP` of 404 |
+| 7 | Timed out waiting for a state | `E_TIMEOUT` |
+| 8 | The platform or the VM's daemon failed, or could not be reached | `E_PLATFORM`, `E_TRANSPORT`, `E_NOT_READY`, `E_TCP_CONNECT`, `E_FS_IO`, `E_INTERNAL`, and an `E_HTTP` of 500 to 599 |
+
+`E_NOT_FOUND` is also what `lbx run` reports for an image name that does not exist, and `lbx cp` for a missing local or VM path.
+
+### The remote command's status
+
+`lbx exec` and `lbx agent run` exit with the status of what they ran, as before:
+
+- the command's own exit status;
+- 128 plus the signal number when a signal ended it;
+- 124 when `--timeout` stopped it;
+- 137 when the daemon killed it.
+
+These share numbers with the table. A command that exits 6 makes `lbx exec` exit 6. To tell the two apart, use `--json`: when `lbx` itself fails, stderr holds an error object (below), and when the command ran, stdout ends with an `exit` event that has `kind` and `code` ([`exec`](#json-output)).
+
+## The error object
+
+With `--json` (or `LAMBOX_OUTPUT_MODE=json` or `SAM_OUTPUT_MODE=json`), a failure is one JSON object on **stderr**. stdout stays for results, so a script can read stdout as JSON lines and branch on the exit status. The error object is the last line of stderr. Progress messages may come before it.
+
+```json
+{"event":"error","code":"E_THROTTLED","message":"ThrottlingException: Rate exceeded","retryable":true,"hint":"The service is limiting requests. Wait a few seconds and run the command again.","exitCode":5}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `event` | string | Always `"error"`. |
+| `code` | string | A stable name for the failure, from the table above. |
+| `message` | string | What the service or `lbx` said. Do not parse it. |
+| `retryable` | boolean | Whether running the same command again may succeed. It is the Rust SDK's `Error::retryable()`: for a daemon error, the daemon's own flag; for HTTP, 429 and 502 to 504; for a connection failure, true; for an AWS error, true for throttling and service failures only. |
+| `hint` | string or null | What to do next, when `lbx` knows. |
+| `exitCode` | number | The exit status of this process. |
+
+A command line that clap rejects (an unknown flag, a missing argument) gets the same object with `E_USAGE` and exit status 2, when `--json` appears before any `--` or the environment asks for JSON. Without `--json`, errors are text on stderr: `lbx: <message>`, then `lbx: hint: <hint>` when there is one.
+
+Retrying `retryable` errors is safe for reads. For `lbx run`, a failure after the service accepted the request may leave a VM running; list VMs before running it again.
+
+## JSON output
+
+`--json` works on every command. Each line on stdout is one JSON object. Shapes that existed before 0.2.0 did not change.
+
+| Command | stdout with `--json` |
+|---|---|
+| `run` | `{"event":"ready"\|"started","microvmId","endpoint","image","logicalId"}` |
+| `list`, `get` | one object per VM: `microvmId`, `state`, `endpoint`, `imageArn`, `imageVersion`, `startedAt`, `stateReason`, `executionRoleArn` |
+| `health` | the daemon's health object |
+| `suspend`, `resume` | `{"event":"suspend"\|"resume","microvmId","waited","state"}`. `state` is the state `--wait` ended in, and `null` without `--wait`. |
+| `terminate` | `{"event":"terminate","microvmId","waited":false,"state":null}` |
+| `exec` | events, see below |
+| `cp` | `{"event":"copied","direction":"upload"\|"download","source","target","bytes","seconds","members"}`. `members` is the number of archive members for a directory upload, else `null`. `target` is the path the data landed at. |
+| `port-forward` | first line `{"event":"listening","microvmId","local":"127.0.0.1:PORT","port","remote"}`. `port` is the one chosen when you asked for 0. Nothing follows. |
+| `agent run` | as before: `{"event":"agent", ...}` |
+| `image build` | as before: `{"event":...}` lines |
+| `image list`, `get`, `versions` | as before |
+| `image init` | `{"event":"initialized","dockerfile"}` |
+| `image retire`, `restore` | `{"event":"retired"\|"restored","image","version"}` |
+| `image delete` | `{"event":"deleting","image","version"}`. Declining the question is an error (exit 1, `E_INVALID`, message `not deleted`). |
+| `image logs` | `{"event":"log","line"}` per line |
+| `ssh --config` | `{"event":"ssh-config","microvmId","host","keyDir","config"}`. `config` is the `Host` block as text. |
+| `ssh --revoke` | `{"event":"revoked","microvmId","hadKey"}` |
+| `ssh` (a session), `tcp-pipe` | not JSON: they carry a terminal or raw bytes. `--json` only changes how their failures are reported. |
+
+### `exec`
+
+With `--json`, the command's output does not go to stdout and stderr as raw bytes. It arrives as events, so the stream stays valid JSON:
+
+```json
+{"event":"stdout","data":"hello\n"}
+{"event":"stderr","data":"warning\n"}
+{"event":"gap","stream":"stdout","bytes":4096,"from":1048576,"to":1052672}
+{"event":"exit","kind":"exited","code":3,"signal":null,"stdoutBytes":6,"stderrBytes":8,"truncated":false,"exitCode":3}
+```
+
+- `stdout` and `stderr` carry text in `data`. Bytes that are not valid UTF-8 become U+FFFD and the event also has `"lossy":true`. For exact bytes, use `lbx cp` or redirect inside the VM.
+- `gap` says the daemon dropped output that the client was too slow to read.
+- `exit` is always last. `kind` is `exited`, `signaled`, `timeout` or `killed`; `code` and `signal` are the daemon's; `exitCode` is the status `lbx` exits with.
+
+---
+
+Source: https://bnusunny.github.io/lambox/reference/environment.html
+
+# Environment variables
+
+## lbx
+
+| Variable | Stands in for | Meaning |
+|---|---|---|
+| `AWS_PROFILE`, `AWS_REGION` and the rest of the AWS configuration | `--profile`, `--region` | Credentials and Region, read the usual way. |
+| `LAMBOX_OUTPUT_MODE=json` | `--json` | Machine-readable output. |
+| `LAMBOX_CONTEXT_FILE` | `--context` | A SAM CLI plugin context file. |
+| `LAMBOX_BUILD_ROLE` | `image build --build-role` | The role the platform builds images with. |
+| `LAMBOX_IMAGE_BUCKET` | `image build --bucket` | The bucket for build contexts. |
+| `LAMBOX_INIT_BIN` | `image build --lambox-init` | The `lambox-init` binary to add to a build context. |
+| `LAMBOX_EXECUTION_ROLE` | `run --execution-role`, `agent run --execution-role` | The VM's execution role. |
+| `LAMBOX_SESSION_ROLE` | `agent run --session-role` | The role the agent's AWS calls use. |
+| `LAMBOX_GIT_VENDOR` | `agent run --git-vendor` | The GitHub token vendor function. |
+| `KIRO_API_KEY` | | The key for `agent run --agent kiro`. |
+
+When SAM CLI launches lbx as a plugin it sets `SAM_CONTEXT_FILE`, `SAM_OUTPUT_MODE`, `SAM_PLUGIN_API` and related variables; see [SAM CLI plugin](../guides/sam-plugin.md).
+
+## The installer
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LAMBOX_VERSION` | the latest release | The release to install, for example `v0.1.0`. |
+| `LAMBOX_INSTALL_DIR` | `~/.local/bin` | Where to install `lbx`. |
+| `LAMBOX_BASE_URL` | the GitHub release | Where to download from, for a mirror or a local test. |
+
+## lambox-init
+
+Set these in the image (`ENV` in the Dockerfile, or `image build --env`). lambox-init removes every `LAMBOX_INIT_*` variable from the app's environment.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `LAMBOX_INIT_PORT` | `9100` | The port lambox-init serves hooks and clients on. |
+| `LAMBOX_INIT_BIND` | `127.0.0.1` | The address it listens on. The platform's proxy reaches it on loopback. |
+| `LAMBOX_INIT_APP_HOOK_PORT` | unset | The port your app serves its own lifecycle hooks on. Set it to have hooks forwarded. |
+| `LAMBOX_INIT_READY_TCP_PORT` | unset | A port the app accepts connections on once it is ready. |
+| `LAMBOX_INIT_READY_MODE` | `auto` | How readiness is decided: `hook` (the app's own `/ready`), `tcp` (the ready port accepts), `all` (both), `none` (once the app has started), or `auto` (`hook` with an app hook port, else `tcp` with a ready port, else `none`). |
+| `LAMBOX_INIT_ON_CHILD_EXIT` | `exit` | `exit` ends lambox-init, and so the VM, with the app's status; `keep` keeps serving and reports the app's exit in health. |
+| `LAMBOX_INIT_HOOK_TIMEOUT_SEC` | `50` | Time allowed for the app to answer a forwarded hook. Keep it under the platform's 60 s. |
+| `LAMBOX_INIT_DEFAULT_USER` | lambox-init's user (root) | The user commands run as when they name none. |
+| `LAMBOX_INIT_EXEC_MAX` | `16` | Commands running at once. |
+| `LAMBOX_INIT_EXEC_RING_BYTES` | `8388608` | Output kept per command and stream, for reconnects. |
+| `LAMBOX_INIT_TCP_MAX_TUNNELS` | `64` | TCP tunnels open at once. |
+| `LAMBOX_INIT_TCP_ALLOWED_PORTS` | unset (every port) | The guest ports TCP tunnels (`port-forward`, `ssh`, the SDKs' `forward`) may reach: ports and inclusive ranges separated by commas, such as `8081,9000-9010`. Any other port is refused with 403 `E_TCP_PORT_DENIED`. A malformed value stops lambox-init at start with status 2. The daemon's own ports (`LAMBOX_INIT_PORT`, `LAMBOX_INIT_CREDS_PORT`) are always refused. `lbx ssh` needs `2222` in the list. |
+| `LAMBOX_INIT_FS_MAX_MEMBERS` | `1000000` | Most entries in one tar transfer. |
+| `LAMBOX_INIT_FS_MAX_BYTES` | `8589934592` | Most file bytes in one transfer. |
+| `LAMBOX_INIT_CREDS_PORT` | `9180` | The loopback port of sessions' AWS credentials endpoint. |
+
+---
+
+Source: https://bnusunny.github.io/lambox/reference/design.html
+
+# Design documents
+
+The design notes live in [`docs/design`](https://github.com/bnusunny/lambox/tree/main/docs/design). They record why lbx works the way it does and what was measured on the platform. Where a note and the code disagree, the code wins; most notes end with a section on where the build differs from the design.
+
+| Document | Covers |
+|---|---|
+| [`PROTOCOL-DRAFT.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/PROTOCOL-DRAFT.md) | The wire protocol between the clients and `lambox-init`. |
+| [`SUPERVISOR-AND-HOOKS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/SUPERVISOR-AND-HOOKS.md) | `lambox-init` as the entrypoint: app supervision and hook forwarding. |
+| [`IMAGES.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/IMAGES.md) | `lbx image`: building and managing MicroVM images. |
+| [`EXEC-ONE-REQUEST.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/EXEC-ONE-REQUEST.md) | A design, not built: starting and streaming a command on one WebSocket, one request instead of three. |
+| [`CREDENTIAL-BROKER.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CREDENTIAL-BROKER.md) | Sessions, network fences and brokered AWS and git credentials. |
+| [`REMOTE-EXECUTOR.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/REMOTE-EXECUTOR.md) | A sketch, not built: the agent runs outside and the VM runs its tools. |
+| [`VIRTUAL-FUNCTIONS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/VIRTUAL-FUNCTIONS.md) | A design, not built: typed calls from a VM to Lambda with credentials kept out of reach. |
+| [`CONTEXT-SCHEMA-ADDITION.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CONTEXT-SCHEMA-ADDITION.md) | The `microvm_images` addition to SAM CLI's plugin context. |
+| [`WORKSPACE-AND-RELEASE.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/WORKSPACE-AND-RELEASE.md) | Crate layout, versioning and the release plan. |
+| [`NAMING.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/NAMING.md) | Names and their status. |
+| [`TEST-PLAN.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/TEST-PLAN.md) | Live tests for platform assumptions. |
+| [`PLATFORM-FINDINGS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/PLATFORM-FINDINGS.md) | What those tests measured. |
+
+---
+
+Source: https://bnusunny.github.io/lambox/contributing.html
+
+# Contributing
+
+## Set up
+
+You need `rustup` (the toolchain is pinned in `rust-toolchain.toml` and installs itself), Python 3.10 or later for the Python SDK and the probe driver, and Node.js 22 or later for the Node.js SDK. Cross builds for the guest use [`cargo-zigbuild`](https://github.com/rust-cross/cargo-zigbuild) with zig 0.14.
+
+## The checks CI runs
+
+The `Makefile` holds every check, and CI runs the same targets. `make help` lists them.
+
+| Target | Runs |
+|---|---|
+| `make pr` | Everything `main`'s required checks run: the four below. |
+| `make check` | `cargo fmt --check`, clippy with warnings as errors, the workspace tests, and the generated-file checks (schemas, SDK types, CLI reference). |
+| `make python` | The Python SDK's tests, in `sdks/python/.venv`, against a real `lambox-init`. `PY_PINS="websockets==14.2"` adds requirements, as CI does for the oldest supported versions. |
+| `make node` | The Node.js SDK's tests, against a real `lambox-init`. |
+| `make probe` | The probe driver's tests, against `lambox-probe`. |
+| `make coverage` | The coverage gate below. |
+| `make docs` | Builds this site. |
+
+## Coverage
+
+CI's `coverage` job requires at least 94% line coverage from each of the Rust workspace, the Python SDK and the Node.js SDK. The Rust figure leaves out the crates that never ship (`lambox-probe`, `lambox-testkit`, `xtask`); their tests still run. `make -k coverage` reports all three even when one is under, and `make coverage-rust`, `coverage-python` or `coverage-node` runs one. Rust coverage needs `cargo install cargo-llvm-cov` and `rustup component add llvm-tools-preview`.
+
+## Generated files
+
+Do not edit these by hand; change the source and regenerate:
+
+| File | Source | Command |
+|---|---|---|
+| `schema/*.schema.json` | `crates/lambox-proto` | `cargo xtask schema` |
+| `sdks/python/src/lambox/_types.py`, `sdks/node/src/types.ts` | `schema/` | `cargo xtask types` |
+| `docs/book/src/reference/cli.md` | `lbx --help` | `python3 docs/book/cli_reference.py` |
+| `CHANGELOG.md` | commit messages | release-plz |
+
+## Live tests
+
+Platform behaviour is tested against real MicroVMs with the scripts in `tools/e2e`, for example `tools/e2e/cli-e2e.sh IMAGE` and `tools/e2e/image_probe.py`. They need an AWS account with Lambda MicroVMs and cost money. Record what they measure in `docs/design/PLATFORM-FINDINGS.md`.
+
+`.github/workflows/e2e.yml` runs the CLI, Python, Node.js and `lbx image` suites nightly, and on demand from the Actions tab, in the project's test account:
+- It builds `lambox-init`, `lambox-probe` and `lbx` from the commit, builds an image from them (`lmv-ci-e2e`), and runs the CLI, Python, Python asyncio and Node.js suites against it, one job after another. The `lbx image` suite, which builds its own images, runs beside them, and the two builds run side by side. A failing suite does not stop the others.
+- A final job, after all the others, terminates every VM started from a test image and deletes `lmv-ci-e2e`, also when a test failed.
+- It never runs on pull requests. It runs in the `aws-e2e` environment, which deploys from protected branches only, and its AWS role trusts that environment alone (`image/probe/iam/create-ci-role.sh`), so a fork's pull request never gets AWS credentials.
+
+To change what a suite checks, change the script in `tools/e2e` and run the workflow by hand.
+
+## The docs site
+
+```sh
+cargo install mdbook --version 0.5.4 --locked
+mdbook serve docs/book --open
+```
+
+The site is published to GitHub Pages from `main` by `.github/workflows/docs.yml`.
+
+## Pull requests
+
+- `main` is protected: every change goes through a pull request. Wait for CI to pass before merging.
+- Write commit messages and PR titles as [Conventional Commits](https://www.conventionalcommits.org) (`feat(ssh): ...`, `fix: ...`, `docs: ...`, `ci: ...`). release-plz builds the changelog from them.
+- Keep code comments to the rule or invariant a reader needs. Longer reasoning belongs in the PR description or a design note.
+- `unsafe` is forbidden in every crate except `lambox-bpf`.
+- Anything that listens on a port binds to loopback unless it must be reachable from elsewhere.
+
+---
+
+Source: https://bnusunny.github.io/lambox/releasing.html
+
+# Releasing
+
+Releases are driven by [release-plz](https://release-plz.dev), configured in `release-plz.toml`.
+
+1. Every push to `main` updates a release PR. It bumps `[workspace.package].version` in `Cargo.toml` and adds the commits since the last `v*` tag to `CHANGELOG.md`.
+2. Merging the release PR tags `v<version>` and creates a draft GitHub release with the changelog.
+3. The same workflow runs `release.yml` for the tag. It builds `lbx` for the six targets, checks that the Linux binaries are static, tests the installer against the new archives, attaches everything to the draft and publishes it.
+4. `image.yml` then builds and pushes `ghcr.io/bnusunny/lambox-base` for the tag.
+
+## Versions
+
+- All crates share the workspace version, and only `lbx` is tagged. A change in `lbx` or in a crate it ships (`lambox`, `lambox-proto`, `lambox-init`, `lambox-plugin`) produces a release.
+- Commit messages follow [Conventional Commits](https://www.conventionalcommits.org): `feat:` and `fix:` sort the changelog, and `!` marks a breaking change.
+- Under Cargo's rules for 0.x versions, every release is a patch until 0.1, and after that only a breaking change bumps the minor version. To choose a version yourself, commit it to `[workspace.package]` and the release PR follows it.
+
+## Publishing the SDKs
+
+`.github/workflows/publish-sdks.yml` publishes the Rust crates `lambox-proto` and `lambox` to crates.io, the Python package `lambox` to PyPI and the Node.js package `lambox` to npm. It needs one-time setup by the repository owner, described below.
+
+The version in `[workspace.package]` is the single source of truth. `tools/versions.py` (run by `make check`, so by CI) fails when `sdks/python/pyproject.toml`, `sdks/node/package.json`, its lock file or the `version` next to the `lambox` and `lambox-proto` path dependencies in `Cargo.toml` differ from it. release-plz bumps only `Cargo.toml`, so run `python3 tools/versions.py --write` and commit the result to the release PR.
+
+The workflow:
+
+- Runs on a published GitHub release, for the release's tag, or by hand from the Actions tab. A by-hand run defaults to a dry run.
+- Starts with a `build` job that has no credentials. It checks that the tag and every version agree, runs `cargo publish --dry-run`, builds the Python sdist and wheel, runs `twine check` and installs the wheel, packs the npm tarball and installs it on Node 22. A dry run stops here.
+- Then runs `crates-io`, `pypi` and `npm` jobs, each in the GitHub environment of the same name, each the only job with `id-token: write`. Each skips a version the registry already has, so a failed run can be re-run. Within `crates-io`, `lambox-proto` is published before `lambox`.
+
+A release that `release.yml` publishes with the workflow's own `GITHUB_TOKEN` does not trigger `release` events. Until `release.yml` calls `publish-sdks.yml`, start it from the Actions tab (Run workflow, `dry_run` off) after the release is published.
+
+### One-time setup (owner)
+
+Nothing here is done by the workflows or by an agent. Publishing is irreversible, and a name cannot be reserved with a placeholder here: the first real release takes the name.
+
+1. **GitHub environments.** In Settings, Environments, create `crates-io`, `pypi` and `npm`. Add yourself as a required reviewer on each and restrict deployment to the `main` branch and `v*` tags.
+2. **crates.io.**
+   - Sign in at crates.io with GitHub and verify your email address.
+   - Create an API token (Account Settings, API Tokens) with the `publish-new` and `publish-update` scopes and a short expiry. A crate scope is not possible before the crate exists. Store it as the secret `CARGO_REGISTRY_TOKEN` in the `crates-io` environment.
+   - After the first release, open each crate's Settings, Trusted Publishing, and add a GitHub publisher: owner `bnusunny`, repository `lambox`, workflow `publish-sdks.yml`, environment `crates-io`. Then delete `CARGO_REGISTRY_TOKEN`; the workflow switches to `rust-lang/crates-io-auth-action` by itself when the secret is absent.
+3. **PyPI.**
+   - Create an account at pypi.org with two-factor authentication.
+   - At pypi.org/manage/account/publishing, add a pending trusted publisher: project name `lambox`, owner `bnusunny`, repository `lambox`, workflow `publish-sdks.yml`, environment `pypi`. The first upload creates the project. No token is needed.
+4. **npm.**
+   - Create an account at npmjs.com with two-factor authentication. The package is unscoped (`lambox`), so no organization is needed; create one only to publish under a scope.
+   - Create a granular access token (read and write, package `lambox` once it exists; for the first release, all packages with a short expiry) and store it as the secret `NPM_TOKEN` in the `npm` environment. A trusted publisher can only be added to a package that exists.
+   - After the first release, open the package's Settings, Trusted Publisher, and add GitHub Actions: organization or user `bnusunny`, repository `lambox`, workflow filename `publish-sdks.yml`, environment `npm`. Then delete `NPM_TOKEN`.
+5. **First release.** Run `publish-sdks.yml` by hand with `dry_run` on, read the log, then publish a release (or run it with `dry_run` off).
+
+## By hand
+
+- Pushing a `v<version>` tag that matches the workspace version also releases, with generated notes.
+- Running `release.yml` from the Actions tab builds and tests everything and publishes nothing.
+- Running `image.yml` with a tag pushes that release's image again; without a tag it only builds.
+
+## Artifacts
+
+| Artifact | Where |
+|---|---|
+| `lbx-<target>.tar.gz` / `.zip` for six targets | The GitHub release |
+| `lambox-init-<linux-target>.tar.gz` for aarch64 and x86_64 | The GitHub release |
+| `SHA256SUMS`, `install.sh` | The GitHub release |
+| `lambox-base` for arm64 and amd64 | `ghcr.io/bnusunny/lambox-base` |
+
+Not done yet: signing and notarization of the binaries.

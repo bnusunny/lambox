@@ -28,12 +28,13 @@ If you touched the docs, build them: `make docs` (mdBook 0.5.4).
 | `schema/*.schema.json` | `crates/lambox-proto` | `cargo xtask schema` |
 | `sdks/python/src/lambox/_types.py`, `sdks/node/src/types.ts` | `schema/` | `cargo xtask types` |
 | `docs/book/src/reference/cli.md` | `lbx --help` | `python3 docs/book/cli_reference.py` |
+| `docs/book/src/lbx-schema.json`, `agent/lbx-agent-instructions.txt`, `llms.txt`, `llms-full.txt` | `lbx schema`, the book pages, `docs/book/agent-instructions.template.md` | `python3 docs/book/agent_files.py` (after `cli_reference.py`) |
 | `CHANGELOG.md` | commit messages | release-plz; never edit it by hand |
 
 ## Common changes
 
 - **A protocol change** starts in `lambox-proto`. Then regenerate the schemas and SDK types, add valid and invalid cases to `schema/vectors/`, and update the daemon (`lambox-init`), the Rust SDK and both other SDKs together. A new field is optional so older peers keep working. Clients branch on error codes, never on messages, so do not change an existing code.
-- **A CLI flag or command**: update `crates/lbx`, regenerate the CLI reference, and update the guide page under `docs/book/src/guides/` that covers it.
+- **A CLI flag or command**: update `crates/lbx`, regenerate the CLI reference and then the agent files (`python3 docs/book/agent_files.py`), add a new command's `--json` output to `outputs()` in `crates/lbx/src/schema.rs`, and update the guide page under `docs/book/src/guides/` that covers it.
 - **lambox-init** runs in the guest. It must build as a static musl binary (`cargo zigbuild -p lambox-init --target aarch64-unknown-linux-musl`), and Linux-only code is fine there.
 - **The CLI and the Rust SDK** build for Linux, macOS and Windows. Put Unix-only APIs (`std::os::unix`, file modes) behind `#[cfg(unix)]` with a Windows fallback.
 

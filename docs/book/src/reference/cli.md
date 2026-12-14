@@ -24,6 +24,7 @@ Commands:
   image            Build and manage MicroVM images
   ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
   plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
+  schema           Print every command, flag, exit code and `--json` output shape as one JSON document
   help             Print this message or the help of the given subcommand(s)
 
 Options:
@@ -623,6 +624,21 @@ Options:
 Print the plugin manifest SAM CLI reads before it launches this binary
 
 Usage: lbx plugin-manifest [OPTIONS]
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+### `lbx schema`
+
+```text
+Print every command, flag, exit code and `--json` output shape as one JSON document
+
+Usage: lbx schema [OPTIONS]
 
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration

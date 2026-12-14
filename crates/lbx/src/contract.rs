@@ -31,6 +31,44 @@ pub mod exit {
     pub const PLATFORM: u8 = 8;
 }
 
+/// Every exit status of `lbx` itself, with the name and meaning `lbx schema` prints. The
+/// `--help` footer and the exit-codes page say the same; a test compares the footer.
+pub const EXIT_TABLE: [(u8, &str, &str); 9] = [
+    (0, "SUCCESS", "success"),
+    (
+        exit::FAILURE,
+        "FAILURE",
+        "failure with no more specific code",
+    ),
+    (
+        exit::USAGE,
+        "USAGE",
+        "the command line or a setting is wrong",
+    ),
+    (
+        exit::CREDENTIALS,
+        "CREDENTIALS",
+        "AWS credentials missing, expired or invalid",
+    ),
+    (exit::ACCESS_DENIED, "ACCESS_DENIED", "access denied"),
+    (
+        exit::THROTTLED,
+        "THROTTLED",
+        "throttled: wait and run it again",
+    ),
+    (
+        exit::NOT_FOUND,
+        "NOT_FOUND",
+        "the VM, image, version or path does not exist",
+    ),
+    (exit::TIMEOUT, "TIMEOUT", "timed out waiting for a state"),
+    (
+        exit::PLATFORM,
+        "PLATFORM",
+        "the platform or the VM's daemon failed or could not be reached",
+    ),
+];
+
 /// What `lbx` reports about a failure.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -189,6 +227,19 @@ mod tests {
         Error::Aws {
             kind,
             message: "m".into(),
+        }
+    }
+
+    #[test]
+    fn the_help_footer_lists_every_exit_status() {
+        for (code, _, meaning) in EXIT_TABLE {
+            let prefix = format!("  {code}  ");
+            assert!(
+                crate::EXIT_CODES
+                    .lines()
+                    .any(|l| l.starts_with(&prefix) && l.contains(meaning)),
+                "the footer has no line for {code}: {meaning}"
+            );
         }
     }
 

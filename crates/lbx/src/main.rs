@@ -16,6 +16,7 @@ mod exec;
 mod forward;
 mod image;
 mod progress;
+mod schema;
 mod signals;
 mod ssh;
 
@@ -207,6 +208,8 @@ enum Command {
     TcpPipe { id: String, port: u16 },
     /// Print the plugin manifest SAM CLI reads before it launches this binary.
     PluginManifest,
+    /// Print every command, flag, exit code and `--json` output shape as one JSON document.
+    Schema,
 }
 
 #[derive(Debug, Subcommand)]
@@ -477,6 +480,11 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         println!("{}", manifest_json());
         return Ok(0);
     }
+    if matches!(cli.command, Command::Schema) {
+        let text = serde_json::to_string_pretty(&schema::document(&Cli::command()));
+        println!("{}", text.map_err(|e| Error::Invalid(e.to_string()))?);
+        return Ok(0);
+    }
     let context =
         lambox_plugin::load(cli.global.context.as_deref()).map_err(|e| Error::Usage(e.0))?;
     let s = &Settings::new(
@@ -485,7 +493,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         lambox_plugin::output_is_json(|k| std::env::var(k).ok()),
     );
     match cli.command {
-        Command::PluginManifest => unreachable!("handled above"),
+        Command::PluginManifest | Command::Schema => unreachable!("handled above"),
         Command::Run(args) => {
             let run_matches = matches.subcommand_matches("run");
             let typed = |id: &str| typed_in(run_matches, id);
