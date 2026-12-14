@@ -70,4 +70,4 @@ Dependency check: `notify` 8 is CC0-1.0 (a public-domain dedication; no obligati
 
 ## Evidence
 
-Tests: `crates/lambox-init/src/syncfs.rs` (manifest and confined remove, including a symlink in the way and `..`), `crates/lambox-init/tests/fs.rs` (the routes), `crates/lbx/src/sync.rs` (filter, scan, plan, tar), `crates/lbx/src/watch.rs` (debounce), `crates/lbx/tests/sync.rs` (the binary against a real daemon, including an older one and `--watch`), and the SDK tests. Live results against a real VM are recorded in `PLATFORM-FINDINGS.md`.
+Tests: `crates/lambox-init/src/syncfs.rs` (manifest and confined remove, including a symlink in the way and `..`), `crates/lambox-init/tests/fs.rs` (the routes), `crates/lbx/src/sync.rs` (filter, scan, plan, tar), `crates/lbx/src/watch.rs` (debounce), `crates/lbx/tests/sync.rs` (the binary against a real daemon, including an older one and `--watch`), and the SDK tests. Live results against a real VM (a first round of 330 bytes in 2 requests, one edited file sent alone, an edit and a delete across a suspend and resume, an older daemon) are in `PLATFORM-FINDINGS.md`, "`lbx sync` against a real VM".
