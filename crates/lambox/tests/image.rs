@@ -83,7 +83,7 @@ async fn upload_context_reports_other_failures() {
         .upload_context("bucket", "k", b"zip".to_vec())
         .await
         .unwrap_err();
-    assert!(matches!(e, lambox::Error::Aws(_)), "{e}");
+    assert!(matches!(e, lambox::Error::Aws { .. }), "{e}");
     let stub = Stub::start(|req| match req.method.as_str() {
         "HEAD" => Resp::empty(404),
         _ => Resp {
@@ -337,6 +337,7 @@ async fn a_version_is_resolved_before_it_is_changed() {
     let vms = microvms(&stub);
     assert_eq!(vms.resolve_image_version("demo", "2").await.unwrap(), "2.0");
     let e = vms.resolve_image_version("demo", "7").await.unwrap_err();
+    assert!(matches!(e, lambox::Error::NotFound(_)), "{e}");
     assert_eq!(
         e.to_string(),
         "demo has no version \"7\"; it has 1.0, 2.0, 10.0"
@@ -433,6 +434,7 @@ async fn wait_image_gives_up_after_the_timeout() {
         )
         .await
         .unwrap_err();
+    assert!(matches!(e, lambox::Error::Timeout(_)), "{e}");
     assert_eq!(e.to_string(), "demo is still CREATING after 0 s");
 }
 

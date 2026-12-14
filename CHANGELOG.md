@@ -7,8 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> **Output contract change, released as 0.2.0.** Errors and exit statuses of `lbx` changed, and
+> `--json` now covers every command. Scripts that read the old behaviour need an update; see
+> [Exit codes and errors](docs/book/src/reference/exit-codes.md).
+>
+> - With `--json`, a failure is one JSON object on **stderr** (`code`, `message`, `retryable`,
+>   `hint`, `exitCode`). It used to be printed on stdout, without `retryable` and `hint`.
+>   stdout is for results only.
+> - `lbx` no longer exits 1 for every failure. It exits 2 for usage errors, 3 for missing or
+>   expired AWS credentials, 4 for access denied, 5 for throttling, 6 for not found, 7 for a
+>   wait that timed out and 8 for a platform or daemon failure. 1 is left for other failures.
+>   Argument errors that exited 1 (for example `agent run` without `--task`, a malformed
+>   `exec -e`, a bad `port-forward` spec) now exit 2. `exec` and `agent run` still exit with
+>   the remote command's status (124 for `--timeout`).
+> - `E_AWS` is split: `E_NO_CREDENTIALS`, `E_BAD_CREDENTIALS`, `E_ACCESS_DENIED`, `E_THROTTLED`,
+>   `E_NOT_FOUND` and `E_PLATFORM` are new; `E_AWS` stays for other AWS errors.
+> - `lbx exec --json` writes the command's output as `stdout` and `stderr` events and ends with
+>   an `exit` event. Without `--json`, `exec` is unchanged.
+> - Rust SDK: `Error::Aws` is now `Error::Aws { kind, message }` and `Error` has `Usage`,
+>   `NotFound` and `Timeout` variants.
+
 ### Added
 
+- `--json` on every command: `exec`, `cp`, `suspend`, `resume`, `terminate`, `port-forward`, `ssh --config`, `ssh --revoke`, and `image init`, `retire`, `restore`, `delete` and `logs`. Existing shapes did not change.
+- `lbx --help` lists the exit codes, and the book has a page on them and on the error object.
+- A failure without `--json` prints a `lbx: hint: ...` line when `lbx` knows what to do next.
 - `lbx image build --arch x86_64` builds an x86_64 image (default `arm64`). The `lambox-init` check is per architecture and names both when they differ. The Rust SDK's `ImageSpec` has an `arch` field.
 
 ### Fixed

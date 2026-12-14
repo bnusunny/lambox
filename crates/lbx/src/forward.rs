@@ -9,7 +9,7 @@ use tokio::net::TcpListener;
 pub fn parse(spec: &str) -> Result<(u16, u16)> {
     let port = |s: &str| {
         s.parse::<u16>()
-            .map_err(|_| Error::Invalid(format!("{s:?} is not a port")))
+            .map_err(|_| Error::Usage(format!("{s:?} is not a port")))
     };
     match spec.split_once(':') {
         Some((local, remote)) => Ok((port(local)?, port(remote).and_then(nonzero)?)),
@@ -22,18 +22,21 @@ pub fn parse(spec: &str) -> Result<(u16, u16)> {
 
 fn nonzero(p: u16) -> Result<u16> {
     if p == 0 {
-        Err(Error::Invalid("the VM port cannot be 0".into()))
+        Err(Error::Usage("the VM port cannot be 0".into()))
     } else {
         Ok(p)
     }
 }
 
-pub async fn run(daemon: Daemon, local: u16, remote: u16) -> Result<()> {
+pub async fn run(daemon: Daemon, id: &str, local: u16, remote: u16, json: bool) -> Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", local))
         .await
         .map_err(|e| Error::Invalid(format!("cannot listen on 127.0.0.1:{local}: {e}")))?;
     let bound = listener.local_addr()?;
     eprintln!("Forwarding {bound} -> 127.0.0.1:{remote} in the VM. Ctrl-C stops.");
+    if json {
+        println!("{}", listening(id, bound, remote));
+    }
     loop {
         tokio::select! {
             accepted = listener.accept() => {
@@ -64,9 +67,30 @@ pub async fn run(daemon: Daemon, local: u16, remote: u16) -> Result<()> {
     }
 }
 
+/// The first `--json` line: the address to connect to (with `LOCAL` 0, the port chosen).
+fn listening(id: &str, bound: std::net::SocketAddr, remote: u16) -> serde_json::Value {
+    serde_json::json!({
+        "event": "listening",
+        "microvmId": id,
+        "local": bound.to_string(),
+        "port": bound.port(),
+        "remote": remote,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_listening_line_names_the_port_that_was_chosen() {
+        let line = listening("m-1", "127.0.0.1:40123".parse().unwrap(), 5432);
+        assert_eq!(
+            line,
+            serde_json::json!({"event": "listening", "microvmId": "m-1",
+                "local": "127.0.0.1:40123", "port": 40123, "remote": 5432})
+        );
+    }
 
     #[test]
     fn specs_name_a_local_and_a_remote_port() {

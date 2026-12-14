@@ -69,14 +69,19 @@ impl Progress {
         )
     }
 
-    /// Stop the live line and print the summary.
-    pub fn finish(&self) {
+    /// Stop the live line and print the summary. Returns the bytes counted and the seconds
+    /// since the start.
+    pub fn finish(&self) -> (u64, f64) {
         self.done.store(true, Ordering::Relaxed);
         let mut err = std::io::stderr();
         if err.is_terminal() {
             let _ = write!(err, "\r\x1b[K");
         }
         let _ = writeln!(err, "{}", self.line());
+        (
+            self.bytes.load(Ordering::Relaxed),
+            self.started.elapsed().as_secs_f64(),
+        )
     }
 }
 

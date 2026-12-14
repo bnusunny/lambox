@@ -6,6 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use aws_sdk_lambdamicrovms::config::SharedCredentialsProvider;
+use lambox::error::AwsKind;
 use lambox::{Error, Microvms, RunOptions};
 use serde_json::json;
 use support::*;
@@ -47,7 +49,7 @@ async fn an_arn_is_not_looked_up_and_a_name_is_found_across_pages() {
 async fn an_unknown_image_name_is_an_error_naming_the_region() {
     let stub = paged_images(vec![json!({"items": [image("other", "CREATED")]})]);
     let e = microvms(&stub).image_arn("demo").await.unwrap_err();
-    assert!(matches!(e, Error::Invalid(_)), "{e}");
+    assert!(matches!(e, Error::NotFound(_)), "{e}");
     assert_eq!(
         e.to_string(),
         "no MicroVM image named \"demo\" in us-west-2"
@@ -58,7 +60,16 @@ async fn an_unknown_image_name_is_an_error_naming_the_region() {
 async fn a_service_error_keeps_its_code_and_message() {
     let stub = Stub::start(|_| Resp::error(403, "AccessDeniedException", "not allowed"));
     let e = microvms(&stub).get("m-1").await.unwrap_err();
-    assert!(matches!(e, Error::Aws(_)), "{e}");
+    assert!(
+        matches!(
+            e,
+            Error::Aws {
+                kind: AwsKind::AccessDenied,
+                ..
+            }
+        ),
+        "{e}"
+    );
     assert_eq!(e.to_string(), "AccessDeniedException: not allowed");
     assert!(!e.retryable() && e.code().is_none());
 }
@@ -125,6 +136,7 @@ async fn run_refuses_an_oversized_payload_before_calling_aws() {
         ..RunOptions::new("arn:aws:lambda:us-west-2:1:microvm-image:x")
     };
     let e = microvms(&stub).run(&options).await.unwrap_err();
+    assert!(matches!(e, Error::Usage(_)), "{e}");
     assert!(e.to_string().contains("the platform accepts 4096"), "{e}");
     assert!(stub.requests().is_empty());
 }
@@ -282,6 +294,7 @@ async fn wait_gives_up_after_the_timeout() {
         .wait("m-1", &["RUNNING"], Duration::ZERO)
         .await
         .unwrap_err();
+    assert!(matches!(e, Error::Timeout(_)), "{e}");
     assert_eq!(e.to_string(), "m-1 is still PENDING after 0s");
 }
 
@@ -296,5 +309,229 @@ async fn a_vm_without_an_endpoint_has_no_daemon() {
 fn a_config_without_a_region_is_refused() {
     let config = aws_config::SdkConfig::builder().build();
     let e = Microvms::from_config(config).err().unwrap();
+    assert!(matches!(e, Error::Usage(_)), "{e}");
     assert!(e.to_string().contains("no AWS region"), "{e}");
+}
+
+// ---------------------------------------------------------------- error classification
+
+/// A client that does not retry, so one stubbed answer is the whole story.
+fn once(stub: &Stub) -> Microvms {
+    let config = config(stub)
+        .to_builder()
+        .retry_config(aws_config::retry::RetryConfig::disabled())
+        .build();
+    Microvms::from_config(config).unwrap()
+}
+
+#[tokio::test]
+async fn aws_errors_are_classified_by_the_code_the_service_sends() {
+    // Status, code and message as the service sends them.
+    let answers = [
+        (
+            403,
+            "AccessDeniedException",
+            "User: arn:aws:sts::1:assumed-role/r/s is not authorized to perform: lambda:GetMicrovm",
+            AwsKind::AccessDenied,
+            false,
+        ),
+        (
+            400,
+            "ThrottlingException",
+            "Rate exceeded",
+            AwsKind::Throttled,
+            true,
+        ),
+        (
+            429,
+            "TooManyRequestsException",
+            "Too many requests",
+            AwsKind::Throttled,
+            true,
+        ),
+        (
+            404,
+            "ResourceNotFoundException",
+            "MicroVM not found: m-1",
+            AwsKind::NotFound,
+            false,
+        ),
+        (
+            403,
+            "ExpiredTokenException",
+            "The security token included in the request is expired",
+            AwsKind::BadCredentials,
+            false,
+        ),
+        (
+            403,
+            "UnrecognizedClientException",
+            "The security token included in the request is invalid.",
+            AwsKind::BadCredentials,
+            false,
+        ),
+        (
+            403,
+            "InvalidSignatureException",
+            "The request signature we calculated does not match",
+            AwsKind::BadCredentials,
+            false,
+        ),
+        (
+            500,
+            "InternalServerException",
+            "Internal failure",
+            AwsKind::Platform,
+            true,
+        ),
+        (
+            503,
+            "ServiceUnavailableException",
+            "Service unavailable",
+            AwsKind::Platform,
+            true,
+        ),
+        (
+            400,
+            "ValidationException",
+            "bad input",
+            AwsKind::Other,
+            false,
+        ),
+        (
+            409,
+            "ConflictException",
+            "state conflict",
+            AwsKind::Other,
+            false,
+        ),
+    ];
+    for (status, code, message, kind, retryable) in answers {
+        let stub = Stub::start(move |_| Resp::error(status, code, message));
+        let e = once(&stub).get("m-1").await.unwrap_err();
+        assert!(
+            matches!(&e, Error::Aws { kind: k, .. } if *k == kind),
+            "{code}: {e}"
+        );
+        assert_eq!(e.retryable(), retryable, "{code}");
+        assert_eq!(e.to_string(), format!("{code}: {message}"));
+    }
+}
+
+/// A credentials provider that always fails with `error`.
+#[derive(Debug)]
+struct Failing(fn() -> aws_credential_types::provider::error::CredentialsError);
+
+impl aws_credential_types::provider::ProvideCredentials for Failing {
+    fn provide_credentials<'a>(
+        &'a self,
+    ) -> aws_credential_types::provider::future::ProvideCredentials<'a>
+    where
+        Self: 'a,
+    {
+        aws_credential_types::provider::future::ProvideCredentials::ready(Err((self.0)()))
+    }
+}
+
+#[tokio::test]
+async fn missing_and_unusable_credentials_are_told_apart() {
+    use aws_credential_types::provider::error::CredentialsError;
+    let stub = Stub::start(|_| Resp::ok(json!({})));
+    let with = |provider: Failing| {
+        let config = config(&stub)
+            .to_builder()
+            .credentials_provider(SharedCredentialsProvider::new(provider))
+            .build();
+        Microvms::from_config(config).unwrap()
+    };
+    let e = with(Failing(|| {
+        CredentialsError::not_loaded("no credentials found in chain")
+    }))
+    .get("m-1")
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(
+            e,
+            Error::Aws {
+                kind: AwsKind::NoCredentials,
+                ..
+            }
+        ),
+        "{e}"
+    );
+    assert!(!e.retryable());
+    assert_eq!(e.to_string(), "no AWS credentials found");
+    for make in [
+        (|| CredentialsError::provider_error("the SSO session has expired")) as fn() -> _,
+        || CredentialsError::provider_timed_out(Duration::from_secs(5)),
+        || CredentialsError::invalid_configuration("bad profile"),
+    ] {
+        let e = with(Failing(make)).get("m-1").await.unwrap_err();
+        assert!(
+            matches!(
+                e,
+                Error::Aws {
+                    kind: AwsKind::BadCredentials,
+                    ..
+                }
+            ),
+            "{e}"
+        );
+        assert!(
+            e.to_string()
+                .starts_with("AWS credentials could not be used: ")
+                && !e.to_string().contains('\n'),
+            "{e}"
+        );
+    }
+    assert!(
+        stub.requests().is_empty(),
+        "nothing was sent without credentials"
+    );
+}
+
+#[tokio::test]
+async fn an_unreachable_endpoint_is_a_retryable_transport_error() {
+    let stub = Stub::start(|_| Resp::ok(json!({})));
+    let config = config(&stub)
+        .to_builder()
+        .endpoint_url("http://127.0.0.1:1")
+        .retry_config(aws_config::retry::RetryConfig::disabled())
+        .build();
+    let e = Microvms::from_config(config)
+        .unwrap()
+        .get("m-1")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, Error::Transport(_)) && e.retryable(), "{e}");
+}
+
+#[test]
+fn error_codes_not_in_the_table_are_other() {
+    assert_eq!(AwsKind::from_code("SomethingNew"), AwsKind::Other);
+    assert_eq!(AwsKind::from_code(""), AwsKind::Other);
+}
+
+#[tokio::test]
+async fn a_request_that_times_out_is_a_retryable_transport_error() {
+    let stub = Stub::start(|_| {
+        std::thread::sleep(Duration::from_millis(600));
+        Resp::ok(json!({}))
+    });
+    let config = config(&stub)
+        .to_builder()
+        .retry_config(aws_config::retry::RetryConfig::disabled())
+        .timeout_config(
+            aws_config::timeout::TimeoutConfig::builder()
+                .operation_attempt_timeout(Duration::from_millis(100))
+                .build(),
+        )
+        .build();
+    let e = Microvms::from_config(config)
+        .unwrap()
+        .get("m-1")
+        .await
+        .unwrap_err();
+    assert!(matches!(e, Error::Transport(_)) && e.retryable(), "{e}");
 }

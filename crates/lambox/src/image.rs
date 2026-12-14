@@ -167,7 +167,7 @@ pub fn match_version<'a>(versions: &'a [VersionInfo], asked: &str) -> Option<&'a
 /// starts only `ACTIVE` versions, and for any other answers "No version found".
 pub fn runnable_version(image: &str, versions: &[VersionInfo], asked: &str) -> Result<String> {
     let Some(name) = match_version(versions, asked) else {
-        return Err(Error::Invalid(format!(
+        return Err(Error::NotFound(format!(
             "{image} has no version {asked:?}; it has {}",
             versions
                 .iter()
@@ -477,7 +477,7 @@ impl Microvms {
         let versions = self.list_image_versions(image).await?;
         match match_version(&versions, asked) {
             Some(v) => Ok(v.to_string()),
-            None => Err(Error::Invalid(format!(
+            None => Err(Error::NotFound(format!(
                 "{image} has no version {asked:?}; it has {}",
                 versions
                     .iter()
@@ -575,7 +575,7 @@ impl Microvms {
             if settled(&info.state) {
                 return Ok(info);
             } else if Instant::now() >= deadline {
-                return Err(Error::Invalid(format!(
+                return Err(Error::Timeout(format!(
                     "{} is still {} after {} s",
                     info.name,
                     info.state,
@@ -738,7 +738,9 @@ mod tests {
             e.contains("img version 2.0 is INACTIVE") && e.contains("retired"),
             "{e}"
         );
-        let e = runnable_version("img", &vs, "4").unwrap_err().to_string();
+        let missing = runnable_version("img", &vs, "4").unwrap_err();
+        assert!(matches!(missing, Error::NotFound(_)), "{missing}");
+        let e = missing.to_string();
         assert!(
             e.contains("has no version \"4\"; it has 1.0, 2.0, 3.0"),
             "{e}"

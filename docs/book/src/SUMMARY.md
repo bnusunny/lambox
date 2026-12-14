@@ -31,6 +31,7 @@
 # Reference
 
 - [CLI](reference/cli.md)
+- [Exit codes and errors](reference/exit-codes.md)
 - [Environment variables](reference/environment.md)
 - [Design documents](reference/design.md)
 
