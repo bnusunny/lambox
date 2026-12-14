@@ -10,7 +10,7 @@
 | 1 | Failure with no more specific code | `E_AWS`, `E_INVALID`, `E_IO`, `E_PROTOCOL`, and the daemon's `E_BAD_REQUEST`, `E_EXEC_CONFLICT`, `E_EXEC_START`, `E_EXEC_EVICTED`, `E_FS_LIMIT`, `E_FS_INVALID`, `E_SESSION_CONFLICT`, `E_SESSION_UNFENCED` |
 | 2 | Usage: the command line or a setting is wrong | `E_USAGE` |
 | 3 | AWS credentials missing, expired or invalid | `E_NO_CREDENTIALS`, `E_BAD_CREDENTIALS` |
-| 4 | Access denied | `E_ACCESS_DENIED`, `E_FORBIDDEN_PEER`, `E_FS_DENIED`, and an `E_HTTP` of 401 or 403 |
+| 4 | Access denied | `E_ACCESS_DENIED`, `E_FORBIDDEN_PEER`, `E_FS_DENIED`, `E_TCP_PORT_DENIED`, and an `E_HTTP` of 401 or 403 |
 | 5 | Throttled: wait, then run it again | `E_THROTTLED`, `E_EXEC_LIMIT`, `E_TCP_LIMIT`, and an `E_HTTP` of 429 |
 | 6 | Not found: the VM, image, version or path does not exist | `E_NOT_FOUND`, `E_FS_NOT_FOUND`, `E_EXEC_NOT_FOUND`, `E_SESSION_NOT_FOUND`, and an `E_HTTP` of 404 |
 | 7 | Timed out waiting for a state | `E_TIMEOUT` |

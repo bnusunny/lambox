@@ -53,7 +53,9 @@ const HINT_USAGE: &str = "Run the command with --help for its arguments.";
 fn from_api(code: ErrorCode) -> (u8, Option<&'static str>) {
     // No wildcard: a new daemon error code must be placed here.
     match code {
-        ErrorCode::ForbiddenPeer | ErrorCode::FsDenied => (exit::ACCESS_DENIED, None),
+        ErrorCode::ForbiddenPeer | ErrorCode::FsDenied | ErrorCode::TcpPortDenied => {
+            (exit::ACCESS_DENIED, None)
+        }
         ErrorCode::FsNotFound | ErrorCode::ExecNotFound | ErrorCode::SessionNotFound => {
             (exit::NOT_FOUND, Some(HINT_NOT_FOUND))
         }
@@ -196,6 +198,7 @@ mod tests {
         let table = [
             (ForbiddenPeer, exit::ACCESS_DENIED),
             (FsDenied, exit::ACCESS_DENIED),
+            (TcpPortDenied, exit::ACCESS_DENIED),
             (FsNotFound, exit::NOT_FOUND),
             (ExecNotFound, exit::NOT_FOUND),
             (SessionNotFound, exit::NOT_FOUND),
