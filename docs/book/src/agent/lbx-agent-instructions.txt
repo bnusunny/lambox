@@ -52,7 +52,7 @@ Flags marked with `*` are required. The `--json` output of each command is in `l
 - `lbx terminate ID`: Terminate a MicroVM
 - `lbx exec ID COMMAND... [--interactive, --cwd CWD, --env KEY=VALUE, --inherit-env, --user USER, --timeout TIMEOUT]`: Run a command in a MicroVM.
 - `lbx cp SOURCE DESTINATION [--parents]`: Copy files or directories: `lbx cp ./src ID:/workspace` or `lbx cp ID:/out ./out`
-- `lbx sync LOCAL DESTINATION [--watch, --debounce MS, --delete, --dry-run, --checksum, --exclude PATTERN, --include PATTERN, --no-gitignore]`: Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`
+- `lbx sync LOCAL DESTINATION [--watch, --debounce MS, --delete, --dry-run, --checksum, --exclude PATTERN, --include PATTERN, --no-gitignore, --executable PATTERN]`: Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`
 - `lbx port-forward ID PORTS`: Forward a port on this machine's loopback to a port inside the MicroVM
 - `lbx agent run IMAGE [--agent AGENT, --task TASK, --task-file FILE, --tasks FILE, --parallel PARALLEL, --repo OWNER/NAME, --git-vendor FUNCTION, --branch BRANCH, --push, --pr, --patch FILE, --execution-role ARN*, --session-role ARN, --session-policy FILE, --egress EGRESS, --allow ENTRY, --model MODEL, --small-model SMALL_MODEL, --max-turns MAX_TURNS, --timeout TIMEOUT, --keep]`: Start a VM, run a coding agent (Claude Code, Codex or Kiro) on the task in a fenced session (with the repository cloned when --repo is given), stream what it does, then push its branch or save its changes as a patch, and terminate the VM
 - `lbx image init DIR`: Write a starter Dockerfile for an lbx image into DIR

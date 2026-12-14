@@ -766,6 +766,20 @@
           "short": null,
           "takesValue": false,
           "valueName": null
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Send paths matching this pattern with mode 0755. Only where files have no permission bits (Windows), which sends `.exe`, `.com`, `.bat`, `.cmd`, `.ps1` and `.sh` files as 0755 and the rest as 0644. On Linux and macOS it has no effect",
+          "kind": "flag",
+          "long": "--executable",
+          "name": "executable",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATTERN"
         }
       ],
       "commands": [],

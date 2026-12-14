@@ -286,6 +286,9 @@ Options:
       --no-gitignore
           Do not read .gitignore files (`.git` and --exclude still apply)
 
+      --executable <PATTERN>
+          Send paths matching this pattern with mode 0755. Only where files have no permission bits (Windows), which sends `.exe`, `.com`, `.bat`, `.cmd`, `.ps1` and `.sh` files as 0755 and the rest as 0644. On Linux and macOS it has no effect
+
   -h, --help
           Print help (see a summary with '-h')
 ```

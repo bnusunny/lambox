@@ -1,5 +1,6 @@
 //! The VM commands of the `lbx` binary: control plane against a local stand-in for AWS, and
 //! daemon commands against a real `lambox-init` in this process.
+#![cfg(target_os = "linux")]
 
 mod support;
 

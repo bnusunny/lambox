@@ -1,5 +1,6 @@
 //! `lbx run` and `lbx exec`: the binary against a local stand-in for the control plane and a
 //! real `lambox-init` in this process.
+#![cfg(target_os = "linux")]
 
 mod support;
 

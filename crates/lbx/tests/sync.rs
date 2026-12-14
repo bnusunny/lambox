@@ -1,5 +1,6 @@
 //! `lbx sync` against a real `lambox-init` in this process: what a round sends, how it
 //! compares, what it leaves alone, and `--watch`.
+#![cfg(target_os = "linux")]
 
 mod support;
 

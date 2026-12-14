@@ -13,7 +13,7 @@ use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
 use crate::signals;
-use crate::sync::{Filter, Options, Summary, Syncer, absolute_dirs, slash_path};
+use crate::sync::{Filter, Options, Summary, Syncer, absolute_dirs, slash_path, touch_key};
 
 /// Turns a burst of file events into one round: it is due `quiet` after the last event, but
 /// never later than `max` after the first, so a file written continuously still syncs.
@@ -67,6 +67,35 @@ fn relevant(root: &Path, filter: &Filter, path: &Path) -> Option<String> {
     (!filter.ignored(&rel, path.is_dir())).then_some(rel)
 }
 
+/// Take what an event names into `touched`. Returns whether it can change a round. An event
+/// with no path is the watcher saying it lost some, and so is a flood: both make the next
+/// round compare everything.
+pub(crate) fn absorb(
+    root: &Path,
+    filter: &Filter,
+    case_insensitive: bool,
+    paths: &[PathBuf],
+    touched: &mut HashSet<String>,
+    everything: &mut bool,
+) -> bool {
+    if paths.is_empty() {
+        *everything = true;
+        return true;
+    }
+    let seen: Vec<String> = paths
+        .iter()
+        .filter_map(|p| relevant(root, filter, p))
+        .map(|p| touch_key(&p, case_insensitive))
+        .collect();
+    let any = !seen.is_empty();
+    touched.extend(seen);
+    if touched.len() > TOUCHED_MAX {
+        touched.clear();
+        *everything = true;
+    }
+    any
+}
+
 struct Watches {
     watcher: notify::RecommendedWatcher,
     set: HashSet<PathBuf>,
@@ -116,7 +145,7 @@ fn emit(json: bool, line: serde_json::Value) {
 }
 
 fn report(json: bool, options: &Options, summary: &Summary) {
-    let source = options.local.display().to_string();
+    let source = crate::sync::display_path(&options.local);
     let target = options.remote.clone();
     emit(json, summary.json(&source, &target));
     for (path, why) in &summary.skipped {
@@ -152,6 +181,27 @@ struct Totals {
 
 /// Sync, then sync again on every local change until Ctrl-C or SIGTERM.
 pub async fn watch(daemon: Daemon, options: Options, quiet: Duration, json: bool) -> Result<i32> {
+    let stop = async {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            () = signals::terminate() => {}
+        }
+    };
+    watch_until(daemon, options, quiet, json, stop).await
+}
+
+/// More written paths than this between two rounds are a flood (an editor's build, a `git
+/// checkout`): the next round compares everything instead of tracking them.
+const TOUCHED_MAX: usize = 10_000;
+
+/// [`watch`], stopped by `stop` instead of a signal.
+pub async fn watch_until(
+    daemon: Daemon,
+    options: Options,
+    quiet: Duration,
+    json: bool,
+    stop: impl std::future::Future<Output = ()>,
+) -> Result<i32> {
     let started = Instant::now();
     let root = options.local.clone();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<PathBuf>>();
@@ -185,37 +235,23 @@ pub async fn watch(daemon: Daemon, options: Options, quiet: Duration, json: bool
     let mut backoff = Duration::from_secs(1);
     // A skipped path is reported when it first appears or changes, not after every round.
     let mut reported_skips: Vec<(String, String)> = Vec::new();
-    let mut filter = Filter::new(
-        &root,
-        options.gitignore,
-        &options.excludes,
-        &options.includes,
-    )?;
-    eprintln!("watching {} (Ctrl-C stops)", options.local.display());
+    let ci = options.host.case_insensitive;
+    let mut filter = options.filter()?;
+    let shown = crate::sync::display_path(&root);
+    eprintln!("watching {shown} (Ctrl-C stops)");
     emit(
         json,
-        serde_json::json!({"event": "watching", "source": root.display().to_string(),
+        serde_json::json!({"event": "watching", "source": shown,
                             "target": options.remote, "debounce_ms": quiet.as_millis() as u64}),
     );
 
-    let stop = async {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            () = signals::terminate() => {}
-        }
-    };
     tokio::pin!(stop);
     loop {
         let due = [debounce.deadline(), retry_at].into_iter().flatten().min();
         tokio::select! {
             () = &mut stop => break,
             Some(paths) = rx.recv() => {
-                let seen: Vec<String> = paths.iter().filter_map(|p| relevant(&root, &filter, p)).collect();
-                if paths.is_empty() {
-                    everything = true;
-                }
-                if paths.is_empty() || !seen.is_empty() {
-                    touched.extend(seen);
+                if absorb(&root, &filter, ci, &paths, &mut touched, &mut everything) {
                     debounce.event(Instant::now());
                 }
             }
@@ -235,7 +271,7 @@ pub async fn watch(daemon: Daemon, options: Options, quiet: Duration, json: bool
                 // Take in the events already queued. Ones that arrive during the round are
                 // handled after it, and start the next round.
                 while let Ok(paths) = rx.try_recv() {
-                    touched.extend(paths.iter().filter_map(|p| relevant(&root, &filter, p)));
+                    absorb(&root, &filter, ci, &paths, &mut touched, &mut everything);
                 }
                 let racy = everything;
                 let outcome = tokio::select! {
@@ -260,7 +296,7 @@ pub async fn watch(daemon: Daemon, options: Options, quiet: Duration, json: bool
                         }
                         reported_skips = summary.skipped.clone();
                         trigger = "change";
-                        filter = Filter::new(&root, options.gitignore, &options.excludes, &options.includes)?;
+                        filter = options.filter()?;
                         let dirs = absolute_dirs(&root, &syncer.directories());
                         if watches.reconcile(dirs)? > 0 && !first {
                             debounce.event(Instant::now());

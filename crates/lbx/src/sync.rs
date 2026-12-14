@@ -22,11 +22,111 @@ use tokio::sync::mpsc;
 use crate::cp::ChannelWriter;
 
 /// A file modified this recently may change again within the same second without its
-/// whole-second mtime moving, so a size-and-mtime match is not proof it is unchanged.
-const RACY_SECS: u64 = 2;
+/// whole-second mtime moving (or, on a FAT volume with 2 s resolution, within the same
+/// bucket), so a size-and-mtime match is not proof it is unchanged.
+const RACY_SECS: u64 = 3;
 
 /// Most paths a JSON event lists; counts are always exact.
 const LISTED: usize = 200;
+
+// ------------------------------------------------------------------------------- host
+
+/// What the machine running `lbx` can and cannot do. The guest is always Linux; these are the
+/// rules that bridge from the local file system to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Host {
+    /// macOS and Windows file systems treat `A` and `a` as one name.
+    pub case_insensitive: bool,
+    /// Real permission bits. Without them the mode is derived (see [`derived_mode`]).
+    pub unix_modes: bool,
+    /// Symlinks can be read and sent. Windows symlinks and junctions are skipped.
+    pub symlinks: bool,
+}
+
+impl Host {
+    pub fn current() -> Host {
+        Host {
+            case_insensitive: cfg!(any(windows, target_os = "macos")),
+            unix_modes: cfg!(unix),
+            symlinks: cfg!(unix),
+        }
+    }
+}
+
+/// The path `rel` (always `/`-separated) under `root`, built component by component so it
+/// uses the platform's separator. A `\\?\` path takes no `/`, so `root.join("a/b")` is wrong
+/// there.
+pub fn join_rel(root: &Path, rel: &str) -> PathBuf {
+    let mut out = root.to_path_buf();
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        out.push(part);
+    }
+    out
+}
+
+/// Why a name cannot be a file name in the guest, if it cannot. Linux holds any bytes but `/`
+/// and NUL, up to 255 in a name and 4096 in a path.
+pub fn wire_name_problem(name: &str) -> Option<String> {
+    if name.is_empty() || name == "." || name == ".." {
+        return Some(format!("{name:?} is not a file name"));
+    }
+    if name.contains('/') || name.contains('\0') {
+        return Some("the name contains / or NUL".into());
+    }
+    if name.len() > 255 {
+        return Some(format!(
+            "the name is {} bytes, the guest allows 255",
+            name.len()
+        ));
+    }
+    None
+}
+
+/// The longest path the guest accepts.
+const WIRE_PATH_MAX: usize = 4096;
+
+/// The key two names share when they differ only by case.
+pub fn fold(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// A written path as `touched` stores it: folded on a case-insensitive host, where the watcher
+/// may report a different case than the scan.
+pub fn touch_key(path: &str, case_insensitive: bool) -> String {
+    if case_insensitive {
+        fold(path)
+    } else {
+        path.to_string()
+    }
+}
+
+/// The mode of a file that has no Unix permission bits: `0755` for a directory, for programs
+/// by extension (`exe`, `com`, `bat`, `cmd`, `ps1`, `sh`) and for what `--executable` names,
+/// `0644` for any other file.
+pub fn derived_mode(rel: &str, is_dir: bool, executables: &Gitignore, root: &Path) -> u32 {
+    if is_dir {
+        return 0o755;
+    }
+    let ext = rel.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let by_ext = matches!(
+        ext.as_deref(),
+        Some("exe" | "com" | "bat" | "cmd" | "ps1" | "sh")
+    );
+    if by_ext || executables.matched(join_rel(root, rel), false).is_ignore() {
+        0o755
+    } else {
+        0o644
+    }
+}
+
+/// A path for messages: without the `\\?\` prefix Windows adds for long paths.
+pub fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if let Some(unc) = text.strip_prefix("\\\\?\\UNC\\") {
+        return format!("\\\\{unc}");
+    }
+    text.strip_prefix("\\\\?\\").unwrap_or(&text).to_string()
+}
 
 // ---------------------------------------------------------------------------- options
 
@@ -41,9 +141,23 @@ pub struct Options {
     pub gitignore: bool,
     pub excludes: Vec<String>,
     pub includes: Vec<String>,
+    /// Files to send as `0755` where there are no permission bits (Windows).
+    pub executables: Vec<String>,
+    pub host: Host,
 }
 
 impl Options {
+    pub fn filter(&self) -> Result<Filter> {
+        Filter::with_host(
+            &self.local,
+            self.gitignore,
+            &self.excludes,
+            &self.includes,
+            &self.executables,
+            self.host,
+        )
+    }
+
     /// Refuse what cannot be done safely, before anything reaches the VM.
     pub fn check(&self) -> Result<()> {
         if !self.local.is_dir() {
@@ -63,7 +177,7 @@ impl Options {
                 "--delete on the VM's root directory is refused: name a subdirectory".into(),
             ));
         }
-        Filter::new(&self.local, self.gitignore, &self.excludes, &self.includes).map(|_| ())
+        self.filter().map(|_| ())
     }
 }
 
@@ -85,15 +199,19 @@ pub fn clean_remote(path: &str) -> String {
 /// directory is dropped too: an `--include` has to name the directory to bring it back.
 pub struct Filter {
     root: PathBuf,
+    pub host: Host,
     gitignore: bool,
     includes: Gitignore,
     excludes: Gitignore,
+    executables: Gitignore,
     /// `.gitignore` of each directory (relative, `""` is the root), read on first use.
     files: std::cell::RefCell<HashMap<String, Option<Gitignore>>>,
 }
 
-fn patterns(root: &Path, list: &[String]) -> Result<Gitignore> {
+fn patterns(root: &Path, list: &[String], case_insensitive: bool) -> Result<Gitignore> {
     let mut b = GitignoreBuilder::new(root);
+    b.case_insensitive(case_insensitive)
+        .map_err(|e| Error::Usage(format!("patterns: {e}")))?;
     for p in list {
         b.add_line(None, p)
             .map_err(|e| Error::Usage(format!("pattern {p:?}: {e}")))?;
@@ -103,17 +221,32 @@ fn patterns(root: &Path, list: &[String]) -> Result<Gitignore> {
 }
 
 impl Filter {
+    #[cfg(test)]
     pub fn new(
         root: &Path,
         gitignore: bool,
         excludes: &[String],
         includes: &[String],
     ) -> Result<Filter> {
+        Self::with_host(root, gitignore, excludes, includes, &[], Host::current())
+    }
+
+    pub fn with_host(
+        root: &Path,
+        gitignore: bool,
+        excludes: &[String],
+        includes: &[String],
+        executables: &[String],
+        host: Host,
+    ) -> Result<Filter> {
+        let ci = host.case_insensitive;
         Ok(Filter {
             root: root.to_path_buf(),
+            host,
             gitignore,
-            includes: patterns(root, includes)?,
-            excludes: patterns(root, excludes)?,
+            includes: patterns(root, includes, ci)?,
+            excludes: patterns(root, excludes, ci)?,
+            executables: patterns(root, executables, ci)?,
             files: Default::default(),
         })
     }
@@ -123,12 +256,13 @@ impl Filter {
             .borrow_mut()
             .entry(dir.to_string())
             .or_insert_with(|| {
-                let abs = self.root.join(dir);
+                let abs = join_rel(&self.root, dir);
                 let file = abs.join(".gitignore");
                 if !file.is_file() {
                     return None;
                 }
                 let mut b = GitignoreBuilder::new(&abs);
+                let _ = b.case_insensitive(self.host.case_insensitive);
                 b.add(&file);
                 b.build().ok()
             })
@@ -137,7 +271,7 @@ impl Filter {
 
     /// Whether `rel` itself is dropped, ignoring its parents.
     fn dropped(&self, rel: &str, is_dir: bool) -> bool {
-        let abs = self.root.join(rel);
+        let abs = join_rel(&self.root, rel);
         if self.includes.matched(&abs, is_dir).is_ignore() {
             return false;
         }
@@ -197,8 +331,7 @@ pub struct Entry {
     pub size: u64,
     /// Whole seconds since the epoch, as a tar header carries it.
     pub mtime: u64,
-    /// Permission bits. `None` where the platform has none (Windows): then the mode is not
-    /// compared, and files are sent as `0644` and directories as `0755`.
+    /// Permission bits: the file's own on Unix, [`derived_mode`] elsewhere. `None` for a symlink.
     pub mode: Option<u32>,
     pub target: Option<String>,
     pub sha256: Option<String>,
@@ -253,14 +386,22 @@ pub fn link_stays_beneath(member: &str, target: &str) -> bool {
 }
 
 /// Walk `root`, leaving out what `filter` drops. A symlink is recorded, never followed; one
-/// whose target would leave the root is skipped.
+/// whose target would leave the root is skipped, and so is every symlink and junction where
+/// the host cannot read them (Windows). A name the guest cannot hold is skipped. Where the
+/// host's file system folds case, of two names that differ only by case the first in byte
+/// order is kept and the other skipped, so the tree can be copied back to this machine.
 pub fn scan(root: &Path, filter: &Filter) -> io::Result<Scan> {
+    let host = filter.host;
     let mut out = Scan::default();
     let mut stack = vec![String::new()];
     while let Some(dir) = stack.pop() {
-        let abs = root.join(&dir);
-        for item in std::fs::read_dir(&abs)? {
-            let item = item?;
+        let mut items = Vec::new();
+        for item in std::fs::read_dir(join_rel(root, &dir))? {
+            items.push(item?);
+        }
+        items.sort_by_key(|i| i.file_name());
+        let mut seen: HashMap<String, String> = HashMap::new();
+        for item in items {
             let Some(name) = item.file_name().to_str().map(String::from) else {
                 let shown = item.path().strip_prefix(root).map_or_else(
                     |_| item.path().display().to_string(),
@@ -270,7 +411,7 @@ pub fn scan(root: &Path, filter: &Filter) -> io::Result<Scan> {
                 continue;
             };
             let rel = if dir.is_empty() {
-                name
+                name.clone()
             } else {
                 format!("{dir}/{name}")
             };
@@ -278,8 +419,44 @@ pub fn scan(root: &Path, filter: &Filter) -> io::Result<Scan> {
                 continue; // removed while scanning
             };
             let ft = meta.file_type();
+            let is_dir = ft.is_dir() && !ft.is_symlink();
+            if filter.ignored(&rel, is_dir) {
+                continue;
+            }
+            if let Some(why) = wire_name_problem(&name) {
+                out.skipped.push((rel, why));
+                continue;
+            }
+            if rel.len() > WIRE_PATH_MAX {
+                out.skipped.push((
+                    rel,
+                    format!("the path is longer than the guest's {WIRE_PATH_MAX} bytes"),
+                ));
+                continue;
+            }
+            if host.case_insensitive
+                && let Some(first) = seen.get(&fold(&name))
+            {
+                out.skipped.push((
+                    rel,
+                    format!(
+                        "{name:?} differs from {first:?} only by case, which this machine's file system cannot hold apart"
+                    ),
+                ));
+                continue;
+            }
+            seen.insert(fold(&name), name);
+            let mode = |is_dir: bool| {
+                mode_of(&meta)
+                    .filter(|_| host.unix_modes)
+                    .or_else(|| Some(derived_mode(&rel, is_dir, &filter.executables, root)))
+            };
             if ft.is_symlink() {
-                if filter.ignored(&rel, false) {
+                if !host.symlinks {
+                    out.skipped.push((
+                        rel,
+                        "symlinks and junctions are not synced from this machine".into(),
+                    ));
                     continue;
                 }
                 let target = std::fs::read_link(item.path())?
@@ -304,37 +481,31 @@ pub fn scan(root: &Path, filter: &Filter) -> io::Result<Scan> {
                     },
                 );
             } else if ft.is_dir() {
-                if filter.ignored(&rel, true) {
-                    continue;
-                }
                 stack.push(rel.clone());
                 out.entries.insert(
-                    rel,
+                    rel.clone(),
                     Entry {
                         kind: Kind::Dir,
                         size: 0,
                         mtime: 0,
-                        mode: mode_of(&meta),
+                        mode: mode(true),
                         target: None,
                         sha256: None,
                     },
                 );
             } else if ft.is_file() {
-                if filter.ignored(&rel, false) {
-                    continue;
-                }
                 out.entries.insert(
-                    rel,
+                    rel.clone(),
                     Entry {
                         kind: Kind::File,
                         size: meta.len(),
                         mtime: mtime_of(&meta),
-                        mode: mode_of(&meta),
+                        mode: mode(false),
                         target: None,
                         sha256: None,
                     },
                 );
-            } else if !filter.ignored(&rel, false) {
+            } else {
                 out.skipped
                     .push((rel, "not a regular file, directory or symlink".into()));
             }
@@ -433,6 +604,8 @@ pub struct Hints {
     pub racy: bool,
     /// Files the watcher saw written since the last round: sent whatever their mtime says.
     pub touched: HashSet<String>,
+    /// `touched` holds [`touch_key`] keys folded to lower case.
+    pub fold: bool,
 }
 
 /// What to send and remove so `remote` matches `local`. `hash` returns a local file's
@@ -463,7 +636,7 @@ pub fn plan(
             (Kind::File, Some(r)) => {
                 if l.size != r.size
                     || (l.mode.is_some() && r.mode != l.mode)
-                    || hints.touched.contains(path)
+                    || hints.touched.contains(&touch_key(path, hints.fold))
                 {
                     true
                 } else if options.checksum {
@@ -550,7 +723,7 @@ pub fn build_tar(root: &Path, scan: &Scan, plan: &Plan, out: impl Write) -> io::
     }
     for path in &plan.files {
         let e = &scan.entries[path];
-        let file = std::fs::File::open(root.join(path))?;
+        let file = std::fs::File::open(join_rel(root, path))?;
         // The size is what the scan saw; a file that changed since fails the round, which the
         // next one repeats.
         let len = file.metadata()?.len();
@@ -708,12 +881,7 @@ impl Syncer {
         let options = self.options.clone();
         let filter_options = options.clone();
         let (found, filter) = tokio::task::spawn_blocking(move || -> Result<(Scan, Filter)> {
-            let filter = Filter::new(
-                &filter_options.local,
-                filter_options.gitignore,
-                &filter_options.excludes,
-                &filter_options.includes,
-            )?;
+            let filter = filter_options.filter()?;
             let found = scan(&filter_options.local, &filter)
                 .map_err(|e| Error::Invalid(format!("{}: {e}", filter_options.local.display())))?;
             Ok((found, filter))
@@ -740,12 +908,13 @@ impl Syncer {
                 now: now_secs(),
                 racy,
                 touched,
+                fold: options.host.case_insensitive,
             };
             let planned = plan(&found, &remote, &options, &filter, &hints, &mut |p| {
                 if let Some(h) = cache.get(p) {
                     return Ok(h.clone());
                 }
-                let h = hash_local(&local_root.join(p))?;
+                let h = hash_local(&join_rel(&local_root, p))?;
                 cache.insert(p.to_string(), h.clone());
                 Ok(h)
             });
@@ -847,7 +1016,7 @@ impl Syncer {
 /// The directories of a local tree as absolute paths, for the watcher.
 pub fn absolute_dirs(root: &Path, relative: &[String]) -> Vec<PathBuf> {
     let mut dirs = vec![root.to_path_buf()];
-    dirs.extend(relative.iter().map(|d| root.join(d)));
+    dirs.extend(relative.iter().map(|d| join_rel(root, d)));
     dirs
 }
 
@@ -903,6 +1072,8 @@ mod tests {
             gitignore: true,
             excludes: vec![],
             includes: vec![],
+            executables: vec![],
+            host: Host::current(),
         }
     }
 
@@ -952,6 +1123,7 @@ mod tests {
             now: 10_000,
             racy: true,
             touched: HashSet::new(),
+            fold: false,
         };
         plan(local, remote, options, filter, &hints, &mut no_hash).unwrap()
     }
@@ -1036,6 +1208,7 @@ mod tests {
         assert!(matches!(err, Error::Usage(_)), "{err}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_scan_records_files_dirs_and_links_and_skips_the_unsafe() {
         let t = Tmp::new();
@@ -1098,6 +1271,7 @@ mod tests {
             now: 10_000,
             racy: false,
             touched: ["same".to_string()].into(),
+            fold: false,
         };
         let p = plan(&local, &remote, &options(&t.0), &f, &hints, &mut no_hash).unwrap();
         assert_eq!(p.files, ["mtime", "new", "same", "size"]);
@@ -1214,6 +1388,7 @@ mod tests {
         assert!(make_plan(&local, &remote, &o, &f).remove.is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_tar_holds_dirs_then_files_then_links_with_modes_and_times() {
         let t = Tmp::new();
@@ -1322,5 +1497,198 @@ mod tests {
             absolute_dirs(Path::new("/r"), &["a".into()]),
             [PathBuf::from("/r"), PathBuf::from("/r/a")]
         );
+    }
+
+    fn host(case_insensitive: bool, unix_modes: bool, symlinks: bool) -> Host {
+        Host {
+            case_insensitive,
+            unix_modes,
+            symlinks,
+        }
+    }
+
+    #[test]
+    fn names_the_guest_cannot_hold_are_refused() {
+        assert_eq!(wire_name_problem("ok name.txt"), None);
+        assert_eq!(
+            wire_name_problem("back\\slash"),
+            None,
+            "a backslash is a valid Linux name"
+        );
+        for bad in ["", ".", "..", "a/b", "nul\0byte"] {
+            assert!(wire_name_problem(bad).is_some(), "{bad:?}");
+        }
+        assert_eq!(wire_name_problem(&"x".repeat(255)), None);
+        assert!(wire_name_problem(&"x".repeat(256)).unwrap().contains("255"));
+    }
+
+    #[test]
+    fn relative_names_join_under_the_root_with_the_platforms_separator() {
+        let root = Path::new("root");
+        assert_eq!(
+            join_rel(root, "a/b/c.txt"),
+            root.join("a").join("b").join("c.txt")
+        );
+        assert_eq!(join_rel(root, ""), root);
+        assert_eq!(join_rel(root, "a//b"), root.join("a").join("b"));
+    }
+
+    #[test]
+    fn long_path_prefixes_are_not_shown() {
+        assert_eq!(
+            display_path(Path::new("\\\\?\\C:\\Users\\me")),
+            "C:\\Users\\me"
+        );
+        assert_eq!(
+            display_path(Path::new("\\\\?\\UNC\\srv\\share")),
+            "\\\\srv\\share"
+        );
+        assert_eq!(display_path(Path::new("/home/me")), "/home/me");
+    }
+
+    #[test]
+    fn without_permission_bits_programs_are_0755_and_the_rest_0644() {
+        let t = Tmp::new();
+        let exec = patterns(&t.0, &["tools/*".to_string(), "run".to_string()], false).unwrap();
+        for (rel, dir, mode) in [
+            ("a.txt", false, 0o644),
+            ("setup.EXE", false, 0o755),
+            ("x.sh", false, 0o755),
+            ("x.bat", false, 0o755),
+            ("x.ps1", false, 0o755),
+            ("noext", false, 0o644),
+            ("d", true, 0o755),
+            ("run", false, 0o755),
+            ("tools/helper", false, 0o755),
+            ("other/helper", false, 0o644),
+        ] {
+            assert_eq!(derived_mode(rel, dir, &exec, &t.0), mode, "{rel}");
+        }
+    }
+
+    #[test]
+    fn case_folding_hosts_match_patterns_and_written_paths_without_regard_to_case() {
+        let t = Tmp::new();
+        let excl = ["*.LOG".to_string(), "Build/".to_string()];
+        let on = Filter::with_host(&t.0, false, &excl, &[], &[], host(true, true, true)).unwrap();
+        let off = Filter::with_host(&t.0, false, &excl, &[], &[], host(false, true, true)).unwrap();
+        for (path, dir) in [("x.log", false), ("sub/y.Log", false), ("build", true)] {
+            assert!(on.ignored(path, dir), "{path} on a case-folding host");
+            assert!(!off.ignored(path, dir), "{path} on a case-sensitive host");
+        }
+        assert_eq!(touch_key("Lib/F6.TXT", true), "lib/f6.txt");
+        assert_eq!(touch_key("Lib/F6.TXT", false), "Lib/F6.TXT");
+        // A path the watcher reports in another case still names the file the scan found.
+        let local = scan_of(&[("Lib/F6.TXT", file(3, 5_000))]);
+        let remote: Remote = [("Lib/F6.TXT".to_string(), file(3, 5_000))].into();
+        let o = options(&t.0);
+        let hints = Hints {
+            now: 10_000,
+            racy: false,
+            touched: [touch_key("lib/f6.txt", true)].into(),
+            fold: true,
+        };
+        let p = plan(
+            &local,
+            &remote,
+            &o,
+            &filter(&t.0, &[], &[]),
+            &hints,
+            &mut no_hash,
+        )
+        .unwrap();
+        assert_eq!(p.files, ["Lib/F6.TXT"]);
+        let hints = Hints {
+            fold: false,
+            ..hints
+        };
+        let p = plan(
+            &local,
+            &remote,
+            &o,
+            &filter(&t.0, &[], &[]),
+            &hints,
+            &mut no_hash,
+        )
+        .unwrap();
+        assert!(p.files.is_empty());
+    }
+
+    #[test]
+    fn hashing_reads_bytes_and_never_translates_line_endings() {
+        let t = Tmp::new();
+        t.write("crlf.txt", "a\r\nb\r\n");
+        t.write("lf.txt", "a\nb\n");
+        let want = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        assert_eq!(
+            hash_local(&t.0.join("crlf.txt")).unwrap(),
+            want(b"a\r\nb\r\n")
+        );
+        assert_ne!(
+            hash_local(&t.0.join("crlf.txt")).unwrap(),
+            hash_local(&t.0.join("lf.txt")).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_host_without_unix_modes_or_symlinks_derives_modes_and_skips_links() {
+        let t = Tmp::new();
+        t.write("a.txt", "a");
+        t.write("go.sh", "x");
+        t.write("sub/b.exe", "b");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("a.txt", t.0.join("link")).unwrap();
+            std::fs::set_permissions(
+                t.0.join("a.txt"),
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        let f = Filter::with_host(&t.0, true, &[], &[], &[], host(true, false, false)).unwrap();
+        let scanned = scan(&t.0, &f).unwrap();
+        let mode = |p: &str| scanned.entries[p].mode;
+        assert_eq!(
+            (mode("a.txt"), mode("go.sh"), mode("sub/b.exe"), mode("sub")),
+            (Some(0o644), Some(0o755), Some(0o755), Some(0o755)),
+            "the file's real bits are not used"
+        );
+        #[cfg(unix)]
+        {
+            assert!(!scanned.entries.contains_key("link"));
+            assert_eq!(scanned.skipped.len(), 1);
+            assert!(
+                scanned.skipped[0].1.contains("symlinks and junctions"),
+                "{:?}",
+                scanned.skipped
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn on_a_case_folding_host_a_name_that_differs_only_by_case_is_skipped() {
+        let t = Tmp::new();
+        t.write("Readme.md", "one");
+        t.write("README.md", "two");
+        t.write("other.txt", "x");
+        t.write("Dir/a", "x");
+        t.write("dir/b", "y");
+        let f = Filter::with_host(&t.0, true, &[], &[], &[], host(true, true, true)).unwrap();
+        let scanned = scan(&t.0, &f).unwrap();
+        let names: Vec<&str> = scanned.entries.keys().map(String::as_str).collect();
+        // Byte order puts "README.md" and "Dir" first, so they stay.
+        assert_eq!(names, ["Dir", "Dir/a", "README.md", "other.txt"]);
+        let skipped: Vec<&str> = scanned.skipped.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(skipped, ["Readme.md", "dir"]);
+        assert!(scanned.skipped[0].1.contains("only by case"));
+        // A case-sensitive host sends both.
+        let f = Filter::with_host(&t.0, true, &[], &[], &[], host(false, true, true)).unwrap();
+        assert_eq!(scan(&t.0, &f).unwrap().entries.len(), 7);
     }
 }

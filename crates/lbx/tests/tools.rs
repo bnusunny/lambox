@@ -1,6 +1,7 @@
 //! `lbx cp`, `port-forward`, `tcp-pipe` and the ssh commands, against a daemon in this
 //! process. The ssh commands run `ssh` and `ssh-keygen` from a directory of stand-ins, and
 //! the VM-side setup script is replaced by one that prints a fixed host key.
+#![cfg(target_os = "linux")]
 
 mod support;
 

@@ -47,6 +47,20 @@ A failed round that is retryable (after the SDK's own 60 s of retries) is report
 
 Dependency check: `notify` 8 is CC0-1.0 (a public-domain dedication; no obligations, but no express patent grant), its dependencies are MIT, ISC, Zlib or Apache-2.0. `ignore` is Unlicense OR MIT. Both compile for the six release targets (checked with `cargo check --target` on a crate depending on both: Linux musl x86_64 and aarch64, macOS x86_64 and aarch64, Windows MSVC x86_64 and aarch64; the full `lbx` binary was not linked for the macOS and Windows targets here).
 
+## Platforms
+
+The guest is always Linux; the client is Linux, macOS or Windows. The rules that bridge the two live in `Host` (`sync.rs`) and are unit tested on every OS by passing a `Host` that differs from the machine's:
+
+- **Names.** Wire paths are `/`-joined relative names. Local paths are built component by component (`join_rel`), because a `\\?\` verbatim path takes no `/`. A name with `/` or NUL, over 255 bytes, or in a path over 4096 bytes is skipped with the reason. The verbatim prefix is not shown in messages.
+- **Case.** Where the host folds case (macOS, Windows), ignore patterns match case-insensitively, the paths the watcher reports are compared folded, and of two sibling names that differ only by case the first in byte order is sent and the other skipped with a warning, so the tree can be pulled back to that machine. The guest compares exactly.
+- **Modes.** Unix keeps real bits. Elsewhere files are `0644` and directories `0755`, and `.exe .com .bat .cmd .ps1 .sh` and `--executable` patterns are `0755`. The derived mode is compared like a real one, so a program made executable in the VM is reset on the next round.
+- **Symlinks.** Windows symlinks and junctions are skipped with a warning (reading them needs privileges and they do not map to Linux links). Unix behaviour is unchanged.
+- **Time.** Compared in whole seconds. The racy window is 3 s, which also covers FAT's 2 s resolution. The sent mtime is the local one, so an equal comparison needs no tolerance.
+- **Bytes.** Hashes are over file bytes; nothing translates line endings.
+- **Watch.** `notify` picks inotify, FSEvents or ReadDirectoryChangesW. Events name files; a rename over a file (an editor's atomic save) names the target. More than 10,000 written paths in one burst, or an event with no path, make the next round compare everything.
+
+What ran where: the sync unit tests and a loopback-stub functional test with the real watcher run in CI on Ubuntu, macOS and Windows (`sync-portable` in `ci.yml`). The tests with the real Linux daemon, the CLI binary and the live VM run on Linux only. A live sync from macOS or Windows to a VM was not run.
+
 ## Alternatives rejected
 
 | Alternative | Why not |

@@ -15,6 +15,8 @@ mod cp;
 mod exec;
 mod forward;
 mod image;
+#[cfg(test)]
+mod portable_tests;
 mod progress;
 mod schema;
 mod signals;
@@ -207,6 +209,11 @@ enum Command {
         /// Do not read .gitignore files (`.git` and --exclude still apply).
         #[arg(long)]
         no_gitignore: bool,
+        /// Send paths matching this pattern with mode 0755. Only where files have no
+        /// permission bits (Windows), which sends `.exe`, `.com`, `.bat`, `.cmd`, `.ps1` and
+        /// `.sh` files as 0755 and the rest as 0644. On Linux and macOS it has no effect.
+        #[arg(long, value_name = "PATTERN")]
+        executable: Vec<String>,
     },
     /// Forward a port on this machine's loopback to a port inside the MicroVM.
     PortForward {
@@ -691,6 +698,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             exclude,
             include,
             no_gitignore,
+            executable,
         } => {
             let cp::Location::Remote { id, path } = cp::parse(&destination) else {
                 return Err(Error::Usage(
@@ -712,6 +720,8 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 gitignore: !no_gitignore,
                 excludes: exclude,
                 includes: include,
+                executables: executable,
+                host: sync::Host::current(),
             };
             options.check()?;
             let daemon = daemon_for(s, &id).await?;

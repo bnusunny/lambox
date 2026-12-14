@@ -25,6 +25,9 @@ tokio.workspace = true
 
 [dev-dependencies]
 axum.workspace = true
+
+# lambox-init runs in the Linux guest; its tests of the CLI do too.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
 lambox-init = { path = "../lambox-init" }
 
 [lints]
