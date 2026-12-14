@@ -583,7 +583,7 @@ lbx schema | jq '.exitCodes'
 | `errorObject` | The object printed on stderr when `lbx` fails with `--json`. |
 | `exitCodes` | Every exit status of `lbx`, with its meaning. See [Exit codes and errors](../reference/exit-codes.md). |
 
-The arguments, defaults and environment variables are read from the same definitions that parse the command line, and the exit statuses from the table `lbx` uses to choose them, so they cannot differ from what `lbx` does. The `--json` output shapes are written by hand next to them. A test fails when a command has no entry, and for the error object, the `exec` exit event and `health` it compares the keys with the code that prints them. For the other shapes, [Exit codes and errors](../reference/exit-codes.md) and the code are the authority.
+The arguments, defaults and environment variables are read from the same definitions that parse the command line, and the exit statuses from `EXIT_TABLE` in `crates/lbx/src/contract.rs`, next to the constants that choose them. A flag or default cannot differ from what `lbx` parses. The `--json` output shapes are written by hand next to them. A test fails when a command has no entry, and for the error object, the `exec` exit event and `health` it compares the keys with the code that prints them. For the other shapes, [Exit codes and errors](../reference/exit-codes.md) and the code are the authority.
 
 The checked-in copy is [`lbx-schema.json`](../lbx-schema.json). CI fails when it differs from `lbx schema`.
 
