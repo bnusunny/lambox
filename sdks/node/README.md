@@ -1,6 +1,6 @@
 # lambox (Node.js)
 
-Node.js SDK for AWS Lambda MicroVMs. Documentation: <https://bnusunny.github.io/lambox/sdks/node.html>. Source: <https://github.com/bnusunny/lambox>.
+Node.js SDK for AWS Lambda MicroVMs. Documentation: <https://lambox.awsguru.dev/docs/sdks/node.html>. Source: <https://github.com/bnusunny/lambox>.
 
 ```sh
 npm install lambox

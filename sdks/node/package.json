@@ -9,7 +9,7 @@
     "firecracker",
     "sdk"
   ],
-  "homepage": "https://bnusunny.github.io/lambox/sdks/node.html",
+  "homepage": "https://lambox.awsguru.dev/docs/sdks/node.html",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/bnusunny/lambox.git",

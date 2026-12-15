@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in this repository. Human contributors: see the [contributing guide](https://bnusunny.github.io/lambox/contributing.html); the rules are the same.
+Guidance for coding agents working in this repository. Human contributors: see the [contributing guide](https://lambox.awsguru.dev/docs/contributing.html); the rules are the same.
 
 ## The project
 

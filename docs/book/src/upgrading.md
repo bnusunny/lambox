@@ -21,7 +21,7 @@ Version 0.0.1 was published as **lmv**. Version 0.1.0 renames the project to **l
 | Rust protocol crate | `lambda-microvm-proto` | `lambox-proto` |
 | Python SDK | `lambda-microvms`, `import lambda_microvms` | `lambox`, `import lambox` |
 | Node.js SDK | `lambda-microvms` | `lambox` |
-| Repository and docs | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `bnusunny.github.io/lambox` |
+| Repository and docs | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `lambox.awsguru.dev/docs` |
 
 Names that belong to AWS did not change: the `lambda-microvms` service name, the `aws-sdk-lambdamicrovms` and `@aws-sdk/client-lambda-microvms` packages, and the `lambda-microvms` WebSocket subprotocol.
 

@@ -1,0 +1,93 @@
+name: site
+
+# Deploys lambox.awsguru.dev (AWS Amplify Gen 3, app lambox, production) from main. The
+# site is the landing page in site/ plus the mdBook in docs/book, assembled into _site by
+# site/build.sh and uploaded with `aws amplifygen3 deploy --prebuilt`. The book is copied
+# into the deployment, so a docs change needs a new deploy. docs.yml still publishes the
+# same book to GitHub Pages and is not touched by this workflow.
+#
+# The build job has no AWS access. The deploy job runs in the site-deploy environment,
+# which deploys from protected branches only, and is the only job that gets an OIDC token.
+# The role it assumes (LAMBOX_SITE_ROLE_ARN in that environment) trusts that environment
+# alone and may only deploy to the production environment of the lambox app.
+on:
+  push:
+    branches: [main]
+    paths:
+      - site/**
+      - docs/book/**
+      - amplify.jsonc
+      - .github/workflows/site.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-deploy
+  cancel-in-progress: false
+
+env:
+  MDBOOK_VERSION: 0.5.4
+  # The amplifygen3 command needs AWS CLI v2 2.43 or later; the runner image's copy may be older.
+  AWS_CLI_VERSION: 2.43.2
+  AWS_REGION: us-west-2
+  SITE_URL: https://lambox.awsguru.dev
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          curl -sSfL "https://github.com/rust-lang/mdBook/releases/download/v${MDBOOK_VERSION}/mdbook-v${MDBOOK_VERSION}-x86_64-unknown-linux-musl.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: mdbook --version && bash site/build.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: site
+          path: _site
+          if-no-files-found: error
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: site-deploy
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: site
+          path: _site
+      - name: Install AWS CLI v2
+        run: |
+          curl -sSfL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o "$RUNNER_TEMP/awscliv2.zip"
+          unzip -q "$RUNNER_TEMP/awscliv2.zip" -d "$RUNNER_TEMP"
+          sudo "$RUNNER_TEMP/aws/install" --update
+          aws --version
+          aws amplifygen3 help > /dev/null
+      - uses: aws-actions/configure-aws-credentials@d979d5b3a71173a29b74b5b88418bfda9437d885 # v6.1.1
+        with:
+          role-to-assume: ${{ vars.LAMBOX_SITE_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 900
+      - name: Deploy to the production environment
+        run: aws amplifygen3 deploy --app lambox --env production --prebuilt _site
+      - name: Check the live site
+        run: |
+          for path in / /docs/; do
+            code=000
+            for attempt in 1 2 3 4 5 6; do
+              code=$(curl -sS -o /dev/null -w '%{http_code}' "${SITE_URL}${path}" || true)
+              [ "$code" = 200 ] && break
+              sleep 10
+            done
+            echo "${SITE_URL}${path} -> ${code}"
+            [ "$code" = 200 ] || exit 1
+          done

@@ -31,7 +31,7 @@ The checked-in copy is [`lbx-schema.json`](../lbx-schema.json). CI fails when it
 [`agent/lbx-agent-instructions.txt`](../agent/lbx-agent-instructions.txt) is a section to paste into the `AGENTS.md` (or `CLAUDE.md`, or your agent's equivalent) of a repository where an agent should use `lbx`. It tells the agent to pass `--json`, branch on exit statuses, retry only what is `retryable`, and always terminate the VMs it starts, and it lists the commands and exit statuses. It is generated from `lbx schema`, so the lists match your version of this documentation.
 
 ```sh
-curl -sSfL https://bnusunny.github.io/lambox/agent/lbx-agent-instructions.txt >> AGENTS.md
+curl -sSfL https://lambox.awsguru.dev/docs/agent/lbx-agent-instructions.txt >> AGENTS.md
 ```
 
 It is Markdown with a `.txt` extension, because mdBook only publishes non-Markdown files as they are. The file is about 60 lines. Edit your copy to fit your project, for example to name the image your agent should use. This is what it contains:

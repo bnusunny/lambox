@@ -1,7 +1,7 @@
-<!-- From https://bnusunny.github.io/lambox/agent/lbx-agent-instructions.txt. Edit it to fit your project. -->
+<!-- From https://lambox.awsguru.dev/docs/agent/lbx-agent-instructions.txt. Edit it to fit your project. -->
 ## Using lbx (Lambda MicroVMs CLI)
 
-`lbx` starts AWS Lambda MicroVMs and works inside them: run commands, copy files, forward ports. Run `lbx schema` for every command, flag, exit code and output shape as JSON, and `lbx COMMAND --help` for one command. Full docs: https://bnusunny.github.io/lambox/
+`lbx` starts AWS Lambda MicroVMs and works inside them: run commands, copy files, forward ports. Run `lbx schema` for every command, flag, exit code and output shape as JSON, and `lbx COMMAND --help` for one command. Full docs: https://lambox.awsguru.dev/docs/
 
 ### Rules
 
