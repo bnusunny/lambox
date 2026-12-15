@@ -24,7 +24,7 @@ from pathlib import Path
 BOOK = Path(__file__).resolve().parent
 SRC = BOOK / "src"
 TEMPLATE = BOOK / "agent-instructions.template.md"
-BASE_URL = "https://bnusunny.github.io/lambox/"
+BASE_URL = "https://lambox.awsguru.dev/docs/"
 
 SCHEMA = SRC / "lbx-schema.json"
 INSTRUCTIONS = SRC / "agent" / "lbx-agent-instructions.txt"

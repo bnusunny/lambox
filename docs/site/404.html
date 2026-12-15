@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>lambox</title>
+<script>
+  // Old links (bnusunny.github.io/lambox/<page>) arrive here as /<page>; send them to /docs/<page>.
+  var p = location.pathname;
+  if (p.indexOf("/docs/") !== 0) location.replace("/docs" + p + location.search + location.hash);
+</script>
+<p>Page not found. <a href="/docs/">lambox documentation</a></p>

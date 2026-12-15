@@ -11,6 +11,6 @@ Rust SDK for AWS Lambda MicroVMs.
 cargo add lambox tokio --features tokio/macros,tokio/rt-multi-thread
 ```
 
-A runnable example is in [`examples/quickstart.rs`](examples/quickstart.rs). Documentation: <https://bnusunny.github.io/lambox/sdks/rust.html>. Source and issues: <https://github.com/bnusunny/lambox>.
+A runnable example is in [`examples/quickstart.rs`](examples/quickstart.rs). Documentation: <https://lambox.awsguru.dev/docs/sdks/rust.html>. Source and issues: <https://github.com/bnusunny/lambox>.
 
 Licensed under Apache-2.0.

@@ -1,10 +1,10 @@
 # lambox: full documentation
 
-> CLI for AWS Lambda MicroVMs. This file is every page of https://bnusunny.github.io/lambox/ in order, for reading in one go. The index is llms.txt.
+> CLI for AWS Lambda MicroVMs. This file is every page of https://lambox.awsguru.dev/docs/ in order, for reading in one go. The index is llms.txt.
 
 ---
 
-Source: https://bnusunny.github.io/lambox/introduction.html
+Source: https://lambox.awsguru.dev/docs/introduction.html
 
 # lambox: the Lambda MicroVMs CLI
 
@@ -40,7 +40,7 @@ Coming from 0.0.1, when the tool was called lmv? See [Upgrading from 0.0.1](upgr
 
 ---
 
-Source: https://bnusunny.github.io/lambox/install.html
+Source: https://lambox.awsguru.dev/docs/install.html
 
 # Install
 
@@ -94,7 +94,7 @@ lbx reads credentials and the region from the usual AWS configuration: environme
 
 ---
 
-Source: https://bnusunny.github.io/lambox/quickstart.html
+Source: https://lambox.awsguru.dev/docs/quickstart.html
 
 # Quickstart
 
@@ -178,7 +178,7 @@ lbx image delete hello      # asks first; --yes skips the question
 
 ---
 
-Source: https://bnusunny.github.io/lambox/upgrading.html
+Source: https://lambox.awsguru.dev/docs/upgrading.html
 
 # Upgrading from 0.0.1
 
@@ -203,7 +203,7 @@ Version 0.0.1 was published as **lmv**. Version 0.1.0 renames the project to **l
 | Rust protocol crate | `lambda-microvm-proto` | `lambox-proto` |
 | Python SDK | `lambda-microvms`, `import lambda_microvms` | `lambox`, `import lambox` |
 | Node.js SDK | `lambda-microvms` | `lambox` |
-| Repository and docs | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `bnusunny.github.io/lambox` |
+| Repository and docs | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `lambox.awsguru.dev/docs` |
 
 Names that belong to AWS did not change: the `lambda-microvms` service name, the `aws-sdk-lambdamicrovms` and `@aws-sdk/client-lambda-microvms` packages, and the `lambda-microvms` WebSocket subprotocol.
 
@@ -234,7 +234,7 @@ See [Status](introduction.md#status) for what 0.1 promises.
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/microvms.html
+Source: https://lambox.awsguru.dev/docs/guides/microvms.html
 
 # Working with MicroVMs
 
@@ -348,7 +348,7 @@ Node takes `vms.daemon(id, { keepalive: 30 })` and `d.close()`. Rust takes `daem
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/ssh.html
+Source: https://lambox.awsguru.dev/docs/guides/ssh.html
 
 # SSH and editors
 
@@ -391,7 +391,7 @@ lbx ssh "$id" --revoke
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/images.html
+Source: https://lambox.awsguru.dev/docs/guides/images.html
 
 # Images
 
@@ -476,7 +476,7 @@ The role must be trusted by `lambda.amazonaws.com`. It needs `s3:GetObject` on t
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/base-image.html
+Source: https://lambox.awsguru.dev/docs/guides/base-image.html
 
 # The base image
 
@@ -532,7 +532,7 @@ CMD ["python3", "-m", "http.server", "8080"]
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/agents.html
+Source: https://lambox.awsguru.dev/docs/guides/agents.html
 
 # Coding agents
 
@@ -606,7 +606,7 @@ A text file with one task per line works too. The other options apply to every t
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/agent-files.html
+Source: https://lambox.awsguru.dev/docs/guides/agent-files.html
 
 # For coding agents: schema, instructions and llms.txt
 
@@ -641,7 +641,7 @@ The checked-in copy is [`lbx-schema.json`](../lbx-schema.json). CI fails when it
 [`agent/lbx-agent-instructions.txt`](../agent/lbx-agent-instructions.txt) is a section to paste into the `AGENTS.md` (or `CLAUDE.md`, or your agent's equivalent) of a repository where an agent should use `lbx`. It tells the agent to pass `--json`, branch on exit statuses, retry only what is `retryable`, and always terminate the VMs it starts, and it lists the commands and exit statuses. It is generated from `lbx schema`, so the lists match your version of this documentation.
 
 ```sh
-curl -sSfL https://bnusunny.github.io/lambox/agent/lbx-agent-instructions.txt >> AGENTS.md
+curl -sSfL https://lambox.awsguru.dev/docs/agent/lbx-agent-instructions.txt >> AGENTS.md
 ```
 
 It is Markdown with a `.txt` extension, because mdBook only publishes non-Markdown files as they are. The file is about 60 lines. Edit your copy to fit your project, for example to name the image your agent should use. This is what it contains:
@@ -669,7 +669,7 @@ Run `python3 docs/book/cli_reference.py` first when you changed a flag: `llms-fu
 
 ---
 
-Source: https://bnusunny.github.io/lambox/guides/sam-plugin.html
+Source: https://lambox.awsguru.dev/docs/guides/sam-plugin.html
 
 # SAM CLI plugin
 
@@ -699,7 +699,7 @@ The plugin side is implemented and tested through SAM CLI's own launcher. SAM CL
 
 ---
 
-Source: https://bnusunny.github.io/lambox/sdks/rust.html
+Source: https://lambox.awsguru.dev/docs/sdks/rust.html
 
 # Rust SDK
 
@@ -752,7 +752,7 @@ cargo run -p lambox --example quickstart -- my-image
 
 ---
 
-Source: https://bnusunny.github.io/lambox/sdks/python.html
+Source: https://lambox.awsguru.dev/docs/sdks/python.html
 
 # Python SDK
 
@@ -831,7 +831,7 @@ The protocol types in `lambox._types` are generated from `schema/` by `cargo xta
 
 ---
 
-Source: https://bnusunny.github.io/lambox/sdks/node.html
+Source: https://lambox.awsguru.dev/docs/sdks/node.html
 
 # Node.js SDK
 
@@ -882,7 +882,7 @@ try {
 
 ---
 
-Source: https://bnusunny.github.io/lambox/concepts/architecture.html
+Source: https://lambox.awsguru.dev/docs/concepts/architecture.html
 
 # How lbx works
 
@@ -943,7 +943,7 @@ CI fails if a committed schema or generated type file is stale. The wire format 
 
 ---
 
-Source: https://bnusunny.github.io/lambox/concepts/security.html
+Source: https://lambox.awsguru.dev/docs/concepts/security.html
 
 # Access and security
 
@@ -985,7 +985,7 @@ Please report a security problem privately, not in a public issue: on the [repos
 
 ---
 
-Source: https://bnusunny.github.io/lambox/reference/cli.html
+Source: https://lambox.awsguru.dev/docs/reference/cli.html
 
 # CLI reference
 
@@ -1739,7 +1739,7 @@ Options:
 
 ---
 
-Source: https://bnusunny.github.io/lambox/reference/exit-codes.html
+Source: https://lambox.awsguru.dev/docs/reference/exit-codes.html
 
 # Exit codes and errors
 
@@ -1835,7 +1835,7 @@ With `--json`, the command's output does not go to stdout and stderr as raw byte
 
 ---
 
-Source: https://bnusunny.github.io/lambox/reference/environment.html
+Source: https://lambox.awsguru.dev/docs/reference/environment.html
 
 # Environment variables
 
@@ -1888,7 +1888,7 @@ Set these in the image (`ENV` in the Dockerfile, or `image build --env`). lambox
 
 ---
 
-Source: https://bnusunny.github.io/lambox/reference/design.html
+Source: https://lambox.awsguru.dev/docs/reference/design.html
 
 # Design documents
 
@@ -1912,7 +1912,7 @@ The design notes live in [`docs/design`](https://github.com/bnusunny/lambox/tree
 
 ---
 
-Source: https://bnusunny.github.io/lambox/contributing.html
+Source: https://lambox.awsguru.dev/docs/contributing.html
 
 # Contributing
 
@@ -1979,7 +1979,7 @@ The site is published to GitHub Pages from `main` by `.github/workflows/docs.yml
 
 ---
 
-Source: https://bnusunny.github.io/lambox/releasing.html
+Source: https://lambox.awsguru.dev/docs/releasing.html
 
 # Releasing
 

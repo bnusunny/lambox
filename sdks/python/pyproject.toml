@@ -37,8 +37,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://bnusunny.github.io/lambox/"
-Documentation = "https://bnusunny.github.io/lambox/sdks/python.html"
+Homepage = "https://lambox.awsguru.dev/docs/"
+Documentation = "https://lambox.awsguru.dev/docs/sdks/python.html"
 Repository = "https://github.com/bnusunny/lambox"
 Issues = "https://github.com/bnusunny/lambox/issues"
 Changelog = "https://github.com/bnusunny/lambox/blob/main/CHANGELOG.md"

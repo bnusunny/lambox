@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/bnusunny/lambox/actions/workflows/ci.yml/badge.svg)](https://github.com/bnusunny/lambox/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/bnusunny/lambox?include_prereleases)](https://github.com/bnusunny/lambox/releases)
-[![docs](https://img.shields.io/badge/docs-bnusunny.github.io%2Flambox-blue)](https://bnusunny.github.io/lambox/)
+[![docs](https://img.shields.io/badge/docs-lambox.awsguru.dev%2Fdocs-blue)](https://lambox.awsguru.dev/docs/)
 
 A CLI, SDKs and an in-guest daemon for [AWS Lambda MicroVMs](https://aws.amazon.com/lambda/). Start a MicroVM from an image, then work in it like any Linux machine: run commands, copy files, forward ports, open an SSH session, or hand it to a coding agent.
 
@@ -16,7 +16,7 @@ lbx ssh "$id"                     # an interactive shell
 lbx terminate "$id"
 ```
 
-**Documentation: [bnusunny.github.io/lambox](https://bnusunny.github.io/lambox/)**
+**Documentation: [lambox.awsguru.dev/docs](https://lambox.awsguru.dev/docs/)**
 
 ## Install
 
@@ -24,20 +24,20 @@ lbx terminate "$id"
 curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh
 ```
 
-The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's `SHA256SUMS`, and installs to `~/.local/bin` without root. Archives for each platform are on the [releases page](https://github.com/bnusunny/lambox/releases). See [Install](https://bnusunny.github.io/lambox/install.html) for the options.
+The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's `SHA256SUMS`, and installs to `~/.local/bin` without root. Archives for each platform are on the [releases page](https://github.com/bnusunny/lambox/releases). See [Install](https://lambox.awsguru.dev/docs/install.html) for the options.
 
-Then follow the [quickstart](https://bnusunny.github.io/lambox/quickstart.html): build an image, start a VM, use it, end it.
+Then follow the [quickstart](https://lambox.awsguru.dev/docs/quickstart.html): build an image, start a VM, use it, end it.
 
 ## What's in it
 
 | | |
 |---|---|
-| [**`lbx`**](https://bnusunny.github.io/lambox/guides/microvms.html) | The CLI: VMs, [images](https://bnusunny.github.io/lambox/guides/images.html), [SSH](https://bnusunny.github.io/lambox/guides/ssh.html) and [coding agents](https://bnusunny.github.io/lambox/guides/agents.html). Also a [SAM CLI plugin](https://bnusunny.github.io/lambox/guides/sam-plugin.html). |
+| [**`lbx`**](https://lambox.awsguru.dev/docs/guides/microvms.html) | The CLI: VMs, [images](https://lambox.awsguru.dev/docs/guides/images.html), [SSH](https://lambox.awsguru.dev/docs/guides/ssh.html) and [coding agents](https://lambox.awsguru.dev/docs/guides/agents.html). Also a [SAM CLI plugin](https://lambox.awsguru.dev/docs/guides/sam-plugin.html). |
 | **`lambox-init`** | The daemon inside the VM, run as the image's entrypoint. It supervises your app, forwards the platform's lifecycle hooks, and serves exec, files, TCP tunnels and fenced sessions. |
-| [**`lambox-base`**](https://bnusunny.github.io/lambox/guides/base-image.html) | `ghcr.io/bnusunny/lambox-base`: the Lambda MicroVMs Amazon Linux 2023 image with `lambox-init` as the entrypoint. |
-| SDKs | [Rust](https://bnusunny.github.io/lambox/sdks/rust.html) (`lambox`), [Python](https://bnusunny.github.io/lambox/sdks/python.html) and [Node.js](https://bnusunny.github.io/lambox/sdks/node.html) (`lambox`): the control plane and the daemon client. |
+| [**`lambox-base`**](https://lambox.awsguru.dev/docs/guides/base-image.html) | `ghcr.io/bnusunny/lambox-base`: the Lambda MicroVMs Amazon Linux 2023 image with `lambox-init` as the entrypoint. |
+| SDKs | [Rust](https://lambox.awsguru.dev/docs/sdks/rust.html) (`lambox`), [Python](https://lambox.awsguru.dev/docs/sdks/python.html) and [Node.js](https://lambox.awsguru.dev/docs/sdks/node.html) (`lambox`): the control plane and the daemon client. |
 
-Access to a VM is the IAM permission to call `CreateMicrovmAuthToken` on it; `lambox-init` has no credential of its own. See [Access and security](https://bnusunny.github.io/lambox/concepts/security.html).
+Access to a VM is the IAM permission to call `CreateMicrovmAuthToken` on it; `lambox-init` has no credential of its own. See [Access and security](https://lambox.awsguru.dev/docs/concepts/security.html).
 
 ## Status
 
@@ -46,7 +46,7 @@ Version 0.1. The CLI, SDKs and daemon are tested end to end against the service.
 - **Stable:** the `lbx` commands and their flags, and protocol major version 1 between the clients and `lambox-init`. A breaking change to either needs a new minor version before 1.0 and is called out in the changelog.
 - **Not yet stable:** the Rust crate API, the SDKs' internals, and the fields of the SAM CLI plugin context.
 
-Coming from 0.0.1 (`lmv`)? See [Upgrading from 0.0.1](https://bnusunny.github.io/lambox/upgrading.html). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+Coming from 0.0.1 (`lmv`)? See [Upgrading from 0.0.1](https://lambox.awsguru.dev/docs/upgrading.html). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Repository layout
 
@@ -70,7 +70,7 @@ make pr         # what main's required CI checks run
 make help       # every target, including coverage and docs
 ```
 
-Changes go through pull requests, with [Conventional Commits](https://www.conventionalcommits.org) messages. [Contributing](https://bnusunny.github.io/lambox/contributing.html) has the full set of checks, the SDK and live tests, and the generated files. Coding agents should read [`AGENTS.md`](AGENTS.md).
+Changes go through pull requests, with [Conventional Commits](https://www.conventionalcommits.org) messages. [Contributing](https://lambox.awsguru.dev/docs/contributing.html) has the full set of checks, the SDK and live tests, and the generated files. Coding agents should read [`AGENTS.md`](AGENTS.md).
 
 ## License
 

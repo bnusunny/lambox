@@ -14,4 +14,4 @@ Fixes go into the latest release. While the project is at 0.x that means the lat
 
 ## Scope
 
-The `lbx` CLI, the `lambox` SDKs for Rust, Python and Node.js, and `lambox-init`, the daemon in the guest. [Access and security](https://bnusunny.github.io/lambox/concepts/security.html) describes the trust model. Problems in AWS Lambda MicroVMs itself belong with AWS: see <https://aws.amazon.com/security/vulnerability-reporting/>.
+The `lbx` CLI, the `lambox` SDKs for Rust, Python and Node.js, and `lambox-init`, the daemon in the guest. [Access and security](https://lambox.awsguru.dev/docs/concepts/security.html) describes the trust model. Problems in AWS Lambda MicroVMs itself belong with AWS: see <https://aws.amazon.com/security/vulnerability-reporting/>.

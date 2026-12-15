@@ -9,7 +9,7 @@ rust-version = "1.97"
 publish = false
 license = "Apache-2.0"
 repository = "https://github.com/bnusunny/lambox"
-homepage = "https://bnusunny.github.io/lambox/"
+homepage = "https://lambox.awsguru.dev/docs/"
 
 [workspace.dependencies]
 clap = { version = "4", features = ["derive", "env"] }

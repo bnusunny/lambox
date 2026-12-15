@@ -12,7 +12,7 @@ create-missing = false
 [output.html]
 git-repository-url = "https://github.com/bnusunny/lambox"
 edit-url-template = "https://github.com/bnusunny/lambox/edit/main/docs/book/{path}"
-site-url = "/lambox/"
+site-url = "/docs/"
 
 [output.html.search]
 enable = true

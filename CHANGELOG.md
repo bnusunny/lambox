@@ -57,7 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > **Breaking: renamed lmv to lambox, CLI `lbx`.** The project, crates and SDK packages are now
 > `lambox`, the CLI is `lbx`, the daemon is `lambox-init`, the environment variables are
 > `LAMBOX_*`, and the base image is `ghcr.io/bnusunny/lambox-base`. Images built with 0.0.1 must
-> be rebuilt. See [Upgrading from 0.0.1](https://bnusunny.github.io/lambox/upgrading.html) for
+> be rebuilt. See [Upgrading from 0.0.1](https://lambox.awsguru.dev/docs/upgrading.html) for
 > every renamed name.
 
 ### Added

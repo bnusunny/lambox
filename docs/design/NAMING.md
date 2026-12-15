@@ -102,7 +102,7 @@ The owner renamed the project to **`lambox`** and the CLI to **`lbx`**, both can
 
 | Thing | Was | Now |
 |---|---|---|
-| Repository, docs site | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `bnusunny.github.io/lambox` |
+| Repository, docs site | `bnusunny/lmv`, `bnusunny.github.io/lmv` | `bnusunny/lambox`, `lambox.awsguru.dev/docs` |
 | CLI binary and crate | `lmv` | `lbx` |
 | Rust SDK crate | `lambda-microvm` | `lambox` |
 | Rust protocol crate | `lambda-microvm-proto` | `lambox-proto` |
