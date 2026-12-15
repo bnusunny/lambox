@@ -83,6 +83,15 @@ lbx port-forward "$id" 0:8080        # any free local port; lbx prints it
 
 The local end listens on loopback only. Each local connection opens its own tunnel, so the forward keeps running when the VM suspends and resumes, and you do not run the command again. Connections open at the suspend are reset (the client sees `ECONNRESET` and not a clean end, so a cut reply is not taken for a whole one). The next connection dials a new tunnel: the platform resumes the VM for it, which takes a few seconds the first time. The SDKs' `forward` behave the same way.
 
+### `--reconnect`
+
+A forward already survives a suspend and resume (above) and does not end when the VM is terminated: every connection is reset and the process keeps listening. `--reconnect` is for a forward that runs unattended. It is off by default. With it:
+
+- The local listener stays bound on the same port for the life of the process.
+- A connection that cannot open a tunnel is reset, as before, and each connection still retries inside its own 60-second window (the platform's auto-resume wakes a suspended VM). Lbx adds no retry loop of its own and no health ping: the next try is the next local connection.
+- After each failure `lbx` asks the control plane for the VM's state. If the VM is `TERMINATING` or `TERMINATED`, or the control plane no longer knows it, `lbx` exits with status 6 (`E_NOT_FOUND`). Any other state, including `SUSPENDED` (a VM started with `--no-auto-resume` stays suspended), keeps the forward running.
+- With `--json`, a failed connection prints `{"event":"reconnecting","microvmId","state","attempt","message"}` (`attempt` counts failures since a connection last worked), the next connection that works prints `{"event":"reconnected","microvmId","after"}`, and the forward ends with `{"event":"stopped","microvmId","reason":"signal"|"gone"}` before the error object on stderr.
+
 ## Suspend and resume
 
 The platform suspends an idle VM and keeps its memory, then resumes it on the next request. Running commands survive a suspend. A tunnel does not: connections through `lbx port-forward` are reset and an SSH session ends. The forward itself keeps listening, as described above; reconnect the SSH session after the resume.

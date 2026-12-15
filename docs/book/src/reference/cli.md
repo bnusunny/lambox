@@ -305,6 +305,7 @@ Arguments:
   <PORTS>  `[LOCAL:]REMOTE`, for example `5432` or `15432:5432`. LOCAL 0 picks a free port
 
 Options:
+      --reconnect          Stay up across a suspend and resume of the VM, report each failed connection as a `reconnecting` event, and exit (status 6) when the VM is terminated
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`

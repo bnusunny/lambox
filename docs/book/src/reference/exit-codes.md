@@ -63,7 +63,7 @@ Retrying `retryable` errors is safe for reads. For `lbx run`, a failure after th
 | `terminate` | `{"event":"terminate","microvmId","waited":false,"state":null}` |
 | `exec` | events, see below |
 | `cp` | `{"event":"copied","direction":"upload"\|"download","source","target","bytes","seconds","members"}`. `members` is the number of archive members for a directory upload, else `null`. `target` is the path the data landed at. |
-| `port-forward` | first line `{"event":"listening","microvmId","local":"127.0.0.1:PORT","port","remote"}`. `port` is the one chosen when you asked for 0. Nothing follows. |
+| `port-forward` | first line `{"event":"listening","microvmId","local":"127.0.0.1:PORT","port","remote"}`. `port` is the one chosen when you asked for 0. Nothing follows, unless `--reconnect` is given: then `{"event":"reconnecting","microvmId","state","attempt","message"}` after a failed connection, `{"event":"reconnected","microvmId","after"}` after the next one that works, and `{"event":"stopped","microvmId","reason":"signal"\|"gone"}` last. `gone` means the VM is terminated; the exit status is then 6. |
 | `agent run` | as before: `{"event":"agent", ...}` |
 | `image build` | as before: `{"event":...}` lines |
 | `image list`, `get`, `versions` | as before |
