@@ -17,5 +17,5 @@ fi
 mdbook build docs/book
 rm -rf _site
 mkdir -p _site/docs
-cp site/index.html site/style.css _site/
+cp site/index.html site/style.css site/app.js _site/
 cp -R docs/book/book/. _site/docs/
