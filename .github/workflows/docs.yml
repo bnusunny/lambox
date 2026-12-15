@@ -28,11 +28,10 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - run: mdbook --version && mdbook build docs/book
-      - run: mkdir -p _site && cp -r docs/book/book _site/docs && cp docs/site/index.html docs/site/404.html _site/
       - if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v5
         with:
-          path: _site
+          path: docs/book/book
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

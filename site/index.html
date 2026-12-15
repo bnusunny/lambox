@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>lambox: the Lambda MicroVMs CLI</title>
+<meta name="description" content="A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs.">
+<link rel="canonical" href="https://lambox.awsguru.dev/">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="wrap">
+  <span class="brand">lambox</span>
+  <nav aria-label="Primary">
+    <a href="/docs/">Docs</a>
+    <a href="https://github.com/bnusunny/lambox">GitHub</a>
+    <a href="https://github.com/bnusunny/lambox/releases">Releases</a>
+  </nav>
+</header>
+<main id="main" class="wrap">
+  <section class="hero">
+    <h1>lambox: the Lambda MicroVMs CLI</h1>
+    <p class="lead">A CLI, SDKs and an in-guest daemon for <a href="https://aws.amazon.com/lambda/">AWS Lambda MicroVMs</a>. Start a MicroVM from an image, then work in it like any Linux machine: run commands, copy files, forward ports, open an SSH session, or hand it to a coding agent.</p>
+    <p class="cta"><a class="btn" href="/docs/quickstart.html">Quickstart</a> <a class="btn alt" href="/docs/">Read the docs</a></p>
+  </section>
+
+  <section aria-labelledby="try">
+    <h2 id="try">What it looks like</h2>
+    <pre><code>id=$(lbx run my-image)            # start a VM and wait until it is ready
+lbx exec "$id" -- uname -a        # run a command; lbx exits with its status
+lbx cp ./src "$id:/workspace"     # copy files in or out
+lbx sync --watch ./src "$id:/workspace"   # keep a directory in sync
+lbx port-forward "$id" 5432       # 127.0.0.1:5432 here -&gt; 5432 in the VM
+lbx ssh "$id"                     # an interactive shell
+lbx terminate "$id"</code></pre>
+  </section>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install</h2>
+    <pre><code>curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh</code></pre>
+    <p>The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's <code>SHA256SUMS</code>, and installs to <code>~/.local/bin</code> without root. See <a href="/docs/install.html">Install</a> for the options, then follow the <a href="/docs/quickstart.html">quickstart</a>: build an image, start a VM, use it, end it.</p>
+  </section>
+
+  <section aria-labelledby="parts">
+    <h2 id="parts">What's in it</h2>
+    <ul class="cards">
+      <li><h3><a href="/docs/guides/microvms.html"><code>lbx</code></a></h3><p>The CLI: VMs, <a href="/docs/guides/images.html">images</a>, <a href="/docs/guides/ssh.html">SSH</a> and <a href="/docs/guides/agents.html">coding agents</a>. Also a <a href="/docs/guides/sam-plugin.html">SAM CLI plugin</a>.</p></li>
+      <li><h3><code>lambox-init</code></h3><p>The daemon inside the VM, run as the image's entrypoint. It supervises your app, forwards the platform's lifecycle hooks, and serves exec, files, TCP tunnels and fenced sessions.</p></li>
+      <li><h3><a href="/docs/guides/base-image.html"><code>lambox-base</code></a></h3><p><code>ghcr.io/bnusunny/lambox-base</code>: the Lambda MicroVMs Amazon Linux 2023 image with <code>lambox-init</code> as the entrypoint.</p></li>
+      <li><h3>SDKs</h3><p><a href="/docs/sdks/rust.html">Rust</a>, <a href="/docs/sdks/python.html">Python</a> and <a href="/docs/sdks/node.html">Node.js</a>: the control plane and the daemon client.</p></li>
+    </ul>
+    <p>Access to a VM is the IAM permission to call <code>CreateMicrovmAuthToken</code> on it; <code>lambox-init</code> has no credential of its own. See <a href="/docs/concepts/security.html">Access and security</a>.</p>
+  </section>
+
+  <section aria-labelledby="status">
+    <h2 id="status">Status</h2>
+    <p>Version 0.1. The CLI, SDKs and daemon are tested end to end against the service. Releases publish the CLI binaries and the base image; the SDKs are not on crates.io, PyPI or npm yet, and the binaries are not signed.</p>
+    <p>Coming from 0.0.1 (<code>lmv</code>)? See <a href="/docs/upgrading.html">Upgrading from 0.0.1</a>.</p>
+  </section>
+</main>
+<footer class="wrap">
+  <p>Apache-2.0 &middot; <a href="https://github.com/bnusunny/lambox">Source on GitHub</a> &middot; <a href="https://github.com/bnusunny/lambox/blob/main/SECURITY.md">Security policy</a></p>
+</footer>
+</body>
+</html>

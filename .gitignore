@@ -10,4 +10,3 @@ __pycache__/
 node_modules/
 /sdks/node/dist/
 /docs/book/book/
-/_site
