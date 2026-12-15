@@ -10,7 +10,7 @@
 - **A VM bills until it ends.** Terminate every VM you start with `lbx terminate ID`, also when your task failed. `lbx list --json` shows what is left over. VMs also end at `--max-duration` (default 3600 s).
 - **`lbx exec` exits with the command's own status**, so exit 6 can be the command's. With `--json`, the last line is an `exit` event: `kind` (`exited`, `signaled`, `timeout`, `killed`), `code`, and `exitCode`. Put the command after `--`. Add `-i` to send stdin.
 - **Never rely on a prompt.** `lbx image delete` asks unless you pass `--yes`.
-- **`lbx port-forward` runs until killed.** Start it in the background with local port 0 (`lbx port-forward ID 0:8080`) and read `port` from its first line, `{"event":"listening",...}`.
+- **`lbx port-forward` runs until killed.** Start it in the background with local port 0 (`lbx port-forward ID 0:8080`) and read `port` from its first line, `{"event":"listening",...}`. Add `--reconnect` to have it exit with status 6 when the VM is terminated, and to get `reconnecting` events while a connection fails.
 - **`lbx sync LOCAL ID:/dir` pushes only what changed**, one manifest request and one upload per round. Use it instead of `lbx cp` when you edit and re-run. `--watch` runs until killed: start it in the background and read its `synced` events. `--delete` removes extra files in the VM's directory only; try `--dry-run` first.
 - **Credentials come from the usual AWS configuration** (`AWS_PROFILE`, `AWS_REGION`, `--profile`, `--region`). Exit status 3 means they are missing or expired: stop and tell the user, do not guess.
 

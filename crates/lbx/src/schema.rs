@@ -419,15 +419,49 @@ pub fn outputs() -> Map<String, Value> {
     );
     put(
         "port-forward",
-        one(line(
-            Some("listening"),
-            &[
-                ("microvmId", "string"),
-                ("local", "string, host:port"),
-                ("port", "number, the local port chosen"),
-                ("remote", "number"),
-            ],
-        )),
+        many(vec![
+            line(
+                Some("listening"),
+                &[
+                    ("microvmId", "string"),
+                    ("local", "string, host:port"),
+                    ("port", "number, the local port chosen"),
+                    ("remote", "number"),
+                ],
+            ),
+            line(
+                Some("reconnecting"),
+                &[
+                    ("microvmId", "string"),
+                    (
+                        "state",
+                        "string|null, the VM's state when the connection failed",
+                    ),
+                    (
+                        "attempt",
+                        "number, failed connections since one last worked",
+                    ),
+                    ("message", "string"),
+                ],
+            ),
+            line(
+                Some("reconnected"),
+                &[
+                    ("microvmId", "string"),
+                    (
+                        "after",
+                        "number, the failed connections before this one worked",
+                    ),
+                ],
+            ),
+            line(
+                Some("stopped"),
+                &[
+                    ("microvmId", "string"),
+                    ("reason", "string, signal or gone (the VM is terminated)"),
+                ],
+            ),
+        ]),
     );
     put(
         "ssh",

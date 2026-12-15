@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `lbx port-forward --reconnect` (off by default): the forward ends with exit status 6 when the VM is terminated or no longer exists, instead of resetting connections for ever, and with `--json` prints `reconnecting`, `reconnected` and `stopped` events. A forward without the flag is unchanged.
+
 - `lbx sync LOCAL ID:/dir`: a one-way push that sends only the files that changed, with `--watch`, `--delete`, `--dry-run`, `--checksum`, `--exclude`, `--include` and `.gitignore` support. It needs the daemon's new `fs-manifest` feature (`GET /v1/fs/manifest`, `POST /v1/fs/remove`) and falls back to sending what changed since the last round on older images. The three SDKs gain `fs_manifest` and `fs_remove`. It runs on Linux, macOS and Windows: Windows files are sent as `0644` (`0755` for programs and `--executable` patterns), Windows symlinks and junctions are skipped, ignore patterns match without regard to case on macOS and Windows, and CI runs its tests on all three.
 
 ## [0.2.0](https://github.com/bnusunny/lambox/compare/v0.1.0...v0.2.0) - 2026-12-14

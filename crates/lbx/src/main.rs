@@ -220,6 +220,10 @@ enum Command {
         id: String,
         /// `[LOCAL:]REMOTE`, for example `5432` or `15432:5432`. LOCAL 0 picks a free port.
         ports: String,
+        /// Stay up across a suspend and resume of the VM, report each failed connection as a
+        /// `reconnecting` event, and exit (status 6) when the VM is terminated.
+        #[arg(long)]
+        reconnect: bool,
     },
     /// Run a coding agent on a task in a fresh MicroVM.
     #[command(subcommand)]
@@ -811,9 +815,16 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         Command::TcpPipe { id, port } => {
             return ssh::pipe(&daemon_for(s, &id).await?, port).await;
         }
-        Command::PortForward { id, ports } => {
+        Command::PortForward {
+            id,
+            ports,
+            reconnect,
+        } => {
             let (local, remote) = forward::parse(&ports)?;
-            forward::run(daemon_for(s, &id).await?, &id, local, remote, s.json).await?;
+            let control = control(s).await?;
+            let daemon = control.daemon(&id).await?;
+            let reconnect = reconnect.then(|| forward::Reconnect::new(control));
+            forward::run(daemon, &id, local, remote, s.json, reconnect).await?;
         }
     }
     Ok(0)

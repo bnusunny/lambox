@@ -867,6 +867,20 @@
           "short": null,
           "takesValue": true,
           "valueName": "PORTS"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Stay up across a suspend and resume of the VM, report each failed connection as a `reconnecting` event, and exit (status 6) when the VM is terminated",
+          "kind": "flag",
+          "long": "--reconnect",
+          "name": "reconnect",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
         }
       ],
       "commands": [],
@@ -880,6 +894,29 @@
               "microvmId": "string",
               "port": "number, the local port chosen",
               "remote": "number"
+            }
+          },
+          {
+            "event": "reconnecting",
+            "fields": {
+              "attempt": "number, failed connections since one last worked",
+              "message": "string",
+              "microvmId": "string",
+              "state": "string|null, the VM's state when the connection failed"
+            }
+          },
+          {
+            "event": "reconnected",
+            "fields": {
+              "after": "number, the failed connections before this one worked",
+              "microvmId": "string"
+            }
+          },
+          {
+            "event": "stopped",
+            "fields": {
+              "microvmId": "string",
+              "reason": "string, signal or gone (the VM is terminated)"
             }
           }
         ]
