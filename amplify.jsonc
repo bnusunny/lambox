@@ -1,0 +1,13 @@
+{
+  "name": "lambox",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  // Static site: landing page at / and the mdBook at /docs/. site/build.sh builds both into _site.
+  "deploy": {
+    "install": "true",
+    "build": "bash site/build.sh",
+    "output_directory": "_site"
+  }
+}
