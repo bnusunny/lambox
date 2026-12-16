@@ -82,6 +82,7 @@ h1 .grad { background: linear-gradient(90deg, var(--accent), var(--accent2)); -w
 .term button:focus-visible, .copy:focus-visible { outline-color: #8ec5ff; }
 .term pre { margin: 0; padding: 1rem; overflow-x: auto; font-size: .86rem; line-height: 1.65; min-height: 14.5rem; }
 .term pre .l { display: block; white-space: pre; }
+.term pre .l[hidden] { display: none; }
 .term .p { color: var(--term-prompt); user-select: none; }
 .term .c { color: var(--term-dim); }
 .term .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--term-text); vertical-align: text-bottom; animation: blink 1.1s steps(2, start) infinite; }
