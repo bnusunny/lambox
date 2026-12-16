@@ -32,10 +32,12 @@
   var li = 0, ci = 0, timer = null, paused = false;
   var caret = '<span class="caret" aria-hidden="true"></span>';
 
+  // The accessible name always matches the visible text.
+  function setBtn(t) { btn.textContent = t; btn.setAttribute("aria-label", t + " the demo"); }
   function showAll() {
     lines.forEach(function (l, i) { l.innerHTML = full[i]; l.hidden = false; });
     term.classList.add("done");
-    btn.textContent = "Replay";
+    setBtn("Replay");
   }
   function render() {
     lines.forEach(function (l, i) {
@@ -72,17 +74,16 @@
     clearTimeout(timer);
     paused = false; li = 0; ci = 0;
     term.classList.remove("done", "paused");
-    btn.textContent = "Pause";
-    btn.setAttribute("aria-label", "Pause the demo");
+    setBtn("Pause");
     tick();
   }
   btn.hidden = false;
   btn.addEventListener("click", function () {
     if (term.classList.contains("done")) { start(); return; }
     if (paused) {
-      paused = false; term.classList.remove("paused"); btn.textContent = "Pause"; tick();
+      paused = false; term.classList.remove("paused"); setBtn("Pause"); tick();
     } else {
-      paused = true; clearTimeout(timer); term.classList.add("paused"); btn.textContent = "Play";
+      paused = true; clearTimeout(timer); term.classList.add("paused"); setBtn("Play");
     }
   });
   if (reduce) showAll(); else start();

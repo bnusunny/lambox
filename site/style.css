@@ -52,6 +52,9 @@ header.top { display: flex; align-items: center; justify-content: space-between;
 .brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 700; font-size: 1.2rem; color: var(--text); text-decoration: none; }
 .brand svg { width: 1.6rem; height: 1.6rem; }
 header.top nav { display: flex; gap: 1.1rem; flex-wrap: wrap; }
+@media (max-width: 30rem) {
+  header.top nav { flex-basis: 100%; flex-wrap: nowrap; overflow-x: auto; white-space: nowrap; gap: 1.25rem; padding-bottom: .25rem; scrollbar-width: thin; -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+}
 header.top nav a { color: var(--text); text-decoration: none; font-weight: 500; padding: .25rem 0; }
 header.top nav a:hover { color: var(--accent); }
 
@@ -79,6 +82,7 @@ h1 .grad { background: linear-gradient(90deg, var(--accent), var(--accent2)); -w
 .term button:focus-visible, .copy:focus-visible { outline-color: #8ec5ff; }
 .term pre { margin: 0; padding: 1rem; overflow-x: auto; font-size: .86rem; line-height: 1.65; min-height: 14.5rem; }
 .term pre .l { display: block; white-space: pre; }
+.term pre .l[hidden] { display: none; }
 .term .p { color: var(--term-prompt); user-select: none; }
 .term .c { color: var(--term-dim); }
 .term .caret { display: inline-block; width: .55em; height: 1.05em; background: var(--term-text); vertical-align: text-bottom; animation: blink 1.1s steps(2, start) infinite; }
@@ -111,7 +115,10 @@ h3 { font-size: 1.05rem; margin: 0 0 .35rem; }
 /* Diagram */
 .diagram { background: var(--card); border: 1px solid var(--line); border-radius: .8rem; padding: 1rem; }
 .diagram { overflow-x: auto; }
-.diagram svg { width: 100%; min-width: 34rem; height: auto; display: block; }
+.diagram:focus-visible, .term pre:focus-visible, .cmd pre:focus-visible { outline-offset: -3px; }
+.diagram svg { width: 100%; min-width: 40rem; height: auto; display: block; }
+.hint { display: none; margin: .4rem 0 0; font-size: .85rem; color: var(--muted); }
+@media (max-width: 47.99rem) { .hint { display: block; } }
 .diagram .box { fill: var(--bg2); stroke: var(--line); stroke-width: 1.5; }
 .diagram .hot { fill: var(--glow); stroke: var(--accent); stroke-width: 2; }
 .diagram text { fill: var(--text); font: 14px var(--font); }
