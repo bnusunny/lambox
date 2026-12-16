@@ -5,10 +5,10 @@ The `lambox` package has the same operations as the Rust SDK, in two APIs:
 - `lambox`: synchronous. `Microvms` for the control plane, `Daemon` for `lambox-init` in a VM.
 - `lambox.aio`: asyncio. `AsyncMicrovms` and `AsyncDaemon`. Exec streams and TCP tunnels run on the event loop; the short calls (boto3, the daemon's HTTP requests) run in a worker thread through the sync client.
 
-Requires Python 3.10 or later, `boto3>=1.43.35` (the first release with the Lambda MicroVMs model) and `websockets>=14.2`. From release 0.1.0 the package is on PyPI as `lambox`: `pip install lambox`. Until then, install it from git:
+Requires Python 3.10 or later, `boto3>=1.43.35` (the first release with the Lambda MicroVMs model) and `websockets>=14.2`. The package is on PyPI as `lambox`:
 
 ```sh
-pip install 'git+https://github.com/bnusunny/lambox@v0.0.1#subdirectory=sdks/python'
+pip install lambox
 ```
 
 ## Sync

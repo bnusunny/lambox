@@ -10,7 +10,7 @@ git_only = true
 release = false
 release_always = false
 git_tag_name = "v{{ version }}"
-# The crates are not published, so their Rust API is not a compatibility promise.
+# The crates' Rust API is not yet stable, so it is not a compatibility promise.
 semver_check = false
 # The release workflow publishes the release once the binaries are attached.
 git_release_draft = true

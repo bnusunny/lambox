@@ -41,7 +41,7 @@ Access to a VM is the IAM permission to call `CreateMicrovmAuthToken` on it; `la
 
 ## Status
 
-Version 0.1. The CLI, SDKs and daemon are tested end to end against the service. Releases publish the CLI binaries and the base image; the SDKs are not on crates.io, PyPI or npm yet, and the binaries are not signed.
+Version 0.2.0. The CLI, SDKs and daemon are tested end to end against the service. Releases publish the CLI binaries and the base image. The SDKs are on crates.io, PyPI and npm as `lambox`. The binaries are not signed.
 
 - **Stable:** the `lbx` commands and their flags, and protocol major version 1 between the clients and `lambox-init`. A breaking change to either needs a new minor version before 1.0 and is called out in the changelog.
 - **Not yet stable:** the Rust crate API, the SDKs' internals, and the fields of the SAM CLI plugin context.
