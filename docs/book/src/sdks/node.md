@@ -7,12 +7,10 @@ The `lambox` package for Node.js 22 or later is ESM, written in TypeScript, and 
 
 `vms.daemon(id, { keepalive: 30 })` asks for the daemon's health every 30 seconds until `d.close()`, so the platform does not suspend the VM for being idle. `daemon.forward(port)` opens one tunnel per local connection: after a suspend and resume, connections that were open are reset (`ECONNRESET`) and new ones work. See [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
 
-From release 0.1.0 the package is on npm as `lambox`: `npm install lambox`. Until then, build it from a checkout:
+The package is on npm as `lambox`:
 
 ```sh
-git clone https://github.com/bnusunny/lambox
-cd lambox/sdks/node && npm ci && npm run build
-npm install /path/to/lambox/sdks/node     # from your project
+npm install lambox
 ```
 
 ## Example

@@ -7,18 +7,10 @@ The `lambox` crate is the SDK the CLI is built on:
 - `image` and `package`: MicroVM images, from a build-context directory to a built version.
 - `proto`: the protocol types, re-exported from `lambox-proto`.
 
-From release 0.1.0 the crate is on crates.io (`lambox`, with `lambox-proto` for the protocol types):
+The crate is on crates.io as `lambox`, with `lambox-proto` for the protocol types:
 
 ```sh
-cargo add lambox
-```
-
-Until then, depend on it from git:
-
-```toml
-[dependencies]
-lambox = { git = "https://github.com/bnusunny/lambox", tag = "v0.0.1" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+cargo add lambox tokio --features tokio/macros,tokio/rt-multi-thread
 ```
 
 ## Example
