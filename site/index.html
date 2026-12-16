@@ -4,63 +4,233 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>lambox: the Lambda MicroVMs CLI</title>
-<meta name="description" content="A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs.">
+<meta name="description" content="lbx starts AWS Lambda MicroVMs and runs commands, copies files, syncs directories and forwards ports in them. CLI, Rust, Python and Node.js SDKs, and an in-guest daemon. Built for developers and coding agents.">
+<meta name="color-scheme" content="light dark">
 <link rel="canonical" href="https://lambox.awsguru.dev/">
+<link rel="alternate" type="text/plain" href="/docs/llms.txt" title="llms.txt">
+<link rel="alternate" type="text/plain" href="/docs/llms-full.txt" title="llms-full.txt">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b57d0'/%3E%3Cpath d='M9 10l6 6-6 6M17 22h7' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="lambox">
+<meta property="og:title" content="lambox: the Lambda MicroVMs CLI">
+<meta property="og:description" content="Start an AWS Lambda MicroVM, then work in it like any Linux machine: run commands, copy files, forward ports, open SSH, or hand it to a coding agent.">
+<meta property="og:url" content="https://lambox.awsguru.dev/">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="lambox: the Lambda MicroVMs CLI">
+<meta name="twitter:description" content="A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs.">
 <link rel="stylesheet" href="style.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "lambox",
+  "alternateName": "lbx",
+  "description": "A CLI, SDKs and an in-guest daemon for AWS Lambda MicroVMs. Start a MicroVM from an image, then run commands, copy files, forward ports, open an SSH session, or hand it to a coding agent.",
+  "url": "https://lambox.awsguru.dev/",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, macOS, Windows",
+  "softwareVersion": "0.2.0",
+  "license": "https://www.apache.org/licenses/LICENSE-2.0",
+  "codeRepository": "https://github.com/bnusunny/lambox",
+  "downloadUrl": "https://github.com/bnusunny/lambox/releases",
+  "installUrl": "https://github.com/bnusunny/lambox/releases/latest/download/install.sh",
+  "documentation": "https://lambox.awsguru.dev/docs/",
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+}
+</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="wrap">
-  <span class="brand">lambox</span>
+<div class="wrap">
+<header class="top">
+  <a class="brand" href="/" aria-label="lambox home">
+    <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--accent)"/><path d="M9 10l6 6-6 6M17 22h7" stroke="var(--accent-text)" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    lambox
+  </a>
   <nav aria-label="Primary">
+    <a href="#features">Features</a>
+    <a href="#agents">For coding agents</a>
     <a href="/docs/">Docs</a>
     <a href="https://github.com/bnusunny/lambox">GitHub</a>
     <a href="https://github.com/bnusunny/lambox/releases">Releases</a>
   </nav>
 </header>
-<main id="main" class="wrap">
-  <section class="hero">
-    <h1>lambox: the Lambda MicroVMs CLI</h1>
-    <p class="lead">A CLI, SDKs and an in-guest daemon for <a href="https://aws.amazon.com/lambda/">AWS Lambda MicroVMs</a>. Start a MicroVM from an image, then work in it like any Linux machine: run commands, copy files, forward ports, open an SSH session, or hand it to a coding agent.</p>
-    <p class="cta"><a class="btn" href="/docs/quickstart.html">Quickstart</a> <a class="btn alt" href="/docs/">Read the docs</a></p>
+</div>
+
+<main id="main">
+  <div class="wrap hero">
+    <div>
+      <span class="eyebrow">lbx 0.2.0 &middot; Apache-2.0</span>
+      <h1>Work inside <span class="grad">AWS Lambda MicroVMs</span> like any Linux machine</h1>
+      <p class="lead">lambox is a CLI, SDKs and an in-guest daemon for <a href="https://aws.amazon.com/lambda/">AWS Lambda MicroVMs</a>. Start a MicroVM from an image, then run commands, copy files, forward ports, open an SSH session, or hand it to a coding agent.</p>
+      <ul class="cta">
+        <li><a class="btn" href="/docs/quickstart.html">Quickstart</a></li>
+        <li><a class="btn alt" href="#agents">For coding agents</a></li>
+        <li><a class="btn alt" href="https://github.com/bnusunny/lambox">GitHub</a></li>
+      </ul>
+    </div>
+
+    <div class="term" id="demo" role="group" aria-label="Quick start commands">
+      <div class="term-bar">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="title">lbx quick start</span>
+        <button type="button" hidden>Pause</button>
+      </div>
+<pre><code><span class="l"><span class="p">$ </span>id=$(lbx run my-image)  <span class="c"># start a VM, wait until ready</span></span><span class="l"><span class="p">$ </span>lbx exec "$id" -- uname -a  <span class="c"># exits with its status</span></span><span class="l"><span class="p">$ </span>lbx cp ./src "$id:/workspace"</span><span class="l"><span class="p">$ </span>lbx sync --watch ./src "$id:/workspace"</span><span class="l"><span class="p">$ </span>lbx port-forward "$id" 5432  <span class="c"># localhost:5432 -&gt; VM</span></span><span class="l"><span class="p">$ </span>lbx ssh "$id"  <span class="c"># an interactive shell</span></span><span class="l"><span class="p">$ </span>lbx terminate "$id"</span></code></pre>
+    </div>
+  </div>
+
+  <section class="alt" id="install" aria-labelledby="install-h">
+    <div class="wrap">
+      <h2 id="install-h">Install</h2>
+      <p class="sub">The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's <code>SHA256SUMS</code>, and installs to <code>~/.local/bin</code> without root.</p>
+      <div class="cmd"><pre><code><span class="p">$ </span>curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh</code></pre><button class="copy" type="button" hidden data-copy="curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh" aria-label="Copy the install command">Copy</button></div>
+      <p>Then follow the <a href="/docs/quickstart.html">quickstart</a>: build an image, start a VM, use it, end it. Other install options are in <a href="/docs/install.html">Install</a>; archives for each platform are on the <a href="https://github.com/bnusunny/lambox/releases">releases page</a>.</p>
+    </div>
   </section>
 
-  <section aria-labelledby="try">
-    <h2 id="try">What it looks like</h2>
-    <pre><code>id=$(lbx run my-image)            # start a VM and wait until it is ready
-lbx exec "$id" -- uname -a        # run a command; lbx exits with its status
-lbx cp ./src "$id:/workspace"     # copy files in or out
-lbx sync --watch ./src "$id:/workspace"   # keep a directory in sync
-lbx port-forward "$id" 5432       # 127.0.0.1:5432 here -&gt; 5432 in the VM
-lbx ssh "$id"                     # an interactive shell
-lbx terminate "$id"</code></pre>
+  <section id="features" aria-labelledby="features-h">
+    <div class="wrap">
+      <h2 id="features-h">What you can do</h2>
+      <p class="sub">Every command takes <code>--region</code>, <code>--profile</code> and <code>--json</code>.</p>
+      <ul class="grid">
+        <li><h3><code>lbx run</code></h3><p>Start a MicroVM from an image and wait until its daemon is ready. Prints the id.</p></li>
+        <li><h3><code>lbx exec</code></h3><p>Run a command in the VM. <code>lbx</code> exits with the command's own status. Output is buffered, so a client that reconnects after a suspend and resume carries on from the last byte.</p></li>
+        <li><h3><code>lbx cp</code> and <code>lbx sync</code></h3><p>Copy files or directories either way. <code>sync</code> pushes only what changed, and <code>--watch</code> keeps the VM's directory current while you edit.</p></li>
+        <li><h3><code>lbx port-forward</code></h3><p>Forward a loopback port on your machine to a port in the VM. <code>--reconnect</code> rides out dropped connections and ends when the VM is gone.</p></li>
+        <li><h3><code>lbx suspend</code> and <code>resume</code></h3><p>Suspend a VM and resume it later. VMs also suspend after an idle timeout (default 900 s) and resume when a request arrives.</p></li>
+        <li><h3><code>lbx ssh</code></h3><p>An interactive shell through the daemon's tunnel, with a throwaway key. Works with your editor's remote tools.</p></li>
+        <li><h3><code>lbx image</code></h3><p>Build and manage MicroVM images. The <a href="/docs/guides/base-image.html"><code>lambox-base</code></a> image has the daemon built in.</p></li>
+        <li><h3><code>lbx agent run</code></h3><p>Start a VM, run a coding agent (Claude, Codex or Kiro) on a task in a fenced session, and save or push its changes.</p></li>
+        <li><h3>JSON and exit codes</h3><p><code>--json</code> prints JSON lines on stdout and a JSON error object on stderr. Exit status 0 to 8 names the kind of failure.</p></li>
+        <li><h3>SDKs</h3><p><a href="/docs/sdks/rust.html">Rust</a>, <a href="/docs/sdks/python.html">Python</a> and <a href="/docs/sdks/node.html">Node.js</a>: the control plane and the daemon client. <code>lambox</code> 0.2.0 is on crates.io, PyPI and npm.</p></li>
+        <li><h3>SAM CLI plugin</h3><p><code>lbx</code> is also a <a href="/docs/guides/sam-plugin.html">plugin for the AWS SAM CLI</a>.</p></li>
+        <li><h3>IAM-only access</h3><p>Access to a VM is the permission to call <code>CreateMicrovmAuthToken</code> on it. <code>lambox-init</code> holds no credential of its own. <a href="/docs/concepts/security.html">Access and security</a>.</p></li>
+      </ul>
+    </div>
   </section>
 
-  <section aria-labelledby="install">
-    <h2 id="install">Install</h2>
-    <pre><code>curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh</code></pre>
-    <p>The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's <code>SHA256SUMS</code>, and installs to <code>~/.local/bin</code> without root. See <a href="/docs/install.html">Install</a> for the options, then follow the <a href="/docs/quickstart.html">quickstart</a>: build an image, start a VM, use it, end it.</p>
+  <section class="alt" id="how" aria-labelledby="how-h">
+    <div class="wrap">
+      <h2 id="how-h">How it works</h2>
+      <p class="sub">Two planes. Starting, suspending and ending VMs are Lambda MicroVMs API calls made with your AWS credentials. Everything inside a VM goes to <code>lambox-init</code> on port 9100, through the VM's platform endpoint, with a token from <code>CreateMicrovmAuthToken</code>.</p>
+      <div class="diagram">
+        <svg viewBox="0 0 720 300" role="img" aria-labelledby="dg-t dg-d">
+          <title id="dg-t">How lbx reaches a MicroVM</title>
+          <desc id="dg-d">lbx or an SDK on your machine makes control plane calls to the Lambda MicroVMs API, and data plane calls over HTTPS and WebSocket to the platform endpoint, which reaches lambox-init on port 9100 inside the MicroVM. lambox-init supervises your app and serves exec, files, TCP tunnels and sessions.</desc>
+          <defs>
+            <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="head"/></marker>
+            <marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" class="head2"/></marker>
+          </defs>
+          <rect class="box" x="10" y="90" width="170" height="120" rx="12"/>
+          <text x="95" y="122" text-anchor="middle" font-weight="700">Your machine</text>
+          <text x="95" y="150" text-anchor="middle" class="mono">lbx</text>
+          <text x="95" y="172" text-anchor="middle" class="small">or a Rust, Python,</text>
+          <text x="95" y="188" text-anchor="middle" class="small">Node.js SDK</text>
+
+          <rect class="box" x="270" y="20" width="190" height="64" rx="12"/>
+          <text x="365" y="46" text-anchor="middle" font-weight="700">Lambda MicroVMs API</text>
+          <text x="365" y="66" text-anchor="middle" class="small">run, get, suspend, terminate</text>
+
+          <rect class="box" x="270" y="216" width="190" height="64" rx="12"/>
+          <text x="365" y="242" text-anchor="middle" font-weight="700">Platform endpoint</text>
+          <text x="365" y="262" text-anchor="middle" class="small">auth token required</text>
+
+          <rect class="hot" x="520" y="120" width="190" height="160" rx="12"/>
+          <text x="615" y="146" text-anchor="middle" font-weight="700">MicroVM</text>
+          <text x="615" y="172" text-anchor="middle" class="mono">lambox-init :9100</text>
+          <text x="615" y="196" text-anchor="middle" class="small">your app (CMD), hooks</text>
+          <text x="615" y="214" text-anchor="middle" class="small">exec, files, tar</text>
+          <text x="615" y="232" text-anchor="middle" class="small">TCP tunnels</text>
+          <text x="615" y="250" text-anchor="middle" class="small">sessions for agents</text>
+
+          <path class="edge" d="M180 120 C 225 120, 225 52, 268 52" marker-end="url(#ah)"/>
+          <text x="196" y="82" class="small" transform="rotate(-48 196 82)">control plane</text>
+          <path class="edge2" d="M180 180 C 225 180, 225 248, 268 248" marker-end="url(#ah2)"/>
+          <text x="164" y="248" class="small">data plane</text>
+          <path class="edge2" d="M460 248 L 518 248" marker-end="url(#ah2)"/>
+          <path class="edge" d="M460 52 C 560 52, 615 70, 615 118" marker-end="url(#ah)"/>
+        </svg>
+      </div>
+      <p><a href="/docs/concepts/architecture.html">How lbx works</a> covers the protocol and the daemon in full.</p>
+    </div>
   </section>
 
-  <section aria-labelledby="parts">
-    <h2 id="parts">What's in it</h2>
-    <ul class="cards">
-      <li><h3><a href="/docs/guides/microvms.html"><code>lbx</code></a></h3><p>The CLI: VMs, <a href="/docs/guides/images.html">images</a>, <a href="/docs/guides/ssh.html">SSH</a> and <a href="/docs/guides/agents.html">coding agents</a>. Also a <a href="/docs/guides/sam-plugin.html">SAM CLI plugin</a>.</p></li>
-      <li><h3><code>lambox-init</code></h3><p>The daemon inside the VM, run as the image's entrypoint. It supervises your app, forwards the platform's lifecycle hooks, and serves exec, files, TCP tunnels and fenced sessions.</p></li>
-      <li><h3><a href="/docs/guides/base-image.html"><code>lambox-base</code></a></h3><p><code>ghcr.io/bnusunny/lambox-base</code>: the Lambda MicroVMs Amazon Linux 2023 image with <code>lambox-init</code> as the entrypoint.</p></li>
-      <li><h3>SDKs</h3><p><a href="/docs/sdks/rust.html">Rust</a>, <a href="/docs/sdks/python.html">Python</a> and <a href="/docs/sdks/node.html">Node.js</a>: the control plane and the daemon client.</p></li>
-    </ul>
-    <p>Access to a VM is the IAM permission to call <code>CreateMicrovmAuthToken</code> on it; <code>lambox-init</code> has no credential of its own. See <a href="/docs/concepts/security.html">Access and security</a>.</p>
+  <section id="agents" aria-labelledby="agents-h">
+    <div class="wrap">
+      <p class="agent-tag">FOR CODING AGENTS</p>
+      <h2 id="agents-h">Made to be driven by an agent</h2>
+      <p class="sub">An agent can use <code>lbx</code> without guessing. Results are JSON, failures are classified by exit status, and every command, flag and output shape is published as a schema.</p>
+      <div class="cols">
+        <div>
+          <h3>Hand this to your agent</h3>
+          <div class="cmd"><pre id="prompt" data-copy="Read https://lambox.awsguru.dev/docs/llms.txt, then use lbx with --json to start a VM from IMAGE, copy ./src to /workspace, run the tests there, and terminate the VM when done, even if the tests fail. Branch on the exit status, retry only when retryable is true, and stop and tell me on exit status 3."><code>Read https://lambox.awsguru.dev/docs/llms.txt,
+then use lbx with --json to start a VM
+from IMAGE, copy ./src to /workspace,
+run the tests there, and terminate the VM
+when done, even if the tests fail. Branch
+on the exit status, retry only when
+retryable is true, and stop and tell me
+on exit status 3.</code></pre><button class="copy" type="button" hidden aria-label="Copy the prompt">Copy</button></div>
+          <h3>Or add the rules to your repo</h3>
+          <p class="note">Paste <a href="/docs/agent/lbx-agent-instructions.txt">lbx-agent-instructions.txt</a> into your <code>AGENTS.md</code> or <code>CLAUDE.md</code>. It is generated from <code>lbx schema</code>.</p>
+          <h3>Machine-readable files</h3>
+          <ul class="links">
+            <li><a href="/docs/llms.txt">/docs/llms.txt</a><span>An index of the docs, one line per page.</span></li>
+            <li><a href="/docs/llms-full.txt">/docs/llms-full.txt</a><span>All the pages in one file.</span></li>
+            <li><a href="/docs/lbx-schema.json">/docs/lbx-schema.json</a><span>Every command, flag, exit code and <code>--json</code> output shape. The same as <code>lbx schema</code>.</span></li>
+            <li><a href="/docs/guides/agent-files.html">For coding agents: schema and llms.txt</a><span>How these files are made and used.</span></li>
+          </ul>
+        </div>
+        <div>
+          <h3><code>--json</code> and a stable failure shape</h3>
+          <p class="note">stdout is one JSON object per line, results only. A failure of <code>lbx</code> is one JSON object on the last line of stderr:</p>
+          <div class="cmd"><pre><code>{"event":"error","code":"E_THROTTLED",
+ "message":"ThrottlingException: Rate exceeded",
+ "retryable":true,
+ "hint":"The service is limiting requests. Wait a few seconds and run the command again.",
+ "exitCode":5}</code></pre></div>
+          <h3>Exit status</h3>
+          <div class="tablewrap">
+          <table>
+            <thead><tr><th scope="col">Status</th><th scope="col">Meaning</th></tr></thead>
+            <tbody>
+              <tr><td>0</td><td>Success</td></tr>
+              <tr><td>1</td><td>Failure with no more specific code</td></tr>
+              <tr><td>2</td><td>The command line or a setting is wrong</td></tr>
+              <tr><td>3</td><td>AWS credentials missing, expired or invalid</td></tr>
+              <tr><td>4</td><td>Access denied</td></tr>
+              <tr><td>5</td><td>Throttled: wait and run it again</td></tr>
+              <tr><td>6</td><td>The VM, image, version or path does not exist</td></tr>
+              <tr><td>7</td><td>Timed out waiting for a state</td></tr>
+              <tr><td>8</td><td>The platform or the VM's daemon failed or could not be reached</td></tr>
+            </tbody>
+          </table>
+          </div>
+          <p class="note"><code>lbx exec</code> and <code>lbx agent run</code> exit with the remote command's own status when it ran, so use the final <code>exit</code> event in <code>--json</code> output to tell the two apart. See <a href="/docs/reference/exit-codes.html">Exit codes and errors</a>.</p>
+        </div>
+      </div>
+    </div>
   </section>
 
-  <section aria-labelledby="status">
-    <h2 id="status">Status</h2>
-    <p>Version 0.1. The CLI, SDKs and daemon are tested end to end against the service. Releases publish the CLI binaries and the base image; the SDKs are not on crates.io, PyPI or npm yet, and the binaries are not signed.</p>
-    <p>Coming from 0.0.1 (<code>lmv</code>)? See <a href="/docs/upgrading.html">Upgrading from 0.0.1</a>.</p>
+  <section class="alt" id="sdks" aria-labelledby="sdks-h">
+    <div class="wrap">
+      <h2 id="sdks-h">SDKs</h2>
+      <p class="sub">The same operations in three languages: the control plane and a client for <code>lambox-init</code>. Version 0.2.0 is on crates.io, PyPI and npm. The Rust crate API and the SDKs' internals are not yet stable; the <code>lbx</code> commands and protocol major version 1 are.</p>
+      <div class="cmd"><pre><code><span class="p">$ </span>cargo add lambox</code></pre><button class="copy" type="button" hidden data-copy="cargo add lambox" aria-label="Copy the cargo command">Copy</button></div>
+      <div class="cmd"><pre><code><span class="p">$ </span>pip install lambox</code></pre><button class="copy" type="button" hidden data-copy="pip install lambox" aria-label="Copy the pip command">Copy</button></div>
+      <div class="cmd"><pre><code><span class="p">$ </span>npm install lambox</code></pre><button class="copy" type="button" hidden data-copy="npm install lambox" aria-label="Copy the npm command">Copy</button></div>
+      <p><a href="/docs/sdks/rust.html">Rust</a> &middot; <a href="/docs/sdks/python.html">Python</a> &middot; <a href="/docs/sdks/node.html">Node.js</a></p>
+    </div>
   </section>
 </main>
-<footer class="wrap">
-  <p>Apache-2.0 &middot; <a href="https://github.com/bnusunny/lambox">Source on GitHub</a> &middot; <a href="https://github.com/bnusunny/lambox/blob/main/SECURITY.md">Security policy</a></p>
+
+<footer>
+  <div class="wrap">
+    <p><strong>lambox</strong> &middot; Apache-2.0 &middot; Releases publish CLI binaries and the base image; the binaries are not signed.</p>
+    <p><a href="/docs/">Docs</a> &middot; <a href="https://github.com/bnusunny/lambox">GitHub</a> &middot; <a href="https://github.com/bnusunny/lambox/releases">Releases</a> &middot; <a href="https://github.com/bnusunny/lambox/blob/main/CHANGELOG.md">Changelog</a> &middot; <a href="https://github.com/bnusunny/lambox/blob/main/SECURITY.md">Security policy</a> &middot; <a href="/docs/llms.txt">llms.txt</a> &middot; <a href="/docs/upgrading.html">Upgrading from 0.0.1 (lmv)</a></p>
+  </div>
 </footer>
+<script src="app.js" defer></script>
 </body>
 </html>
