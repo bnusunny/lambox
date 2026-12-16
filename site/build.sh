@@ -17,5 +17,14 @@ fi
 mdbook build docs/book
 rm -rf _site
 mkdir -p _site/docs
-cp site/index.html site/style.css site/app.js _site/
+cp site/index.html _site/
+# Landing assets get a short content hash in their file name (style.<hash>.css), so a CDN
+# can never pair new HTML with an old cached stylesheet or script. Only index.html keeps a fixed name.
+for f in style.css app.js; do
+  hash="$(sha256sum "site/$f" | cut -c1-8)"
+  name="${f%.*}.${hash}.${f##*.}"
+  cp "site/$f" "_site/$name"
+  sed -i "s|\"$f\"|\"$name\"|" _site/index.html
+  grep -q "\"$name\"" _site/index.html || { echo "build.sh: $f is not referenced in site/index.html" >&2; exit 1; }
+done
 cp -R docs/book/book/. _site/docs/
