@@ -76,7 +76,7 @@
         <span class="title">lbx quick start</span>
         <button type="button" hidden>Pause</button>
       </div>
-<pre><code><span class="l"><span class="p">$ </span>id=$(lbx run my-image)  <span class="c"># start a VM, wait until ready</span></span><span class="l"><span class="p">$ </span>lbx exec "$id" -- uname -a  <span class="c"># exits with its status</span></span><span class="l"><span class="p">$ </span>lbx cp ./src "$id:/workspace"</span><span class="l"><span class="p">$ </span>lbx sync --watch ./src "$id:/workspace"</span><span class="l"><span class="p">$ </span>lbx port-forward "$id" 5432  <span class="c"># localhost:5432 -&gt; VM</span></span><span class="l"><span class="p">$ </span>lbx ssh "$id"  <span class="c"># an interactive shell</span></span><span class="l"><span class="p">$ </span>lbx terminate "$id"</span></code></pre>
+<pre tabindex="0"><code><span class="l"><span class="p">$ </span>id=$(lbx run my-image)  <span class="c"># start a VM, wait until ready</span></span><span class="l"><span class="p">$ </span>lbx exec "$id" -- uname -a  <span class="c"># exits with its status</span></span><span class="l"><span class="p">$ </span>lbx cp ./src "$id:/workspace"</span><span class="l"><span class="p">$ </span>lbx sync --watch ./src "$id:/workspace"</span><span class="l"><span class="p">$ </span>lbx port-forward "$id" 5432  <span class="c"># localhost:5432 -&gt; VM</span></span><span class="l"><span class="p">$ </span>lbx ssh "$id"  <span class="c"># an interactive shell</span></span><span class="l"><span class="p">$ </span>lbx terminate "$id"</span></code></pre>
     </div>
   </div>
 
@@ -84,7 +84,7 @@
     <div class="wrap">
       <h2 id="install-h">Install</h2>
       <p class="sub">The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's <code>SHA256SUMS</code>, and installs to <code>~/.local/bin</code> without root.</p>
-      <div class="cmd"><pre><code><span class="p">$ </span>curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh</code></pre><button class="copy" type="button" hidden data-copy="curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh" aria-label="Copy the install command">Copy</button></div>
+      <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh</code></pre><button class="copy" type="button" hidden data-copy="curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh" aria-label="Copy the install command">Copy</button></div>
       <p>Then follow the <a href="/docs/quickstart.html">quickstart</a>: build an image, start a VM, use it, end it. Other install options are in <a href="/docs/install.html">Install</a>; archives for each platform are on the <a href="https://github.com/bnusunny/lambox/releases">releases page</a>.</p>
     </div>
   </section>
@@ -114,7 +114,7 @@
     <div class="wrap">
       <h2 id="how-h">How it works</h2>
       <p class="sub">Two planes. Starting, suspending and ending VMs are Lambda MicroVMs API calls made with your AWS credentials. Everything inside a VM goes to <code>lambox-init</code> on port 9100, through the VM's platform endpoint, with a token from <code>CreateMicrovmAuthToken</code>.</p>
-      <div class="diagram">
+      <div class="diagram" tabindex="0" role="region" aria-label="How it works diagram, scrolls sideways on narrow screens">
         <svg viewBox="0 0 720 300" role="img" aria-labelledby="dg-t dg-d">
           <title id="dg-t">How lbx reaches a MicroVM</title>
           <desc id="dg-d">lbx or an SDK on your machine makes control plane calls to the Lambda MicroVMs API, and data plane calls over HTTPS and WebSocket to the platform endpoint, which reaches lambox-init on port 9100 inside the MicroVM. lambox-init supervises your app and serves exec, files, TCP tunnels and sessions.</desc>
@@ -152,6 +152,7 @@
           <path class="edge" d="M460 52 C 560 52, 615 70, 615 118" marker-end="url(#ah)"/>
         </svg>
       </div>
+      <p class="hint" aria-hidden="true">Swipe sideways to see the whole diagram &rarr;</p>
       <p><a href="/docs/concepts/architecture.html">How lbx works</a> covers the protocol and the daemon in full.</p>
     </div>
   </section>
@@ -164,7 +165,7 @@
       <div class="cols">
         <div>
           <h3>Hand this to your agent</h3>
-          <div class="cmd"><pre id="prompt" data-copy="Read https://lambox.awsguru.dev/docs/llms.txt, then use lbx with --json to start a VM from IMAGE, copy ./src to /workspace, run the tests there, and terminate the VM when done, even if the tests fail. Branch on the exit status, retry only when retryable is true, and stop and tell me on exit status 3."><code>Read https://lambox.awsguru.dev/docs/llms.txt,
+          <div class="cmd"><pre tabindex="0" id="prompt" data-copy="Read https://lambox.awsguru.dev/docs/llms.txt, then use lbx with --json to start a VM from IMAGE, copy ./src to /workspace, run the tests there, and terminate the VM when done, even if the tests fail. Branch on the exit status, retry only when retryable is true, and stop and tell me on exit status 3."><code>Read https://lambox.awsguru.dev/docs/llms.txt,
 then use lbx with --json to start a VM
 from IMAGE, copy ./src to /workspace,
 run the tests there, and terminate the VM
@@ -185,7 +186,7 @@ on exit status 3.</code></pre><button class="copy" type="button" hidden aria-lab
         <div>
           <h3><code>--json</code> and a stable failure shape</h3>
           <p class="note">stdout is one JSON object per line, results only. A failure of <code>lbx</code> is one JSON object on the last line of stderr:</p>
-          <div class="cmd"><pre><code>{"event":"error","code":"E_THROTTLED",
+          <div class="cmd"><pre tabindex="0"><code>{"event":"error","code":"E_THROTTLED",
  "message":"ThrottlingException: Rate exceeded",
  "retryable":true,
  "hint":"The service is limiting requests. Wait a few seconds and run the command again.",
@@ -217,9 +218,9 @@ on exit status 3.</code></pre><button class="copy" type="button" hidden aria-lab
     <div class="wrap">
       <h2 id="sdks-h">SDKs</h2>
       <p class="sub">The same operations in three languages: the control plane and a client for <code>lambox-init</code>. Version 0.2.0 is on crates.io, PyPI and npm. The Rust crate API and the SDKs' internals are not yet stable; the <code>lbx</code> commands and protocol major version 1 are.</p>
-      <div class="cmd"><pre><code><span class="p">$ </span>cargo add lambox</code></pre><button class="copy" type="button" hidden data-copy="cargo add lambox" aria-label="Copy the cargo command">Copy</button></div>
-      <div class="cmd"><pre><code><span class="p">$ </span>pip install lambox</code></pre><button class="copy" type="button" hidden data-copy="pip install lambox" aria-label="Copy the pip command">Copy</button></div>
-      <div class="cmd"><pre><code><span class="p">$ </span>npm install lambox</code></pre><button class="copy" type="button" hidden data-copy="npm install lambox" aria-label="Copy the npm command">Copy</button></div>
+      <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>cargo add lambox</code></pre><button class="copy" type="button" hidden data-copy="cargo add lambox" aria-label="Copy the cargo command">Copy</button></div>
+      <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>pip install lambox</code></pre><button class="copy" type="button" hidden data-copy="pip install lambox" aria-label="Copy the pip command">Copy</button></div>
+      <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>npm install lambox</code></pre><button class="copy" type="button" hidden data-copy="npm install lambox" aria-label="Copy the npm command">Copy</button></div>
       <p><a href="/docs/sdks/rust.html">Rust</a> &middot; <a href="/docs/sdks/python.html">Python</a> &middot; <a href="/docs/sdks/node.html">Node.js</a></p>
     </div>
   </section>
