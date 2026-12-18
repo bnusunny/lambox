@@ -682,7 +682,7 @@ Source: https://lambox.awsguru.dev/docs/guides/agent-files.html
 
 # For coding agents: schema, instructions and llms.txt
 
-Three things help a coding agent use `lbx` without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, and an `llms.txt` index of these docs.
+Four things help a coding agent use `lbx` without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, an [agent skill](agent-skill.md), and an `llms.txt` index of these docs.
 
 ## `lbx schema`
 
@@ -724,13 +724,17 @@ It is Markdown with a `.txt` extension, because mdBook only publishes non-Markdo
 
 The `AGENTS.md` at the root of the lambox repository is for people working on lambox itself, not for users of `lbx`.
 
+## The agent skill
+
+[`skills/lambox`](https://github.com/bnusunny/lambox/tree/main/skills/lambox) is the same guidance as an Agent Skills directory that Claude Code, Kiro and Codex load on demand. See [An agent skill for lbx](agent-skill.md).
+
 ## `llms.txt`
 
 This site publishes [`llms.txt`](../llms.txt), an index of the pages with a one-line description each, and [`llms-full.txt`](../llms-full.txt), all the pages in one file. An agent that is given the site address can read these instead of crawling.
 
 ## Keeping them current
 
-`lbx-schema.json`, the instructions, `llms.txt` and `llms-full.txt` are generated; do not edit them by hand.
+`lbx-schema.json`, the instructions, the skill in `skills/lambox`, `llms.txt` and `llms-full.txt` are generated; do not edit them by hand.
 
 ```sh
 python3 docs/book/agent_files.py          # regenerate
@@ -738,6 +742,72 @@ python3 docs/book/agent_files.py --check  # what CI runs, as part of `make check
 ```
 
 Run `python3 docs/book/cli_reference.py` first when you changed a flag: `llms-full.txt` includes the CLI reference page. The prose of the instructions is in `docs/book/agent-instructions.template.md`. When you add a command that prints `--json`, add its output to `outputs()` in `crates/lbx/src/schema.rs`.
+
+---
+
+Source: https://lambox.awsguru.dev/docs/guides/agent-skill.html
+
+# An agent skill for lbx
+
+The repository has an [Agent Skills](https://agentskills.io/specification) skill, [`skills/lambox`](https://github.com/bnusunny/lambox/tree/main/skills/lambox), that teaches a coding agent to drive `lbx` and the lambox SDKs: when to use them, the core workflow, `--json` and exit statuses, common errors, and what to never do (leave VMs running, print credentials).
+
+A skill is a directory with a `SKILL.md` file, whose `name` and `description` the agent reads at startup. It loads the rest only when your request matches. The skill is not a plugin or a package: you copy the directory into your agent's skills folder.
+
+```
+skills/lambox/
+├── SKILL.md                    the rules, the core workflow and the common errors (under 150 lines)
+└── references/
+    ├── workflows.md            images, tests in a VM, ports, suspend, home, ssh, agents
+    ├── commands.md             every command and flag, from `lbx schema`
+    ├── exit-codes.md           exit statuses, error codes and `--json` output
+    ├── sdks.md                 the Rust, Python and Node.js SDKs
+    └── troubleshooting.md      failures and what to do
+```
+
+## Install
+
+Get the directory, then copy it, or link it, into the skills folder of your agent:
+
+```sh
+git clone --depth 1 --filter=blob:none --sparse https://github.com/bnusunny/lambox.git /tmp/lambox
+git -C /tmp/lambox sparse-checkout set skills/lambox
+```
+
+| Agent | For all your projects | For one repository |
+|---|---|---|
+| Claude Code | `~/.claude/skills/lambox` | `.claude/skills/lambox` |
+| Kiro | `~/.kiro/skills/lambox` | `.kiro/skills/lambox` |
+| Codex | `~/.agents/skills/lambox` | `.agents/skills/lambox` |
+
+For example, for Claude Code in every project:
+
+```sh
+mkdir -p ~/.claude/skills
+cp -R /tmp/lambox/skills/lambox ~/.claude/skills/lambox
+```
+
+Use `ln -s /tmp/lambox/skills/lambox ~/.claude/skills/lambox` instead to follow later `git pull`s (Claude Code and Codex follow symlinked skill folders). Keep the clone somewhere permanent for that, not in `/tmp`. To share the skill with a team, commit the copy under `.claude/skills/`, `.kiro/skills/` or `.agents/skills/` in your repository.
+
+Kiro can also import it: in the Kiro panel, Agent Steering & Skills, choose Import a skill from a repository URL and give it `https://github.com/bnusunny/lambox/tree/main/skills/lambox`. Kiro CLI 3.7.1 or later also reads `.agents/skills/`.
+
+The locations are from each tool's own documentation: [Claude Code](https://code.claude.com/docs/en/skills), [Kiro](https://kiro.dev/docs/skills/) and [Codex](https://learn.chatgpt.com/docs/build-skills). Another tool that reads the Agent Skills format will work if you copy the directory to the folder it names. Restart the agent if the skill does not appear.
+
+The skill on `main` describes the newest `lbx`. If your `lbx` is older, a flag it names may be missing: `lbx COMMAND --help` is what your version accepts.
+
+## Skill or AGENTS.md?
+
+The [instructions snippet](agent-files.md#instructions-for-your-agent) is always in the agent's context, because it sits in `AGENTS.md` or `CLAUDE.md`. A skill costs a few lines of context until the agent needs it, and carries more detail. Use either, or both.
+
+## Keeping it current
+
+`skills/lambox` is generated; do not edit it by hand. `SKILL.md` comes from `docs/book/skill/SKILL.template.md`, with the exit statuses from `lbx schema`. The files in `references/` are copied from `docs/book/skill/references/`, except `commands.md` (from `lbx schema`) and `exit-codes.md` (from [Exit codes and errors](../reference/exit-codes.md)).
+
+```sh
+python3 docs/book/agent_files.py          # regenerate
+python3 docs/book/agent_files.py --check  # what CI runs, as part of `make check`
+```
+
+The generator also checks the skill against the specification's rules for `name` and `description`, and fails when `SKILL.md` grows past 150 lines.
 
 ---
 

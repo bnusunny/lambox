@@ -28,7 +28,7 @@ If you touched the docs, build them: `make docs` (mdBook 0.5.4).
 | `schema/*.schema.json` | `crates/lambox-proto` | `cargo xtask schema` |
 | `sdks/python/src/lambox/_types.py`, `sdks/node/src/types.ts` | `schema/` | `cargo xtask types` |
 | `docs/book/src/reference/cli.md` | `lbx --help` | `python3 docs/book/cli_reference.py` |
-| `docs/book/src/lbx-schema.json`, `agent/lbx-agent-instructions.txt`, `llms.txt`, `llms-full.txt` | `lbx schema`, the book pages, `docs/book/agent-instructions.template.md` | `python3 docs/book/agent_files.py` (after `cli_reference.py`) |
+| `docs/book/src/lbx-schema.json`, `agent/lbx-agent-instructions.txt`, `llms.txt`, `llms-full.txt`, `skills/lambox/` | `lbx schema`, the book pages, `docs/book/agent-instructions.template.md`, `docs/book/skill/` | `python3 docs/book/agent_files.py` (after `cli_reference.py`) |
 | `CHANGELOG.md` | commit messages | release-plz; never edit it by hand |
 
 ## Common changes

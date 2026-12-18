@@ -9,6 +9,9 @@ Writes into docs/book/src/, which mdBook publishes as is:
     agent/lbx-agent-instructions.txt  Markdown for a user's AGENTS.md or CLAUDE.md
     llms.txt, llms-full.txt          the llms.txt convention: an index of the pages, and all of them
 
+and the Agent Skills directory skills/lambox/ at the repository root (SKILL.md and references/),
+from docs/book/skill/ and the same schema. Any other file in skills/lambox/ is stale.
+
 Without --lbx it runs `cargo run -q -p lbx --`. --check fails when a committed file differs from
 what would be written, so CI catches a flag, a command or a page that the files did not follow.
 Run it after docs/book/cli_reference.py: llms-full.txt includes the generated CLI page.
@@ -16,6 +19,7 @@ Run it after docs/book/cli_reference.py: llms-full.txt includes the generated CL
 
 import argparse
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -23,6 +27,9 @@ from pathlib import Path
 
 BOOK = Path(__file__).resolve().parent
 SRC = BOOK / "src"
+SKILL_SRC = BOOK / "skill"
+SKILL_OUT = BOOK.parent.parent / "skills" / "lambox"
+SKILL_URL = "https://github.com/bnusunny/lambox/tree/main/skills/lambox"
 TEMPLATE = BOOK / "agent-instructions.template.md"
 BASE_URL = "https://lambox.awsguru.dev/docs/"
 
@@ -80,19 +87,77 @@ def usage(c: dict) -> str:
     return head + (f" [{', '.join(flags)}]" if flags else "")
 
 
-def instructions(schema: dict) -> str:
+def exit_table(schema: dict) -> str:
     codes = "\n".join(
         f"| {e['code']} | {e['meaning'][0].upper() + e['meaning'][1:]} |"
         for e in schema["exitCodes"]
     )
-    table = f"| Status | Meaning |\n|---|---|\n{codes}\n\n{schema['exitCodeNote']}"
+    return f"| Status | Meaning |\n|---|---|\n{codes}\n\n{schema['exitCodeNote']}"
+
+
+def command_list(schema: dict) -> str:
     commands = "\n".join(
         f"- `{usage(c)}`: {first_sentence(c['summary'])}" for c in leaves(schema["commands"])
     )
     flags = ", ".join(f["long"] for f in schema["globalFlags"])
-    commands += f"\n\nEvery command also takes {flags}."
+    return commands + f"\n\nEvery command also takes {flags}."
+
+
+def instructions(schema: dict) -> str:
     text = TEMPLATE.read_text()
-    return text.replace("<!-- exit-codes -->", table).replace("<!-- commands -->", commands)
+    return text.replace("<!-- exit-codes -->", exit_table(schema)).replace(
+        "<!-- commands -->", command_list(schema)
+    )
+
+
+# ------------------------------------------------------------------ the agent skill
+
+
+def absolute_links(text: str, page: str) -> str:
+    """Point a book page's relative links to .md files at the published site."""
+
+    def fix(m: re.Match) -> str:
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(page), m["path"]))
+        return f"]({url(target)}{m['anchor'] or ''})"
+
+    return re.sub(r"\]\((?P<path>(?!https?:)[^)#]+\.md)(?P<anchor>#[^)]*)?\)", fix, text)
+
+
+def check_skill(skill: str) -> None:
+    """The constraints of the Agent Skills specification (https://agentskills.io/specification)."""
+    m = re.match(r"---\n(.*?)\n---\n", skill, re.S)
+    if not m:
+        raise SystemExit("SKILL.md has no YAML frontmatter")
+    front = dict(re.findall(r"^([a-z-]+): (.*)$", m[1], re.M))
+    name = front.get("name", "")
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name) or len(name) > 64 or name != SKILL_OUT.name:
+        raise SystemExit(f"SKILL.md name {name!r} must be lowercase, hyphenated and match {SKILL_OUT.name}/")
+    for key, value in front.items():  # a plain YAML scalar cannot hold ": " or start with a quote
+        if ": " in value or value[:1] in "\"'[{&*!|>%@`#":
+            raise SystemExit(f"SKILL.md {key} is not a valid plain YAML value; reword it")
+    if not 0 < len(front.get("description", "")) <= 1024:
+        raise SystemExit("SKILL.md description must be 1 to 1024 characters")
+    if len(front.get("compatibility", "x")) > 500:
+        raise SystemExit("SKILL.md compatibility is over 500 characters")
+    if skill.count("\n") > 150:
+        raise SystemExit("SKILL.md is over 150 lines: move detail into references/")
+
+
+def skill_files(schema: dict) -> dict[Path, str]:
+    skill = (SKILL_SRC / "SKILL.template.md").read_text().replace("<!-- exit-codes -->", exit_table(schema))
+    check_skill(skill)
+    out = {SKILL_OUT / "SKILL.md": skill}
+    for f in sorted((SKILL_SRC / "references").glob("*.md")):
+        out[SKILL_OUT / "references" / f.name] = f.read_text()
+    out[SKILL_OUT / "references" / "commands.md"] = (
+        "# Commands\n\nGenerated from `lbx schema`. Flags marked with `*` are required. The `--json`"
+        " output of each command is in `lbx schema`.\n\n" + command_list(schema) + "\n"
+    )
+    page = "reference/exit-codes.md"
+    out[SKILL_OUT / "references" / "exit-codes.md"] = absolute_links(
+        (SRC / page).read_text().rstrip(), page
+    ) + "\n"
+    return out
 
 
 # ------------------------------------------------------------------ llms.txt
@@ -149,6 +214,8 @@ def llms(schema: dict) -> str:
         " copy into your repository's AGENTS.md or CLAUDE.md",
         f"- [lbx schema]({BASE_URL}lbx-schema.json): every command, flag, exit code and `--json`"
         " output shape (the same as `lbx schema`)",
+        f"- [Agent skill]({SKILL_URL}): an Agent Skills directory (SKILL.md and references) to copy into"
+        " your agent's skills folder",
         f"- [llms-full.txt]({BASE_URL}llms-full.txt): all the pages below in one file",
     ]
     last = None
@@ -184,6 +251,7 @@ def render(lbx: list[str]) -> dict[Path, str]:
         INSTRUCTIONS: instructions(schema),
         LLMS: llms(schema),
         LLMS_FULL: llms_full(schema),
+        **skill_files(schema),
     }
 
 
@@ -196,9 +264,14 @@ def main() -> int:
     files = render(lbx)
     if args.check:
         stale = [p for p, text in files.items() if not p.exists() or p.read_text() != text]
+        stale += [p for p in sorted(SKILL_OUT.rglob("*")) if p.is_file() and p not in files]
         for p in stale:
             print(f"{p} is stale; run python3 docs/book/agent_files.py", file=sys.stderr)
         return 1 if stale else 0
+    for p in sorted(SKILL_OUT.rglob("*")):
+        if p.is_file() and p not in files:
+            p.unlink()
+            print(f"removed {p}")
     for p, text in files.items():
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
