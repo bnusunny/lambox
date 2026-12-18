@@ -9,7 +9,10 @@ name: e2e
 #
 # The two builds run side by side; the CLI and SDK suites run one after another against one
 # image built from this commit, and the lbx image suite, which builds its own images, runs
-# beside them. cleanup runs last, whatever failed.
+# beside them. The home job (the persistent home, on an S3 Files file system) follows the suites
+# and builds its own image; it is skipped with a notice until the repository variables
+# LAMBOX_E2E_HOME_FS, LAMBOX_E2E_HOME_AP and LAMBOX_E2E_HOME_ROLE_ARN are set (see
+# docs/design/E2E-HOME.md). cleanup runs last, whatever failed.
 on:
   schedule:
     - cron: "17 9 * * *"
@@ -26,6 +29,7 @@ env:
   CARGO_TERM_COLOR: always
   AWS_REGION: us-west-2
   IMAGE: lmv-ci-e2e
+  HOME_IMAGE: lmv-ci-e2e-home
   GUEST: target/aarch64-unknown-linux-musl/release
 
 jobs:
@@ -179,10 +183,77 @@ jobs:
           role-duration-seconds: 3600
       - run: python3 tools/e2e/image_probe.py --region "$AWS_REGION"
 
+  # The persistent home: an image with the S3 Files mount tools and this commit's lambox-init,
+  # then the CLI and the Python SDK against a file system, an access point and an execution
+  # role that exist already. Without the three variables it only prints a notice.
+  home:
+    needs: [build-guest, build-cli, suite]
+    if: ${{ always() && needs.build-cli.result == 'success' && needs.build-guest.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: aws-e2e
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LAMBOX_E2E_HOME_FS: ${{ vars.LAMBOX_E2E_HOME_FS }}
+      LAMBOX_E2E_HOME_AP: ${{ vars.LAMBOX_E2E_HOME_AP }}
+      LAMBOX_E2E_HOME_ROLE_ARN: ${{ vars.LAMBOX_E2E_HOME_ROLE_ARN }}
+    steps:
+      - id: want
+        run: |
+          if [ -n "$LAMBOX_E2E_HOME_FS" ] && [ -n "$LAMBOX_E2E_HOME_AP" ] && [ -n "$LAMBOX_E2E_HOME_ROLE_ARN" ]; then
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice title=home e2e skipped::set LAMBOX_E2E_HOME_FS, LAMBOX_E2E_HOME_AP and LAMBOX_E2E_HOME_ROLE_ARN to run it"
+          fi
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/checkout@v4
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: guest
+          path: ${{ env.GUEST }}
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: cli
+          path: target/debug
+      - if: steps.want.outputs.run == 'true'
+        run: chmod +x target/debug/lbx "$GUEST/lambox-init"
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - if: steps.want.outputs.run == 'true'
+        run: |
+          python -m venv sdks/python/.venv
+          sdks/python/.venv/bin/pip install -q -e sdks/python
+      - if: steps.want.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 3600
+      - if: steps.want.outputs.run == 'true'
+        env:
+          LAMBOX_BUILD_ROLE: ${{ vars.LAMBOX_E2E_BUILD_ROLE_ARN }}
+          LAMBOX_IMAGE_BUCKET: ${{ vars.LAMBOX_E2E_BUCKET }}
+        run: |
+          stage="$RUNNER_TEMP/image-home"
+          mkdir -p "$stage"
+          cp image/probe/variants/home/Dockerfile "$stage/"
+          target/debug/lbx image build "$stage" --name "$HOME_IMAGE" --prefix probe/lmv-images --privileged \
+            --lambox-init "$GUEST/lambox-init"
+      - if: steps.want.outputs.run == 'true'
+        run: tools/e2e/home-e2e.sh "$HOME_IMAGE" target/debug/lbx
+      - if: ${{ steps.want.outputs.run == 'true' && !cancelled() }}
+        run: sdks/python/.venv/bin/python tools/e2e/python_sdk_home_e2e.py "$HOME_IMAGE"
+
   # Ends every VM started from a test image and deletes the suites' image. It waits for every
   # other job, so it never ends a VM a suite is still using.
   cleanup:
-    needs: [build-cli, image, suite, image-suite]
+    needs: [build-cli, image, suite, image-suite, home]
     if: ${{ always() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     environment: aws-e2e
@@ -201,4 +272,4 @@ jobs:
           role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 3600
-      - run: python3 tools/e2e/ci_cleanup.py target/debug/lbx --image "$IMAGE"
+      - run: python3 tools/e2e/ci_cleanup.py target/debug/lbx --image "$IMAGE" --image "$HOME_IMAGE"
