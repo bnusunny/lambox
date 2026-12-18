@@ -934,6 +934,8 @@ pub struct Home {
     setup: Mutex<()>,
     flushing: Mutex<()>,
     timer: AtomicBool,
+    /// Where the kernel lists mounts; a test points it at a file.
+    mounts_file: PathBuf,
 }
 
 impl Default for Home {
@@ -958,6 +960,7 @@ impl Home {
             setup: Mutex::new(()),
             flushing: Mutex::new(()),
             timer: AtomicBool::new(false),
+            mounts_file: PathBuf::from("/proc/mounts"),
         }
     }
 
@@ -970,7 +973,7 @@ impl Home {
     }
 
     fn mount_fs(&self, spec: &HomeSpec, mount: &Path) -> Result<(), HomeError> {
-        let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let mounts = fs::read_to_string(&self.mounts_file).unwrap_or_default();
         if is_mounted(&mounts, mount) {
             return Ok(());
         }
@@ -1070,7 +1073,7 @@ impl Home {
         }
         let start = Instant::now();
         let r = resolve(spec)?;
-        let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+        let mounts = fs::read_to_string(&self.mounts_file).unwrap_or_default();
         if is_mounted(&mounts, &r.path) {
             return Err(conflict("something is already mounted at path"));
         }
@@ -2287,6 +2290,68 @@ mod tests {
         assert!(!bad.ok && bad.stderr.contains("no"));
         assert!(r.which("sh").is_some() && r.which("no-such-program-xyz").is_none());
         assert_eq!(tail("é".repeat(700)).chars().count(), 300);
+    }
+
+    #[test]
+    fn a_second_flush_at_the_same_time_is_refused() {
+        let base = scratch("busy");
+        let fake = Fake::new();
+        let h = home(&fake);
+        h.up(&spec(&base)).unwrap();
+        let held = h.flushing.lock().unwrap();
+        assert_eq!(h.flush(true).unwrap_err().code, ErrorCode::HomeConflict);
+        drop(held);
+        assert!(h.flush(true).unwrap().is_some());
+    }
+
+    #[test]
+    fn the_timer_interval_is_there_only_for_a_home_that_wants_one() {
+        let base = scratch("interval");
+        let fake = Fake::new();
+        let h = home(&fake);
+        assert_eq!(h.interval(), None);
+        let mut s = spec(&base);
+        s.flush_interval_seconds = Some(7);
+        h.up(&s).unwrap();
+        assert_eq!(h.interval(), Some(Duration::from_secs(7)));
+        let other = Home::with_runner(fake.clone());
+        other.up(&spec(&scratch("interval2"))).unwrap();
+        assert_eq!(other.interval(), None);
+    }
+
+    #[test]
+    fn a_path_that_is_already_a_mount_point_is_not_covered() {
+        let base = scratch("covered");
+        let fake = Fake::new();
+        let mut h = home(&fake);
+        let s = spec(&base);
+        fs::write(
+            base.join("mounts"),
+            format!("overlay {} overlay rw 0 0\n", s.path),
+        )
+        .unwrap();
+        h.mounts_file = base.join("mounts");
+        assert_eq!(h.up(&s).unwrap_err().code, ErrorCode::HomeConflict);
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_file_system_that_is_already_mounted_is_not_mounted_again() {
+        let base = scratch("mounted");
+        let fake = Fake::new();
+        let mut h = home(&fake);
+        let s = spec(&base);
+        fs::write(
+            base.join("mounts"),
+            format!(
+                "127.0.0.1:/ {} nfs4 rw 0 0\n",
+                s.mount_path.as_ref().unwrap()
+            ),
+        )
+        .unwrap();
+        h.mounts_file = base.join("mounts");
+        h.up(&s).unwrap();
+        assert_eq!(fake.count("s3files"), 0);
     }
 
     #[test]

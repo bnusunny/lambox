@@ -159,6 +159,77 @@ async fn a_home_is_set_up_flushed_and_reported() {
     );
 }
 
+async fn last_generation(port: u16) -> Option<String> {
+    let (_, got) = call(port, "GET", "/v1/home", "").await;
+    got["last_flush"]["generation"].as_str().map(String::from)
+}
+
+#[tokio::test]
+async fn suspend_and_terminate_flush_what_changed() {
+    let base = scratch("hooks");
+    let port = start(Some(Arc::new(NoMount))).await;
+    assert_eq!(call(port, "PUT", "/v1/home", &body(&base)).await.0, 200);
+    std::fs::write(base.join("home/a.txt"), "a").unwrap();
+    let hooks = "/aws/lambda-microvms/runtime/v1";
+    assert_eq!(
+        call(port, "POST", &format!("{hooks}/suspend"), "").await.0,
+        200
+    );
+    let first = last_generation(port).await.expect("suspend flushed");
+    assert_eq!(
+        call(port, "POST", &format!("{hooks}/resume"), "").await.0,
+        200
+    );
+    // Nothing changed: no new generation. Then a change, and terminate flushes it.
+    assert_eq!(
+        call(port, "POST", &format!("{hooks}/suspend"), "").await.0,
+        200
+    );
+    assert_eq!(last_generation(port).await.as_deref(), Some(first.as_str()));
+    assert_eq!(
+        call(port, "POST", &format!("{hooks}/resume"), "").await.0,
+        200
+    );
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    std::fs::write(base.join("home/b.txt"), "b").unwrap();
+    assert_eq!(
+        call(port, "POST", &format!("{hooks}/terminate"), "")
+            .await
+            .0,
+        200
+    );
+    assert_ne!(last_generation(port).await.as_deref(), Some(first.as_str()));
+}
+
+#[tokio::test]
+async fn the_timer_flushes_a_changed_home() {
+    let base = scratch("timer");
+    let port = start(Some(Arc::new(NoMount))).await;
+    let timed = body(&base).replace(
+        "\"flush_interval_seconds\":0",
+        "\"flush_interval_seconds\":1",
+    );
+    assert_eq!(call(port, "PUT", "/v1/home", &timed).await.0, 200);
+    std::fs::write(base.join("home/a.txt"), "a").unwrap();
+    for _ in 0..40 {
+        if last_generation(port).await.is_some() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the timer never flushed");
+}
+
+#[tokio::test]
+async fn a_home_with_no_timer_is_only_flushed_on_request() {
+    let base = scratch("notimer");
+    let port = start(Some(Arc::new(NoMount))).await;
+    assert_eq!(call(port, "PUT", "/v1/home", &body(&base)).await.0, 200);
+    std::fs::write(base.join("home/a.txt"), "a").unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert_eq!(last_generation(port).await, None);
+}
+
 fn init(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_lambox-init"))
         .arg(lambox_init::home::CAP_EXEC_ARG)
