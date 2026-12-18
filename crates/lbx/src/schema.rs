@@ -581,6 +581,49 @@ pub fn outputs() -> Map<String, Value> {
         "image init",
         one(line(Some("initialized"), &[("dockerfile", "string")])),
     );
+    put(
+        "skill install",
+        many(vec![
+            line(
+                Some("installed"),
+                &[
+                    ("version", "string, the lbx version the skill came from"),
+                    (
+                        "agent",
+                        "string|null: claude-code, kiro-cli or codex; null with --dir",
+                    ),
+                    ("scope", "string: global, project or dir"),
+                    ("path", "string, the skill's folder"),
+                    (
+                        "replaced",
+                        "boolean, true when --force replaced a copy that differed",
+                    ),
+                    ("files", "array of strings, every file written"),
+                ],
+            ),
+            line(
+                Some("unchanged"),
+                &[
+                    ("version", "string"),
+                    ("agent", "string|null"),
+                    ("scope", "string"),
+                    ("path", "string"),
+                    ("replaced", "boolean, always false"),
+                    ("files", "array, always empty: the copy already matched"),
+                ],
+            ),
+            line(
+                Some("printed"),
+                &[
+                    ("version", "string"),
+                    (
+                        "files",
+                        "array of {path, content} objects; with --print, nothing is written",
+                    ),
+                ],
+            ),
+        ]),
+    );
     put("image retire", one(image_event("retired")));
     put("image restore", one(image_event("restored")));
     put("image delete", one(image_event("deleting")));

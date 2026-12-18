@@ -23,6 +23,7 @@ Commands:
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
   image            Build and manage MicroVM images
+  skill            Install the lambox agent skill into a coding agent's skills folder
   ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
   plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
   schema           Print every command, flag, exit code and `--json` output shape as one JSON document
@@ -706,6 +707,72 @@ Options:
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
   -h, --help               Print help
+```
+
+### `lbx skill`
+
+```text
+Install the lambox agent skill into a coding agent's skills folder
+
+Usage: lbx skill [OPTIONS] <COMMAND>
+
+Commands:
+  install  Write the lambox agent skill, embedded in this binary, into an agent's skills folder
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx skill install`
+
+```text
+Write the lambox agent skill, embedded in this binary, into an agent's skills folder.
+
+The skill goes to `<skills folder>/lambox`: `~/.claude/skills`, `~/.kiro/skills` or `~/.agents/skills` (Codex) with --global, and the same folders under the current repository's root with --project. An existing copy that differs is left alone unless you pass --force, which replaces the whole `lambox` folder. Needs no AWS credentials.
+
+Usage: lbx skill install [OPTIONS]
+
+Options:
+      --agent <AGENT>
+          Whose skills folder to write to
+          
+          [default: claude-code]
+          [possible values: claude-code, kiro-cli, codex]
+
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+      --dir <PATH>
+          Write to this skills folder instead (the skill lands in PATH/lambox). A path with `..` is refused
+
+      --profile <PROFILE>
+          AWS profile
+
+      --global
+          Install under your home directory, for every project. The default
+
+      --json
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+
+      --project
+          Install under the current repository's root (the nearest parent with a `.git`, else the current directory)
+
+      --force
+          Replace an existing copy that differs
+
+      --print
+          Print the skill's files to stdout and write nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ### `lbx ssh`

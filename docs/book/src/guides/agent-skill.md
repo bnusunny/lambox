@@ -33,11 +33,7 @@ npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
 
 Each line was run against `main` in bash and zsh with an empty home directory, and left `SKILL.md` and `references/` in the folder shown.
 
-Without Node.js, this line does the same for Claude Code using only `curl` and `tar`. For Kiro use `~/.kiro/skills` and for Codex `~/.agents/skills`, in both places. For one repository, run it from the repository root without the `~/`.
-
-```sh
-mkdir -p ~/.claude/skills && curl -fsSL https://github.com/bnusunny/lambox/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 lambox-main/skills/lambox
-```
+Without Node.js, use `lbx skill install` ([below](#install-with-lbx)). It needs no download.
 
 To follow later `git pull`s, clone the repository somewhere permanent and link the directory instead (Claude Code and Codex follow symlinked skill folders):
 
@@ -54,6 +50,20 @@ Kiro can also import it: in the Kiro panel, Agent Steering & Skills, choose Impo
 The locations are from each tool's own documentation: [Claude Code](https://code.claude.com/docs/en/skills), [Kiro](https://kiro.dev/docs/skills/) and [Codex](https://learn.chatgpt.com/docs/build-skills). Another tool that reads the Agent Skills format will work if you copy the directory to the folder it names. Restart the agent if the skill does not appear.
 
 The skill on `main` describes the newest `lbx`. If your `lbx` is older, a flag it names may be missing: `lbx COMMAND --help` is what your version accepts.
+
+## Install with lbx
+
+`lbx` carries the skill inside its binary, so this needs neither Node.js nor a network connection, and no AWS credentials:
+
+```sh
+lbx skill install                       # Claude Code, all your projects: ~/.claude/skills/lambox
+lbx skill install --agent kiro-cli      # ~/.kiro/skills/lambox
+lbx skill install --agent codex         # ~/.agents/skills/lambox
+lbx skill install --project             # the current repository's .claude/skills/lambox (add --agent for another agent)
+lbx skill install --dir ~/my/skills     # any skills folder: ~/my/skills/lambox
+```
+
+The skill that lands is the one generated for your `lbx` version, so its flags match your binary. An existing copy that differs (an older `lbx`, your own edits) is left alone and the command exits 1 and lists the files that differ. `--force` replaces the whole `lambox` folder. A copy that already matches is reported as unchanged. `--print` writes the files to stdout and nothing to disk. `--json` prints one object with the version, the folder and every file written. A `--dir` path with `..` in it is refused.
 
 ## Skill or AGENTS.md?
 

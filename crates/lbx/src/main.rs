@@ -21,6 +21,7 @@ mod portable_tests;
 mod progress;
 mod schema;
 mod signals;
+mod skill;
 mod ssh;
 mod sync;
 mod watch;
@@ -245,6 +246,9 @@ enum Command {
     /// Build and manage MicroVM images.
     #[command(subcommand)]
     Image(image::ImageCommand),
+    /// Install the lambox agent skill into a coding agent's skills folder.
+    #[command(subcommand)]
+    Skill(skill::SkillCommand),
     /// Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the
     /// daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a
     /// remote command).
@@ -625,6 +629,10 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         println!("{}", text.map_err(|e| Error::Invalid(e.to_string()))?);
         return Ok(0);
     }
+    if let Command::Skill(cmd) = &cli.command {
+        let json = cli.global.json || lambox_plugin::output_is_json(|k| std::env::var(k).ok());
+        return skill::dispatch(cmd, json).map(|()| 0);
+    }
     let context =
         lambox_plugin::load(cli.global.context.as_deref()).map_err(|e| Error::Usage(e.0))?;
     let s = &Settings::new(
@@ -633,7 +641,9 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         lambox_plugin::output_is_json(|k| std::env::var(k).ok()),
     );
     match cli.command {
-        Command::PluginManifest | Command::Schema => unreachable!("handled above"),
+        Command::PluginManifest | Command::Schema | Command::Skill(_) => {
+            unreachable!("handled above")
+        }
         Command::Run(args) => {
             let run_matches = matches.subcommand_matches("run");
             let typed = |id: &str| typed_in(run_matches, id);

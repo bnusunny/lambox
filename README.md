@@ -32,7 +32,7 @@ To teach your coding agent to use `lbx`, install the [agent skill](https://lambo
 npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
 ```
 
-Without Node.js, the guide has a `curl` and `tar` line.
+Without Node.js, run `lbx skill install` (add `--agent kiro-cli` or `--agent codex`). The skill is built into `lbx`, so it needs no download.
 
 Then follow the [quickstart](https://lambox.awsguru.dev/docs/quickstart.html): build an image, start a VM, use it, end it.
 
