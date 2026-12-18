@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/bnusunny/lambox/compare/v0.2.0...v0.2.1) - 2026-12-18
+
+### Added
+
+- *(init)* a persistent home on S3 Files, with overlay and tar layouts ([#53](https://github.com/bnusunny/lambox/pull/53))
+- *(lbx)* port-forward --reconnect ends when the VM is gone ([#46](https://github.com/bnusunny/lambox/pull/46))
+- *(sync)* add lbx sync, a one-way push of local changes with --watch ([#44](https://github.com/bnusunny/lambox/pull/44))
+
+### Fixed
+
+- *(e2e)* stop the sync --watch job itself, not its timeout wrapper ([#52](https://github.com/bnusunny/lambox/pull/52))
+
+### Other
+
+- landing page and docs link move to lambox.awsguru.dev ([#47](https://github.com/bnusunny/lambox/pull/47))
+
 ### Added
 
 - `lbx port-forward --reconnect` (off by default): the forward ends with exit status 6 when the VM is terminated or no longer exists, instead of resetting connections for ever, and with `--json` prints `reconnecting`, `reconnected` and `stopped` events. A forward without the flag is unchanged.
