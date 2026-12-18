@@ -13,7 +13,7 @@ lbx terminate "$id" --flush    # the same before terminating
 
 ## The image
 
-Without an image, `lbx run --home` starts the image named `lambox-home`, built from [`image/home/Dockerfile`](https://github.com/bnusunny/lambox/blob/main/image/home/Dockerfile). It is `lambox-base` with `amazon-efs-utils` (`mount.s3files`), `nfs-utils`, `stunnel`, `util-linux` (`setpriv`), `tar`, `zstd` and a few inspection tools. Build it once per account and region:
+Without an image, `lbx run --home` starts the image named `lambox-home`, built from [`image/home/Dockerfile`](https://github.com/bnusunny/lambox/blob/main/image/home/Dockerfile). It is `lambox-base` with `amazon-efs-utils` (`mount.s3files`), `nfs-utils`, `stunnel`, `util-linux` (`setpriv`), `tar`, `zstd` and a few inspection tools. Each release also publishes it as `ghcr.io/bnusunny/lambox-home`, with the same tags as `lambox-base`. `lbx run --home` does not use that image by itself: it looks for the image named `lambox-home` in your account, which you build once per account and region:
 
 ```sh
 lbx image ensure image/home --name lambox-home --privileged \

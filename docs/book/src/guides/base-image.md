@@ -22,6 +22,8 @@ Each release pushes:
 | `0` | The newest `0.x`. |
 | `latest` | The newest release. |
 
+`ghcr.io/bnusunny/lambox-home` is published with the same tags. It is this image plus the tools for a [persistent home](persistent-home.md), and each version is built on the `lambox-base` of the same version.
+
 Pin an exact version, or a digest, for builds you need to reproduce. The image is built for `linux/arm64` and `linux/amd64` with gzip layers, the only compression Lambda MicroVMs accepts.
 
 ## Without an app

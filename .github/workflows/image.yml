@@ -1,11 +1,18 @@
 name: image
 
-# The lbx base image (image/base/Dockerfile): the Lambda MicroVMs AL2023 base with lambox-init
-# as the entrypoint, for linux/arm64 and linux/amd64. A release pushes it to
-# ghcr.io/<owner>/lambox-base as X.Y.Z, X.Y, X and latest. release.yml calls
+# The lbx images, for linux/arm64 and linux/amd64:
+#   - lambox-base (image/base/Dockerfile): the Lambda MicroVMs AL2023 base with lambox-init as
+#     the entrypoint.
+#   - lambox-home (image/home/Dockerfile): lambox-base plus what `lbx run --home` needs. It is
+#     built after lambox-base is pushed, from that release's lambox-base:X.Y.Z.
+# A release pushes both to ghcr.io/<owner>/ as X.Y.Z, X.Y, X and latest. release.yml calls
 # this workflow after publishing; running it by hand with a tag (re)pushes that release's
-# image, and without one builds both platforms and pushes nothing.
+# images, and without one (by hand, or on a pull request that changes the image files) builds
+# both platforms of both images and pushes nothing.
 on:
+  # Build-only check (no tag, nothing pushed) when the image files change.
+  pull_request:
+    paths: ["image/base/**", "image/home/**", ".github/workflows/image.yml"]
   workflow_call:
     inputs:
       tag:
@@ -25,6 +32,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   IMAGE: ghcr.io/${{ github.repository_owner }}/lambox-base
+  IMAGE_HOME: ghcr.io/${{ github.repository_owner }}/lambox-home
 
 jobs:
   lambox-init:
@@ -143,6 +151,86 @@ jobs:
           # Every layer of every platform must be gzip.
           for digest in $(docker buildx imagetools inspect "$ref" --raw | jq -r '.manifests[].digest'); do
             types=$(docker buildx imagetools inspect "$IMAGE@$digest" --raw | jq -r '.layers[].mediaType' | sort -u)
+            echo "$digest: $types"
+            if echo "$types" | grep -qv 'gzip'; then echo "::error::non-gzip layer in $digest"; exit 1; fi
+          done
+          echo "pushed $ref (${{ steps.build.outputs.digest }})" >> "$GITHUB_STEP_SUMMARY"
+
+  home:
+    needs: [lambox-init, image]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag }}
+      VERSION: ${{ needs.lambox-init.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      # image/home/Dockerfile says `FROM ghcr.io/bnusunny/lambox-base:0`, which lbx recognises as
+      # lambox-base (it adds no lambox-init) and which stays a moving tag for local builds.
+      # A release build replaces that name with the exact base the `image` job just pushed, so
+      # lambox-home X.Y.Z is built on lambox-base X.Y.Z. Without a tag nothing is pushed, so
+      # the Dockerfile builds as written.
+      - id: base
+        run: |
+          if [ -n "$TAG" ]; then
+            echo "contexts=ghcr.io/bnusunny/lambox-base:0=docker-image://$IMAGE:$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE_HOME }}
+          tags: |
+            type=semver,pattern={{version}},value=v${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }}
+            type=semver,pattern={{major}},value=v${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.title=lambox-home
+            org.opencontainers.image.description=lambox-base plus the tools lbx run --home needs
+            org.opencontainers.image.licenses=Apache-2.0
+      # The dnf step runs, so each platform is built for real (arm64 under QEMU) and loaded
+      # locally: the tools must be there, and on a release lambox-init must report this version.
+      - run: |
+          for arch in amd64 arm64; do
+            docker buildx build --platform linux/$arch -f image/home/Dockerfile \
+              ${{ steps.base.outputs.contexts && format('--build-context {0}', steps.base.outputs.contexts) || '' }} \
+              -t lambox-home-test:$arch --load image/home
+            docker run --rm --network none --platform linux/$arch --entrypoint /bin/sh lambox-home-test:$arch \
+              -c 'command -v mount.s3files setpriv tar zstd'
+            if [ -n "$TAG" ]; then
+              out=$(docker run --rm --network none --platform linux/$arch --entrypoint /usr/local/bin/lambox-init lambox-home-test:$arch --version)
+              echo "$arch: $out"
+              case "$out" in "lambox-init $VERSION "*) ;; *) echo "::error::$arch image reports '$out'"; exit 1 ;; esac
+            fi
+          done
+      - if: env.TAG != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Same push settings as lambox-base: Lambda MicroVMs pulls gzip layers only (no zstd).
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: image/home
+          file: image/home/Dockerfile
+          build-contexts: ${{ steps.base.outputs.contexts }}
+          platforms: linux/arm64,linux/amd64
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false
+          outputs: ${{ env.TAG != '' && 'type=image,push=true,compression=gzip,force-compression=true,oci-mediatypes=false' || 'type=cacheonly' }}
+      - if: env.TAG != ''
+        run: |
+          ref="$IMAGE_HOME:$VERSION"
+          docker buildx imagetools inspect "$ref"
+          # Every layer of every platform must be gzip.
+          for digest in $(docker buildx imagetools inspect "$ref" --raw | jq -r '.manifests[].digest'); do
+            types=$(docker buildx imagetools inspect "$IMAGE_HOME@$digest" --raw | jq -r '.layers[].mediaType' | sort -u)
             echo "$digest: $types"
             if echo "$types" | grep -qv 'gzip'; then echo "::error::non-gzip layer in $digest"; exit 1; fi
           done
