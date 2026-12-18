@@ -73,7 +73,7 @@ Nothing here is done by the workflows or by an agent. Publishing is irreversible
 
 - Pushing a `v<version>` tag that matches the workspace version also releases, with generated notes.
 - Running `release.yml` from the Actions tab builds and tests everything and publishes nothing.
-- Running `image.yml` with a tag pushes that release's images again (`gh workflow run image.yml --ref main -f tag=v<version>`; the tag must equal the workspace version at that tag). It rebuilds `lambox-base` too, and moves `latest` and the major tag to that release. Without a tag it builds both images and pushes nothing, so a broken Dockerfile fails the run.
+- Running `image.yml` with a tag pushes that release's images again (`gh workflow run image.yml --ref main -f tag=v<version>`; the tag must equal the workspace version at that tag). It rebuilds `lambox-base` too, and moves `latest` and the major tag to that release. Without a tag it builds both images and pushes nothing, so a broken Dockerfile fails the run. A pull request that changes `image/base`, `image/home` or `image.yml` runs it this way.
 
 ## Artifacts
 

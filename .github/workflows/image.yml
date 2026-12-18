@@ -7,8 +7,12 @@ name: image
 #     built after lambox-base is pushed, from that release's lambox-base:X.Y.Z.
 # A release pushes both to ghcr.io/<owner>/ as X.Y.Z, X.Y, X and latest. release.yml calls
 # this workflow after publishing; running it by hand with a tag (re)pushes that release's
-# images, and without one builds both platforms of both images and pushes nothing.
+# images, and without one (by hand, or on a pull request that changes the image files) builds
+# both platforms of both images and pushes nothing.
 on:
+  # Build-only check (no tag, nothing pushed) when the image files change.
+  pull_request:
+    paths: ["image/base/**", "image/home/**", ".github/workflows/image.yml"]
   workflow_call:
     inputs:
       tag:
