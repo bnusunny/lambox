@@ -44,7 +44,7 @@ def test_wait_ready_waits_for_the_run_hook(daemon_process):
         assert time.monotonic() - started >= 0.5
         return health
 
-    assert run(go()).features == ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]
+    assert run(go()).features == ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest", "home"]
 
 
 def test_run_returns_status_output_and_feeds_async_callbacks(adaemon_both):

@@ -14,7 +14,8 @@ use futures_util::{SinkExt, Stream, StreamExt, TryStreamExt};
 use lambox_proto::{
     ApiError, DaemonState, ExecInfo, ExecList, ExecResult, ExecSignalRequest, ExecStartRequest,
     FsManifest, FsRemoveRequest, FsRemoveResult, FsStat, FsTarResult, FsWriteResult, Health,
-    PROTO_HEADER, PROTO_VERSION, SessionInfo, SessionList, SessionSpec,
+    HomeFlush, HomeInfo, HomeSpec, PROTO_HEADER, PROTO_VERSION, SessionInfo, SessionList,
+    SessionSpec,
 };
 use reqwest::Method;
 use serde::de::DeserializeOwned;
@@ -490,6 +491,26 @@ impl Daemon {
         )
         .await
         .map(|_| ())
+    }
+
+    // -------------------------------------------------------------------------- home
+
+    /// Mount an S3 Files file system and make `spec.path` persistent (`PUT /v1/home`): the
+    /// newest verified generation is restored first. The same spec again returns the same
+    /// home; another spec fails with `E_HOME_CONFLICT`. Needs `home`.
+    pub async fn home_put(&self, spec: &HomeSpec) -> Result<HomeInfo> {
+        let body = serde_json::to_vec(spec).map_err(|e| Error::Invalid(e.to_string()))?;
+        self.json(Method::PUT, "/v1/home", Some(body)).await
+    }
+
+    /// The home this VM has set up, or `E_FS_NOT_FOUND`.
+    pub async fn home_get(&self) -> Result<HomeInfo> {
+        self.json(Method::GET, "/v1/home", None).await
+    }
+
+    /// Write a new generation of the home now, whether or not anything changed.
+    pub async fn home_flush(&self) -> Result<HomeFlush> {
+        self.json(Method::POST, "/v1/home/flush", None).await
     }
 
     // --------------------------------------------------------------------------- exec

@@ -98,9 +98,11 @@ fn from_api(code: ErrorCode) -> (u8, Option<&'static str>) {
             (exit::NOT_FOUND, Some(HINT_NOT_FOUND))
         }
         ErrorCode::TcpLimit | ErrorCode::ExecLimit => (exit::THROTTLED, Some(HINT_THROTTLED)),
-        ErrorCode::NotReady | ErrorCode::TcpConnect | ErrorCode::FsIo | ErrorCode::Internal => {
-            (exit::PLATFORM, Some(HINT_PLATFORM))
-        }
+        ErrorCode::NotReady
+        | ErrorCode::TcpConnect
+        | ErrorCode::FsIo
+        | ErrorCode::HomeFailed
+        | ErrorCode::Internal => (exit::PLATFORM, Some(HINT_PLATFORM)),
         ErrorCode::BadRequest
         | ErrorCode::ExecConflict
         | ErrorCode::ExecStart
@@ -108,6 +110,7 @@ fn from_api(code: ErrorCode) -> (u8, Option<&'static str>) {
         | ErrorCode::FsLimit
         | ErrorCode::FsInvalid
         | ErrorCode::SessionConflict
+        | ErrorCode::HomeConflict
         | ErrorCode::SessionUnfenced => (exit::FAILURE, None),
     }
 }
@@ -267,6 +270,8 @@ mod tests {
             (FsInvalid, exit::FAILURE),
             (SessionConflict, exit::FAILURE),
             (SessionUnfenced, exit::FAILURE),
+            (HomeConflict, exit::FAILURE),
+            (HomeFailed, exit::PLATFORM),
         ];
         for (code, want) in table {
             let f = classify(&api(code, false));
@@ -411,6 +416,8 @@ mod tests {
             SessionNotFound,
             SessionConflict,
             SessionUnfenced,
+            HomeConflict,
+            HomeFailed,
             Internal,
         ];
         for code in daemon {

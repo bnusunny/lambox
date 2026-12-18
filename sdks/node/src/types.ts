@@ -57,6 +57,8 @@ export const ErrorCode = {
   E_SESSION_NOT_FOUND: "E_SESSION_NOT_FOUND",
   E_SESSION_CONFLICT: "E_SESSION_CONFLICT",
   E_SESSION_UNFENCED: "E_SESSION_UNFENCED",
+  E_HOME_CONFLICT: "E_HOME_CONFLICT",
+  E_HOME_FAILED: "E_HOME_FAILED",
   E_INTERNAL: "E_INTERNAL",
 } as const;
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -314,6 +316,126 @@ export const Health = defineModel<Health>("Health", [
   ["proto", ["int", 0], true, false, undefined],
   ["resumed", "bool", false, false, false],
   ["state", ["named", "DaemonState"], true, false, undefined],
+]);
+
+/** One flush, as `POST /v1/home/flush` and `GET /v1/home` report it. */
+export interface HomeFlush {
+  /** Size of the archive on the mount, in bytes. */
+  archive_bytes: number;
+  /** Entries in the archive. */
+  files: number;
+  /** The generation written: its time in milliseconds since the epoch, 13 digits. */
+  generation: string;
+  /** Wall time of the flush in milliseconds. */
+  millis: number;
+  /** SHA-256 of the archive, in hex. */
+  sha256: string;
+  /** False when nothing had changed since the last flush and no generation was written. */
+  written: boolean;
+}
+export const HomeFlush = defineModel<HomeFlush>("HomeFlush", [
+  ["archive_bytes", ["int", 0], true, false, undefined],
+  ["files", ["int", 0], true, false, undefined],
+  ["generation", "str", true, false, undefined],
+  ["millis", ["int", 0], true, false, undefined],
+  ["sha256", "str", true, false, undefined],
+  ["written", "bool", true, false, undefined],
+]);
+
+/** Body of `GET /v1/home`, and of a successful `PUT /v1/home`. */
+export interface HomeInfo {
+  ap?: string | null;
+  /**
+   * Whether the overlay was mounted by a process without `CAP_DAC_READ_SEARCH` in its
+   * bounding set, which the daemon verified before it mounted. Always true for an overlay.
+   */
+  cap_dropped: boolean;
+  fs: string;
+  /** Size of the home when it was set up, in bytes. */
+  home_bytes: number;
+  home_id: string;
+  last_flush?: HomeFlush | null;
+  /** The layout in use: `overlay` or `tar`, never `auto`. */
+  mode: HomeMode;
+  mount_path: string;
+  /** Why the layout is not the one the request named, when it is not. */
+  note?: string | null;
+  path: string;
+  /** The generation restored, when the home had one. */
+  restored_generation?: string | null;
+  /** Milliseconds the setup took: mount, verify, restore. */
+  setup_millis: number;
+  /** Stored generations that failed verification and were skipped. */
+  skipped_generations: number;
+}
+export const HomeInfo = defineModel<HomeInfo>("HomeInfo", [
+  ["ap", ["nullable", "str"], false, true, null],
+  ["cap_dropped", "bool", true, false, undefined],
+  ["fs", "str", true, false, undefined],
+  ["home_bytes", ["int", 0], true, false, undefined],
+  ["home_id", "str", true, false, undefined],
+  ["last_flush", ["nullable", ["named", "HomeFlush"]], false, true, null],
+  ["mode", ["named", "HomeMode"], true, false, undefined],
+  ["mount_path", "str", true, false, undefined],
+  ["note", ["nullable", "str"], false, true, null],
+  ["path", "str", true, false, undefined],
+  ["restored_generation", ["nullable", "str"], false, true, null],
+  ["setup_millis", ["int", 0], true, false, undefined],
+  ["skipped_generations", ["int", 0], true, false, undefined],
+]);
+
+/** How a home's working copy is laid out. */
+export const HomeMode = {
+  AUTO: "auto",
+  OVERLAY: "overlay",
+  TAR: "tar",
+} as const;
+export type HomeMode = (typeof HomeMode)[keyof typeof HomeMode];
+defineEnum("HomeMode", Object.values(HomeMode));
+
+/** Body of `PUT /v1/home`: make a directory persistent in an S3 Files file system. */
+export interface HomeSpec {
+  /** The access point id (`fsap-...`). Its POSIX user is what owns the files on the mount. */
+  ap?: string | null;
+  /** With `mode: auto`, the size from which a home is an overlay. Default 2 GiB. */
+  auto_threshold_bytes?: number | null;
+  /** Patterns for `tar --exclude`, applied to a tar-mode flush only. */
+  exclude?: string[];
+  /**
+   * Seconds between automatic flushes, skipped when nothing changed. 0 turns them off.
+   * Default 300. A flush also runs before suspend and at terminate.
+   */
+  flush_interval_seconds?: number | null;
+  /** The S3 Files file system id (`fs-...`). */
+  fs: string;
+  /** Names this home under the mount: `homes/<home_id>/`. Letters, digits, `.`, `_`, `-`. */
+  home_id: string;
+  /** How many generations to keep after a flush (at least 1). Default 3. */
+  keep_generations?: number | null;
+  /** What layout to use for a new home. A home that already has generations keeps its mode. */
+  mode?: HomeMode;
+  /** Where the S3 Files file system is mounted. Default `/mnt/lambox-home`. */
+  mount_path?: string | null;
+  /** The absolute directory that is persisted. It is the overlay's mount point in overlay mode. */
+  path: string;
+  /**
+   * Local directory for the overlay's upper and work directories and for staging archives.
+   * Default `/var/lib/lambox-home`. Never on the S3 Files mount.
+   */
+  state_dir?: string | null;
+}
+export const HomeSpec = defineModel<HomeSpec>("HomeSpec", [
+  ["ap", ["nullable", "str"], false, true, null],
+  ["auto_threshold_bytes", ["nullable", ["int", 0]], false, true, null],
+  ["exclude", ["list", "str"], false, false, []],
+  ["flush_interval_seconds", ["nullable", ["int", 0]], false, true, null],
+  ["fs", "str", true, false, undefined],
+  ["home_id", "str", true, false, undefined],
+  ["keep_generations", ["nullable", ["int", 0]], false, true, null],
+  ["mode", ["named", "HomeMode"], false, false, "auto"],
+  ["mount_path", ["nullable", "str"], false, true, null],
+  ["path", "str", true, false, undefined],
+  ["state_dir", ["nullable", "str"], false, true, null],
 ]);
 
 /** How a session gets AWS credentials (`docs/design/CREDENTIAL-BROKER.md` §4.1). */

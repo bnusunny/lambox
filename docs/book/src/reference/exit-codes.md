@@ -7,14 +7,14 @@
 | Code | Meaning | Error `code` values |
 |---|---|---|
 | 0 | Success | |
-| 1 | Failure with no more specific code | `E_AWS`, `E_INVALID`, `E_IO`, `E_PROTOCOL`, and the daemon's `E_BAD_REQUEST`, `E_EXEC_CONFLICT`, `E_EXEC_START`, `E_EXEC_EVICTED`, `E_FS_LIMIT`, `E_FS_INVALID`, `E_SESSION_CONFLICT`, `E_SESSION_UNFENCED` |
+| 1 | Failure with no more specific code | `E_AWS`, `E_INVALID`, `E_IO`, `E_PROTOCOL`, and the daemon's `E_BAD_REQUEST`, `E_EXEC_CONFLICT`, `E_EXEC_START`, `E_EXEC_EVICTED`, `E_FS_LIMIT`, `E_FS_INVALID`, `E_SESSION_CONFLICT`, `E_SESSION_UNFENCED`, `E_HOME_CONFLICT` |
 | 2 | Usage: the command line or a setting is wrong | `E_USAGE` |
 | 3 | AWS credentials missing, expired or invalid | `E_NO_CREDENTIALS`, `E_BAD_CREDENTIALS` |
 | 4 | Access denied | `E_ACCESS_DENIED`, `E_FORBIDDEN_PEER`, `E_FS_DENIED`, `E_TCP_PORT_DENIED`, and an `E_HTTP` of 401 or 403 |
 | 5 | Throttled: wait, then run it again | `E_THROTTLED`, `E_EXEC_LIMIT`, `E_TCP_LIMIT`, and an `E_HTTP` of 429 |
 | 6 | Not found: the VM, image, version or path does not exist | `E_NOT_FOUND`, `E_FS_NOT_FOUND`, `E_EXEC_NOT_FOUND`, `E_SESSION_NOT_FOUND`, and an `E_HTTP` of 404 |
 | 7 | Timed out waiting for a state | `E_TIMEOUT` |
-| 8 | The platform or the VM's daemon failed, or could not be reached | `E_PLATFORM`, `E_TRANSPORT`, `E_NOT_READY`, `E_TCP_CONNECT`, `E_FS_IO`, `E_INTERNAL`, and an `E_HTTP` of 500 to 599 |
+| 8 | The platform or the VM's daemon failed, or could not be reached | `E_PLATFORM`, `E_TRANSPORT`, `E_NOT_READY`, `E_TCP_CONNECT`, `E_FS_IO`, `E_HOME_FAILED`, `E_INTERNAL`, and an `E_HTTP` of 500 to 599 |
 
 `E_NOT_FOUND` is also what `lbx run` reports for an image name that does not exist, and `lbx cp` for a missing local or VM path.
 

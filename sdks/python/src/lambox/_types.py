@@ -30,6 +30,10 @@ __all__ = [
     "FsType",
     "FsWriteResult",
     "Health",
+    "HomeFlush",
+    "HomeInfo",
+    "HomeMode",
+    "HomeSpec",
     "SessionAws",
     "SessionGit",
     "SessionInfo",
@@ -88,6 +92,8 @@ class ErrorCode(str, enum.Enum):
     E_SESSION_NOT_FOUND = "E_SESSION_NOT_FOUND"
     E_SESSION_CONFLICT = "E_SESSION_CONFLICT"
     E_SESSION_UNFENCED = "E_SESSION_UNFENCED"
+    E_HOME_CONFLICT = "E_HOME_CONFLICT"
+    E_HOME_FAILED = "E_HOME_FAILED"
     E_INTERNAL = "E_INTERNAL"
 
 
@@ -348,6 +354,121 @@ class Health(Model):
         ("app_exited", ("nullable", ("int", None)), False, True),
         ("features", ("list", _STR), False, False),
         ("resumed", _BOOL, False, False),
+    )
+
+
+@dataclass
+class HomeFlush(Model):
+    """One flush, as `POST /v1/home/flush` and `GET /v1/home` report it."""
+    archive_bytes: int
+    """Size of the archive on the mount, in bytes."""
+    files: int
+    """Entries in the archive."""
+    generation: str
+    """The generation written: its time in milliseconds since the epoch, 13 digits."""
+    millis: int
+    """Wall time of the flush in milliseconds."""
+    sha256: str
+    """SHA-256 of the archive, in hex."""
+    written: bool
+    """False when nothing had changed since the last flush and no generation was written."""
+
+    _FIELDS = (
+        ("archive_bytes", ("int", 0), True, False),
+        ("files", ("int", 0), True, False),
+        ("generation", _STR, True, False),
+        ("millis", ("int", 0), True, False),
+        ("sha256", _STR, True, False),
+        ("written", _BOOL, True, False),
+    )
+
+
+@dataclass
+class HomeInfo(Model):
+    """Body of `GET /v1/home`, and of a successful `PUT /v1/home`."""
+    cap_dropped: bool
+    """Whether the overlay was mounted by a process without `CAP_DAC_READ_SEARCH` in its bounding set, which the daemon verified before it mounted. Always true for an overlay."""
+    fs: str
+    home_bytes: int
+    """Size of the home when it was set up, in bytes."""
+    home_id: str
+    mode: "HomeMode"
+    """The layout in use: `overlay` or `tar`, never `auto`."""
+    mount_path: str
+    path: str
+    setup_millis: int
+    """Milliseconds the setup took: mount, verify, restore."""
+    skipped_generations: int
+    """Stored generations that failed verification and were skipped."""
+    ap: Optional[str] = None
+    last_flush: Optional["HomeFlush"] = None
+    note: Optional[str] = None
+    """Why the layout is not the one the request named, when it is not."""
+    restored_generation: Optional[str] = None
+    """The generation restored, when the home had one."""
+
+    _FIELDS = (
+        ("cap_dropped", _BOOL, True, False),
+        ("fs", _STR, True, False),
+        ("home_bytes", ("int", 0), True, False),
+        ("home_id", _STR, True, False),
+        ("mode", ("named", "HomeMode"), True, False),
+        ("mount_path", _STR, True, False),
+        ("path", _STR, True, False),
+        ("setup_millis", ("int", 0), True, False),
+        ("skipped_generations", ("int", 0), True, False),
+        ("ap", ("nullable", _STR), False, True),
+        ("last_flush", ("nullable", ("named", "HomeFlush")), False, True),
+        ("note", ("nullable", _STR), False, True),
+        ("restored_generation", ("nullable", _STR), False, True),
+    )
+
+
+class HomeMode(str, enum.Enum):
+    """How a home's working copy is laid out."""
+    AUTO = "auto"
+    OVERLAY = "overlay"
+    TAR = "tar"
+
+
+@dataclass
+class HomeSpec(Model):
+    """Body of `PUT /v1/home`: make a directory persistent in an S3 Files file system."""
+    fs: str
+    """The S3 Files file system id (`fs-...`)."""
+    home_id: str
+    """Names this home under the mount: `homes/<home_id>/`. Letters, digits, `.`, `_`, `-`."""
+    path: str
+    """The absolute directory that is persisted. It is the overlay's mount point in overlay mode."""
+    ap: Optional[str] = None
+    """The access point id (`fsap-...`). Its POSIX user is what owns the files on the mount."""
+    auto_threshold_bytes: Optional[int] = None
+    """With `mode: auto`, the size from which a home is an overlay. Default 2 GiB."""
+    exclude: List[str] = field(default_factory=list)
+    """Patterns for `tar --exclude`, applied to a tar-mode flush only."""
+    flush_interval_seconds: Optional[int] = None
+    """Seconds between automatic flushes, skipped when nothing changed. 0 turns them off. Default 300. A flush also runs before suspend and at terminate."""
+    keep_generations: Optional[int] = None
+    """How many generations to keep after a flush (at least 1). Default 3."""
+    mode: "HomeMode" = field(default_factory=lambda: HomeMode.AUTO)
+    """What layout to use for a new home. A home that already has generations keeps its mode."""
+    mount_path: Optional[str] = None
+    """Where the S3 Files file system is mounted. Default `/mnt/lambox-home`."""
+    state_dir: Optional[str] = None
+    """Local directory for the overlay's upper and work directories and for staging archives. Default `/var/lib/lambox-home`. Never on the S3 Files mount."""
+
+    _FIELDS = (
+        ("fs", _STR, True, False),
+        ("home_id", _STR, True, False),
+        ("path", _STR, True, False),
+        ("ap", ("nullable", _STR), False, True),
+        ("auto_threshold_bytes", ("nullable", ("int", 0)), False, True),
+        ("exclude", ("list", _STR), False, False),
+        ("flush_interval_seconds", ("nullable", ("int", 0)), False, True),
+        ("keep_generations", ("nullable", ("int", 0)), False, True),
+        ("mode", ("named", "HomeMode"), False, False),
+        ("mount_path", ("nullable", _STR), False, True),
+        ("state_dir", ("nullable", _STR), False, True),
     )
 
 

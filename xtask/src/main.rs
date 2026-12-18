@@ -37,6 +37,9 @@ fn schemas() -> Vec<(&'static str, String)> {
         ("SessionSpec", render::<proto::SessionSpec>()),
         ("SessionInfo", render::<proto::SessionInfo>()),
         ("SessionList", render::<proto::SessionList>()),
+        ("HomeSpec", render::<proto::HomeSpec>()),
+        ("HomeInfo", render::<proto::HomeInfo>()),
+        ("HomeFlush", render::<proto::HomeFlush>()),
     ]
 }
 

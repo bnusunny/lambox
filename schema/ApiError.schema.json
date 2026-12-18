@@ -109,6 +109,16 @@
           "const": "E_SESSION_UNFENCED"
         },
         {
+          "description": "A home is already set up with a different spec, or a flush is already running.\nHTTP 409.",
+          "type": "string",
+          "const": "E_HOME_CONFLICT"
+        },
+        {
+          "description": "Setting up or flushing a home failed: the mount, a stored generation that cannot be\nverified, a missing `tar`, or an overlay that could not be mounted without\n`CAP_DAC_READ_SEARCH`. Nothing is mounted over the path when this is returned. HTTP 500.",
+          "type": "string",
+          "const": "E_HOME_FAILED"
+        },
+        {
           "description": "The daemon failed in a way the request cannot fix, for example a cgroup it could not\nremove. HTTP 500.",
           "type": "string",
           "const": "E_INTERNAL"

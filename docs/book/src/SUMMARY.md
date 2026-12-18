@@ -12,6 +12,7 @@
 
 - [Working with MicroVMs](guides/microvms.md)
 - [SSH and editors](guides/ssh.md)
+- [A persistent home](guides/persistent-home.md)
 - [Images](guides/images.md)
 - [The base image](guides/base-image.md)
 - [Coding agents](guides/agents.md)

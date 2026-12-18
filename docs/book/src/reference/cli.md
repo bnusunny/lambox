@@ -22,6 +22,7 @@ Commands:
   sync             Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
+  home             Make a directory in a MicroVM persist in an S3 Files file system
   image            Build and manage MicroVM images
   ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
   plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
@@ -446,6 +447,135 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
+```
+
+### `lbx home`
+
+```text
+Make a directory in a MicroVM persist in an S3 Files file system
+
+Usage: lbx home [OPTIONS] <COMMAND>
+
+Commands:
+  up      Mount an S3 Files file system and make a directory in the VM persistent
+  status  Show the home the VM has set up
+  flush   Write a new generation of the home now
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx home up`
+
+```text
+Mount an S3 Files file system and make a directory in the VM persistent.
+
+The newest verified generation of the home is restored before anything else. A home is either a plain local directory flushed as one archive (`tar`) or an overlay whose base lives on the mount and whose changes are flushed (`overlay`). `auto` picks an overlay from --auto-threshold bytes. A home that already has generations keeps its layout. The image needs amazon-efs-utils 4.0.0 or later and `additionalOsCapabilities: ["ALL"]`.
+
+Usage: lbx home up [OPTIONS] --fs <FS> --home-id <NAME> --path <PATH> <ID>
+
+Arguments:
+  <ID>
+          
+
+Options:
+      --fs <FS>
+          The S3 Files file system id, `fs-...`
+
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+      --ap <AP>
+          The access point id, `fsap-...`. Its POSIX user owns the files on the mount
+
+      --profile <PROFILE>
+          AWS profile
+
+      --home-id <NAME>
+          Names the home on the mount: `homes/NAME/`
+
+      --json
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+
+      --path <PATH>
+          The absolute directory in the VM to make persistent
+
+      --mode <MODE>
+          [default: auto]
+          [possible values: auto, overlay, tar]
+
+      --auto-threshold <BYTES>
+          With --mode auto, the size in bytes from which a new home is an overlay
+
+      --mount-path <MOUNT_PATH>
+          Where the file system is mounted in the VM
+          
+          [default: /mnt/lambox-home]
+
+      --state-dir <STATE_DIR>
+          Local directory for the overlay's upper and work directories and archive staging
+          
+          [default: /var/lib/lambox-home]
+
+      --exclude <PATTERN>
+          A `tar --exclude` pattern for a tar home's flush. Repeatable
+
+      --flush-interval <FLUSH_INTERVAL>
+          Seconds between automatic flushes, skipped when nothing changed. 0 turns them off
+          
+          [default: 300]
+
+      --keep <KEEP>
+          Generations kept on the mount after a flush
+          
+          [default: 3]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+#### `lbx home status`
+
+```text
+Show the home the VM has set up
+
+Usage: lbx home status [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx home flush`
+
+```text
+Write a new generation of the home now
+
+Usage: lbx home flush [OPTIONS] <ID>
+
+Arguments:
+  <ID>  
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
 ```
 
 ### `lbx image`

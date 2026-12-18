@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HomeFlush",
+  "description": "One flush, as `POST /v1/home/flush` and `GET /v1/home` report it.",
+  "type": "object",
+  "properties": {
+    "archive_bytes": {
+      "description": "Size of the archive on the mount, in bytes.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "files": {
+      "description": "Entries in the archive.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "generation": {
+      "description": "The generation written: its time in milliseconds since the epoch, 13 digits.",
+      "type": "string"
+    },
+    "millis": {
+      "description": "Wall time of the flush in milliseconds.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "sha256": {
+      "description": "SHA-256 of the archive, in hex.",
+      "type": "string"
+    },
+    "written": {
+      "description": "False when nothing had changed since the last flush and no generation was written.",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "generation",
+    "written",
+    "archive_bytes",
+    "sha256",
+    "files",
+    "millis"
+  ]
+}

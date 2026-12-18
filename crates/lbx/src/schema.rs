@@ -170,6 +170,39 @@ const HEALTH: [(&str, &str); 6] = [
     ),
 ];
 
+/// `lbx home up` and `lbx home status`: the daemon's `HomeInfo`, `schema/HomeInfo.schema.json`.
+const HOME_INFO: [(&str, &str); 13] = [
+    ("home_id", "string"),
+    ("path", "string"),
+    ("fs", "string"),
+    ("ap", "string, when the spec had one"),
+    ("mount_path", "string"),
+    ("mode", "string: overlay|tar"),
+    ("cap_dropped", "boolean, true for an overlay"),
+    ("restored_generation", "string, when one was restored"),
+    (
+        "skipped_generations",
+        "number, stored generations that failed verification",
+    ),
+    ("home_bytes", "number"),
+    ("setup_millis", "number"),
+    ("note", "string, why the layout is not the one asked for"),
+    (
+        "last_flush",
+        "object, the daemon's HomeFlush, after a flush",
+    ),
+];
+
+/// `lbx home flush`: the daemon's `HomeFlush`, `schema/HomeFlush.schema.json`.
+const HOME_FLUSH: [(&str, &str); 6] = [
+    ("generation", "string"),
+    ("written", "boolean, false when nothing had changed"),
+    ("archive_bytes", "number"),
+    ("sha256", "string"),
+    ("files", "number"),
+    ("millis", "number"),
+];
+
 const VM_INFO: [(&str, &str); 8] = [
     ("microvmId", "string"),
     ("state", "string"),
@@ -307,6 +340,9 @@ pub fn outputs() -> Map<String, Value> {
     put("list", one(line(None, &VM_INFO)));
     put("get", one(line(None, &VM_INFO)));
     put("health", one(line(None, &HEALTH)));
+    put("home up", one(line(None, &HOME_INFO)));
+    put("home status", one(line(None, &HOME_INFO)));
+    put("home flush", one(line(None, &HOME_FLUSH)));
     put("suspend", lifecycle("suspend"));
     put("resume", lifecycle("resume"));
     put("terminate", lifecycle("terminate"));

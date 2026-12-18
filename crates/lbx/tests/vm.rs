@@ -70,3 +70,35 @@ async fn an_aws_error_is_reported_and_in_json_mode_is_an_object_on_stderr() {
     assert_eq!(line["event"], "error");
     assert_eq!(line["code"], "E_ACCESS_DENIED");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_vm_without_a_home_reports_not_found_and_a_bad_spec_is_refused() {
+    let vm = fake_vm::start(None).await;
+    let cp = control_plane(vm.endpoint());
+    let out = lbx(&cp, &["home", "status", "m-1"]).run().await;
+    assert_eq!(out.code, 6, "{}", out.stderr);
+    let out = lbx(&cp, &["home", "flush", "m-1", "--json"]).run().await;
+    assert_eq!(out.code, 6, "{}", out.stderr);
+    let out = lbx(
+        &cp,
+        &[
+            "home",
+            "up",
+            "m-1",
+            "--fs",
+            "bad",
+            "--home-id",
+            "crew",
+            "--path",
+            "/srv/home",
+        ],
+    )
+    .run()
+    .await;
+    assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("E_BAD_REQUEST") || out.stderr.contains("fs must"),
+        "{}",
+        out.stderr
+    );
+}

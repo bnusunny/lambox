@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HomeSpec",
+  "description": "Body of `PUT /v1/home`: make a directory persistent in an S3 Files file system.",
+  "type": "object",
+  "properties": {
+    "ap": {
+      "description": "The access point id (`fsap-...`). Its POSIX user is what owns the files on the mount.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "auto_threshold_bytes": {
+      "description": "With `mode: auto`, the size from which a home is an overlay. Default 2 GiB.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "exclude": {
+      "description": "Patterns for `tar --exclude`, applied to a tar-mode flush only.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "flush_interval_seconds": {
+      "description": "Seconds between automatic flushes, skipped when nothing changed. 0 turns them off.\nDefault 300. A flush also runs before suspend and at terminate.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint64",
+      "minimum": 0
+    },
+    "fs": {
+      "description": "The S3 Files file system id (`fs-...`).",
+      "type": "string"
+    },
+    "home_id": {
+      "description": "Names this home under the mount: `homes/<home_id>/`. Letters, digits, `.`, `_`, `-`.",
+      "type": "string"
+    },
+    "keep_generations": {
+      "description": "How many generations to keep after a flush (at least 1). Default 3.",
+      "type": [
+        "integer",
+        "null"
+      ],
+      "format": "uint32",
+      "minimum": 0
+    },
+    "mode": {
+      "description": "What layout to use for a new home. A home that already has generations keeps its mode.",
+      "$ref": "#/$defs/HomeMode",
+      "default": "auto"
+    },
+    "mount_path": {
+      "description": "Where the S3 Files file system is mounted. Default `/mnt/lambox-home`.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "path": {
+      "description": "The absolute directory that is persisted. It is the overlay's mount point in overlay mode.",
+      "type": "string"
+    },
+    "state_dir": {
+      "description": "Local directory for the overlay's upper and work directories and for staging archives.\nDefault `/var/lib/lambox-home`. Never on the S3 Files mount.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "fs",
+    "home_id",
+    "path"
+  ],
+  "$defs": {
+    "HomeMode": {
+      "description": "How a home's working copy is laid out.",
+      "oneOf": [
+        {
+          "description": "Pick by the size of the home: `overlay` at or above `auto_threshold_bytes`, `tar`\nbelow it. Only a request; a [`HomeInfo`] never reports `auto`.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "An overlayfs mounted at `path`. The lower layer is the home's base, written once on the\nS3 Files mount before the overlay exists. The upper and work directories are on local\ndisk, and a flush archives the upper only. Starts and flushes in time that follows the\nchanges, not the size of the home.",
+          "type": "string",
+          "const": "overlay"
+        },
+        {
+          "description": "`path` is a plain local directory. A flush archives the whole of it, and a restore\nunpacks it. Simplest, and fastest to read, for a small home.",
+          "type": "string",
+          "const": "tar"
+        }
+      ]
+    }
+  }
+}

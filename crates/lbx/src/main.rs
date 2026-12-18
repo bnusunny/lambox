@@ -14,6 +14,7 @@ mod contract;
 mod cp;
 mod exec;
 mod forward;
+mod home;
 mod image;
 #[cfg(test)]
 mod portable_tests;
@@ -228,6 +229,9 @@ enum Command {
     /// Run a coding agent on a task in a fresh MicroVM.
     #[command(subcommand)]
     Agent(AgentCommand),
+    /// Make a directory in a MicroVM persist in an S3 Files file system.
+    #[command(subcommand)]
+    Home(home::HomeCommand),
     /// Build and manage MicroVM images.
     #[command(subcommand)]
     Image(image::ImageCommand),
@@ -776,6 +780,10 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 println!("{line}");
             }
             return Ok(if outcome.ok { 0 } else { 1 });
+        }
+        Command::Home(cmd) => {
+            let daemon = daemon_for(s, cmd.id()).await?;
+            return home::dispatch(daemon, cmd, s.json).await;
         }
         Command::Image(image::ImageCommand::Init { dir }) => image::write_starter(&dir, s.json)?,
         Command::Image(cmd) => return image::dispatch(&control(s).await?, cmd, s.json).await,

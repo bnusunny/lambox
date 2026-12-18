@@ -10,6 +10,7 @@ The design notes live in [`docs/design`](https://github.com/bnusunny/lambox/tree
 | [`EXEC-ONE-REQUEST.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/EXEC-ONE-REQUEST.md) | A design, not built: starting and streaming a command on one WebSocket, one request instead of three. |
 | [`LBX-SYNC.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/LBX-SYNC.md) | `lbx sync`: a one-way push of local changes, with `--watch`, and the daemon's manifest and remove routes. |
 | [`CREDENTIAL-BROKER.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CREDENTIAL-BROKER.md) | Sessions, network fences and brokered AWS and git credentials. |
+| [`S3-FILES.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/S3-FILES.md) | `lbx home`: a persistent home on S3 Files, overlay and tar layouts, flush and restore. |
 | [`REMOTE-EXECUTOR.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/REMOTE-EXECUTOR.md) | A sketch, not built: the agent runs outside and the VM runs its tools. |
 | [`VIRTUAL-FUNCTIONS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/VIRTUAL-FUNCTIONS.md) | A design, not built: typed calls from a VM to Lambda with credentials kept out of reach. |
 | [`CONTEXT-SCHEMA-ADDITION.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CONTEXT-SCHEMA-ADDITION.md) | The `microvm_images` addition to SAM CLI's plugin context. |

@@ -492,6 +492,19 @@ class AsyncDaemon:
                 return CommandResult(exit_status(event.result), bytes(out), bytes(err), event.result)
         raise InvalidError("the exec stream ended without a result")
 
+    # ------------------------------------------------------------------------- home
+
+    async def home_put(self, fs: str, home_id: str, path: str, **options) -> t.HomeInfo:
+        """See `Daemon.home_put` (`ap`, `mode`, `auto_threshold_bytes`, `mount_path`, `state_dir`,
+        `exclude`, `flush_interval_seconds`, `keep_generations`)."""
+        return await _to_thread(functools.partial(self.sync.home_put, fs, home_id, path, **options))
+
+    async def home_get(self) -> t.HomeInfo:
+        return await _to_thread(self.sync.home_get)
+
+    async def home_flush(self) -> t.HomeFlush:
+        return await _to_thread(self.sync.home_flush)
+
     # ------------------------------------------------------------------- sessions
 
     async def session_put(self, session_id: str, user: str, *, egress: str = "open", **aws) -> t.SessionInfo:

@@ -886,6 +886,25 @@ export class Daemon {
     throw new InvalidError("the exec stream ended without a result");
   }
 
+  // ------------------------------------------------------------------------- home
+
+  /** Mount an S3 Files file system and make `spec.path` persistent: the newest verified generation
+   * of the home is restored first. The same spec again returns the same home; another one fails
+   * with \`E_HOME_CONFLICT\`. Needs the daemon feature \`home\`. */
+  async homePut(spec: t.HomeSpec): Promise<t.HomeInfo> {
+    return t.HomeInfo.decode(await this.json("PUT", "/v1/home", t.HomeSpec.encode(spec)));
+  }
+
+  /** The home this VM has set up (\`E_FS_NOT_FOUND\` when none). */
+  async homeGet(): Promise<t.HomeInfo> {
+    return t.HomeInfo.decode(await this.json("GET", "/v1/home"));
+  }
+
+  /** Write a new generation of the home now, whether or not anything changed. */
+  async homeFlush(): Promise<t.HomeFlush> {
+    return t.HomeFlush.decode(await this.json("POST", "/v1/home/flush"));
+  }
+
   // ------------------------------------------------------------------- sessions
 
   /** Create a session (or get the same one again): a cgroup with a network fence and a

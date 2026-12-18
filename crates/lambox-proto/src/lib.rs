@@ -114,6 +114,15 @@ pub enum ErrorCode {
     /// runs a session without its fence.
     #[serde(rename = "E_SESSION_UNFENCED")]
     SessionUnfenced,
+    /// A home is already set up with a different spec, or a flush is already running.
+    /// HTTP 409.
+    #[serde(rename = "E_HOME_CONFLICT")]
+    HomeConflict,
+    /// Setting up or flushing a home failed: the mount, a stored generation that cannot be
+    /// verified, a missing `tar`, or an overlay that could not be mounted without
+    /// `CAP_DAC_READ_SEARCH`. Nothing is mounted over the path when this is returned. HTTP 500.
+    #[serde(rename = "E_HOME_FAILED")]
+    HomeFailed,
     /// The daemon failed in a way the request cannot fix, for example a cgroup it could not
     /// remove. HTTP 500.
     #[serde(rename = "E_INTERNAL")]
@@ -420,6 +429,108 @@ pub struct SessionInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SessionList {
     pub sessions: Vec<SessionInfo>,
+}
+
+/// How a home's working copy is laid out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum HomeMode {
+    /// Pick by the size of the home: `overlay` at or above `auto_threshold_bytes`, `tar`
+    /// below it. Only a request; a [`HomeInfo`] never reports `auto`.
+    #[default]
+    Auto,
+    /// An overlayfs mounted at `path`. The lower layer is the home's base, written once on the
+    /// S3 Files mount before the overlay exists. The upper and work directories are on local
+    /// disk, and a flush archives the upper only. Starts and flushes in time that follows the
+    /// changes, not the size of the home.
+    Overlay,
+    /// `path` is a plain local directory. A flush archives the whole of it, and a restore
+    /// unpacks it. Simplest, and fastest to read, for a small home.
+    Tar,
+}
+
+/// Body of `PUT /v1/home`: make a directory persistent in an S3 Files file system.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeSpec {
+    /// The S3 Files file system id (`fs-...`).
+    pub fs: String,
+    /// The access point id (`fsap-...`). Its POSIX user is what owns the files on the mount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ap: Option<String>,
+    /// Names this home under the mount: `homes/<home_id>/`. Letters, digits, `.`, `_`, `-`.
+    pub home_id: String,
+    /// The absolute directory that is persisted. It is the overlay's mount point in overlay mode.
+    pub path: String,
+    /// What layout to use for a new home. A home that already has generations keeps its mode.
+    #[serde(default)]
+    pub mode: HomeMode,
+    /// With `mode: auto`, the size from which a home is an overlay. Default 2 GiB.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_threshold_bytes: Option<u64>,
+    /// Where the S3 Files file system is mounted. Default `/mnt/lambox-home`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mount_path: Option<String>,
+    /// Local directory for the overlay's upper and work directories and for staging archives.
+    /// Default `/var/lib/lambox-home`. Never on the S3 Files mount.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_dir: Option<String>,
+    /// Patterns for `tar --exclude`, applied to a tar-mode flush only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    /// Seconds between automatic flushes, skipped when nothing changed. 0 turns them off.
+    /// Default 300. A flush also runs before suspend and at terminate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flush_interval_seconds: Option<u64>,
+    /// How many generations to keep after a flush (at least 1). Default 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_generations: Option<u32>,
+}
+
+/// One flush, as `POST /v1/home/flush` and `GET /v1/home` report it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeFlush {
+    /// The generation written: its time in milliseconds since the epoch, 13 digits.
+    pub generation: String,
+    /// False when nothing had changed since the last flush and no generation was written.
+    pub written: bool,
+    /// Size of the archive on the mount, in bytes.
+    pub archive_bytes: u64,
+    /// SHA-256 of the archive, in hex.
+    pub sha256: String,
+    /// Entries in the archive.
+    pub files: u64,
+    /// Wall time of the flush in milliseconds.
+    pub millis: u64,
+}
+
+/// Body of `GET /v1/home`, and of a successful `PUT /v1/home`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HomeInfo {
+    pub home_id: String,
+    pub path: String,
+    pub fs: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ap: Option<String>,
+    pub mount_path: String,
+    /// The layout in use: `overlay` or `tar`, never `auto`.
+    pub mode: HomeMode,
+    /// Whether the overlay was mounted by a process without `CAP_DAC_READ_SEARCH` in its
+    /// bounding set, which the daemon verified before it mounted. Always true for an overlay.
+    pub cap_dropped: bool,
+    /// The generation restored, when the home had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_generation: Option<String>,
+    /// Stored generations that failed verification and were skipped.
+    pub skipped_generations: u64,
+    /// Size of the home when it was set up, in bytes.
+    pub home_bytes: u64,
+    /// Milliseconds the setup took: mount, verify, restore.
+    pub setup_millis: u64,
+    /// Why the layout is not the one the request named, when it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_flush: Option<HomeFlush>,
 }
 
 #[cfg(test)]
