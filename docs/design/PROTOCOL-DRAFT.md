@@ -51,7 +51,7 @@ Hook routes are reachable from inside the guest and by anyone with a token for t
 
 ## 4. Versioning
 
-- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream","fs-manifest"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), `fs-manifest` is `GET /v1/fs/manifest` and `POST /v1/fs/remove` (§7), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LAMBOX_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
+- `GET /v1/health` (unauthenticated) returns `{"proto":1,"daemon":"0.1.0","state":"waiting|ready","resumed":false,"features":["exec","fs","tcp","exec-start-stream","fs-manifest"]}`. It exposes no secrets. A feature name tells clients a route or option is served: `exec-start-stream` is the one-request exec (§6, "Start and stream on one socket"), `fs-manifest` is `GET /v1/fs/manifest` and `POST /v1/fs/remove` (§7), `home` is the persistent home routes (§7.1), and `sessions` is listed when the daemon can fence sessions. When the app has exited and the daemon keeps running (`LAMBOX_INIT_ON_CHILD_EXIT=keep`), it adds `"app_exited": <status>` (the code, or 128 plus the signal).
 - `GET /v1/ping` (authenticated) returns `{"ok":true}`. Clients use it to check the token after a start or a resume.
 - Every authorized request carries `X-Lambox-Proto: 1`. The daemon returns 426 with the supported range if it does not speak that major version.
 - Within a major version, only additive changes: new optional fields, new routes, new feature names. The CLI ignores unknown response fields and the daemon ignores unknown request fields except where a route says otherwise.
@@ -180,6 +180,18 @@ Tar extraction rules (a tar's member names come from an archive, not from the ca
 - Limits: member count and total bytes are bounded by daemon options (`LAMBOX_INIT_FS_MAX_MEMBERS`, default 1 million; `LAMBOX_INIT_FS_MAX_BYTES`, default 8 GiB, also applied to single-file uploads). Exceeding one aborts and reports `E_FS_LIMIT` with what was written. Members written before an error stay.
 
 No resumable uploads in v0. Large transfers are retried whole, or split with `Range` on download.
+
+### 7.1 Persistent home
+
+Served when `home` is in the health features. The body types are `HomeSpec`, `HomeInfo` and `HomeFlush` in `schema/`. The design is in `S3-FILES.md`.
+
+| Route | Does |
+|---|---|
+| `PUT /v1/home` | mounts the S3 Files file system, restores the newest verified generation and makes `path` persistent. Returns `HomeInfo`. The same spec again returns the same home; another spec is 409 `E_HOME_CONFLICT`. A setup that fails is 500 `E_HOME_FAILED`, also when generations exist and none verifies. |
+| `GET /v1/home` | the home this VM has set up, as `HomeInfo`. 404 `E_FS_NOT_FOUND` when there is none. |
+| `POST /v1/home/flush` | writes a generation now, whether or not anything changed. Returns `HomeFlush`. A flush already running is 409 `E_HOME_CONFLICT`. |
+
+These requests can take minutes. The `/suspend` and `/terminate` hooks also flush when something changed.
 
 ## 8. TCP tunnel
 

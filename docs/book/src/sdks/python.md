@@ -59,6 +59,8 @@ Downloads and an exec's events are async iterators (`async for`).
 
 `fs_manifest(dir, hashes=False)` lists what is under a directory and `fs_remove(dir, names)` removes names beneath it, confined to it (both on `AsyncDaemon` too). A daemon serves them when its health lists `fs-manifest` (`FEATURE_FS_MANIFEST`).
 
+`home_put(fs, home_id, path, ...)`, `home_get()` and `home_flush()` (both APIs) set up, read and flush a persistent home, the same as `lbx run --home`. See the [persistent home guide](../guides/persistent-home.md). A daemon serves them when its health lists `home`.
+
 ## Keepalive and forwards
 
 `vms.daemon(id, keepalive=30)` (the same on `AsyncMicrovms.daemon`) asks for the daemon's health every 30 seconds while the handle lives, so the platform does not suspend the VM for being idle; `d.close()` stops it. Use half the idle timeout or less. See [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).

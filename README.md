@@ -59,6 +59,7 @@ Coming from 0.0.1 (`lmv`)? See [Upgrading from 0.0.1](https://lambox.awsguru.dev
 | `sdks/python`, `sdks/node` | The Python and Node.js SDKs. |
 | `schema/` | JSON Schemas and conformance vectors, generated from the protocol types. |
 | `image/base` | The base image's Dockerfile. |
+| `image/home` | The Dockerfile of the `lambox-home` image that `lbx run --home` starts. |
 | `docs/book` | The documentation site (mdBook). |
 | `docs/design` | Design notes and platform measurements. |
 | `tools/` | Live end-to-end tests and the probe driver. |
