@@ -1,0 +1,21 @@
+{
+  "type": "HomeInfo",
+  "cases": [
+    {"name": "a-new-tar-home", "valid": true,
+     "value": {"home_id": "crew-1", "path": "/home/crew", "fs": "fs-0123", "mount_path": "/mnt/lambox-home",
+               "mode": "tar", "cap_dropped": false, "skipped_generations": 0, "home_bytes": 0, "setup_millis": 3000}},
+    {"name": "a-restored-overlay", "valid": true,
+     "value": {"home_id": "crew-1", "path": "/home/crew", "fs": "fs-0123", "ap": "fsap-0456",
+               "mount_path": "/mnt/lambox-home", "mode": "overlay", "cap_dropped": true,
+               "restored_generation": "1797500000000", "skipped_generations": 1, "home_bytes": 5368709510,
+               "setup_millis": 4900, "note": "the home is an overlay; mode tar was ignored",
+               "last_flush": {"generation": "1797500000000", "written": true, "archive_bytes": 54200000,
+                              "sha256": "00", "files": 351, "millis": 300}}},
+    {"name": "missing-mode", "valid": false,
+     "value": {"home_id": "crew-1", "path": "/home/crew", "fs": "fs-0123", "mount_path": "/m",
+               "cap_dropped": false, "skipped_generations": 0, "home_bytes": 0, "setup_millis": 0}},
+    {"name": "mode-is-a-number", "valid": false,
+     "value": {"home_id": "crew-1", "path": "/home/crew", "fs": "fs-0123", "mount_path": "/m", "mode": 1,
+               "cap_dropped": false, "skipped_generations": 0, "home_bytes": 0, "setup_millis": 0}}
+  ]
+}

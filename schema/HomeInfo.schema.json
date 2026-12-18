@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HomeInfo",
+  "description": "Body of `GET /v1/home`, and of a successful `PUT /v1/home`.",
+  "type": "object",
+  "properties": {
+    "ap": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "cap_dropped": {
+      "description": "Whether the overlay was mounted by a process without `CAP_DAC_READ_SEARCH` in its\nbounding set, which the daemon verified before it mounted. Always true for an overlay.",
+      "type": "boolean"
+    },
+    "fs": {
+      "type": "string"
+    },
+    "home_bytes": {
+      "description": "Size of the home when it was set up, in bytes.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "home_id": {
+      "type": "string"
+    },
+    "last_flush": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HomeFlush"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "mode": {
+      "description": "The layout in use: `overlay` or `tar`, never `auto`.",
+      "$ref": "#/$defs/HomeMode"
+    },
+    "mount_path": {
+      "type": "string"
+    },
+    "note": {
+      "description": "Why the layout is not the one the request named, when it is not.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "restored_generation": {
+      "description": "The generation restored, when the home had one.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "setup_millis": {
+      "description": "Milliseconds the setup took: mount, verify, restore.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "skipped_generations": {
+      "description": "Stored generations that failed verification and were skipped.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "home_id",
+    "path",
+    "fs",
+    "mount_path",
+    "mode",
+    "cap_dropped",
+    "skipped_generations",
+    "home_bytes",
+    "setup_millis"
+  ],
+  "$defs": {
+    "HomeFlush": {
+      "description": "One flush, as `POST /v1/home/flush` and `GET /v1/home` report it.",
+      "type": "object",
+      "properties": {
+        "archive_bytes": {
+          "description": "Size of the archive on the mount, in bytes.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "files": {
+          "description": "Entries in the archive.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "generation": {
+          "description": "The generation written: its time in milliseconds since the epoch, 13 digits.",
+          "type": "string"
+        },
+        "millis": {
+          "description": "Wall time of the flush in milliseconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "sha256": {
+          "description": "SHA-256 of the archive, in hex.",
+          "type": "string"
+        },
+        "written": {
+          "description": "False when nothing had changed since the last flush and no generation was written.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "generation",
+        "written",
+        "archive_bytes",
+        "sha256",
+        "files",
+        "millis"
+      ]
+    },
+    "HomeMode": {
+      "description": "How a home's working copy is laid out.",
+      "oneOf": [
+        {
+          "description": "Pick by the size of the home: `overlay` at or above `auto_threshold_bytes`, `tar`\nbelow it. Only a request; a [`HomeInfo`] never reports `auto`.",
+          "type": "string",
+          "const": "auto"
+        },
+        {
+          "description": "An overlayfs mounted at `path`. The lower layer is the home's base, written once on the\nS3 Files mount before the overlay exists. The upper and work directories are on local\ndisk, and a flush archives the upper only. Starts and flushes in time that follows the\nchanges, not the size of the home.",
+          "type": "string",
+          "const": "overlay"
+        },
+        {
+          "description": "`path` is a plain local directory. A flush archives the whole of it, and a restore\nunpacks it. Simplest, and fastest to read, for a small home.",
+          "type": "string",
+          "const": "tar"
+        }
+      ]
+    }
+  }
+}

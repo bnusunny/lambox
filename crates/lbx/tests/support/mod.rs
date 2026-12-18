@@ -91,7 +91,9 @@ pub fn control_plane_with(endpoint: String, sticky: bool) -> Stub {
             ("POST", p) if p == format!("{vmp}/m-1/auth-token") => {
                 Resp::ok(json!({"authToken": {"X-aws-proxy-auth": "tok"}}))
             }
-            ("GET", p) if p == imgs => Resp::ok(json!({"items": [image("demo", "CREATED")]})),
+            ("GET", p) if p == imgs => Resp::ok(
+                json!({"items": [image("demo", "CREATED"), image("lambox-home", "CREATED")]}),
+            ),
             _ => Resp::error(
                 404,
                 "ResourceNotFoundException",

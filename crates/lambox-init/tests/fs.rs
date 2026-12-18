@@ -507,7 +507,7 @@ async fn health_advertises_fs() {
     let r = d.request("GET", "/v1/health", &[], b"").await;
     assert!(
         String::from_utf8_lossy(&r.body)
-            .contains(r#""features":["exec","fs","tcp","exec-start-stream","fs-manifest"]"#)
+            .contains(r#""features":["exec","fs","tcp","exec-start-stream","fs-manifest","home"]"#)
     );
 }
 

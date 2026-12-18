@@ -24,6 +24,7 @@ Use `--json` on every `lbx` command: results are JSON lines on stdout, a failure
 
 - [Working with MicroVMs](https://lambox.awsguru.dev/docs/guides/microvms.html): Every command takes --region and --profile, and --json for machine-readable output.
 - [SSH and editors](https://lambox.awsguru.dev/docs/guides/ssh.html): lbx ssh needs OpenSSH on your machine.
+- [A persistent home](https://lambox.awsguru.dev/docs/guides/persistent-home.html): lbx run --home makes one directory of a MicroVM survive suspend, termination and relaunch by keeping it in an Amazon S3 Files file system.
 - [Images](https://lambox.awsguru.dev/docs/guides/images.html): A MicroVM starts from an image version that the platform builds from a Dockerfile.
 - [The base image](https://lambox.awsguru.dev/docs/guides/base-image.html): ghcr.io/bnusunny/lambox-base is the Lambda MicroVMs Amazon Linux 2023 image (public.ecr.aws/lambda/microvms:al2023-minimal) with lambox-init installed as /usr/local/bin/lambox-init and set as the entrypoint.
 - [Coding agents](https://lambox.awsguru.dev/docs/guides/agents.html): lbx agent run starts a VM, runs a coding agent on a task in a fenced session, streams what the agent does, saves or pushes its changes, and terminates the VM.

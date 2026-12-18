@@ -1,0 +1,15 @@
+{
+  "type": "HomeFlush",
+  "cases": [
+    {"name": "written", "valid": true,
+     "value": {"generation": "1797500000000", "written": true, "archive_bytes": 764000000,
+               "sha256": "ab12", "files": 51026, "millis": 7800}},
+    {"name": "skipped", "valid": true,
+     "value": {"generation": "1797500000000", "written": false, "archive_bytes": 0,
+               "sha256": "", "files": 0, "millis": 12}},
+    {"name": "written-is-a-string", "valid": false,
+     "value": {"generation": "1", "written": "yes", "archive_bytes": 0, "sha256": "", "files": 0, "millis": 0}},
+    {"name": "missing-generation", "valid": false,
+     "value": {"written": true, "archive_bytes": 0, "sha256": "", "files": 0, "millis": 0}}
+  ]
+}

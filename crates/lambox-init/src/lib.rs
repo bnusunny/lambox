@@ -11,6 +11,7 @@ pub mod exec;
 pub mod forward;
 pub mod fs;
 pub mod gitcred;
+pub mod home;
 pub mod hooks;
 pub mod peer;
 pub mod reaper;
@@ -39,7 +40,14 @@ use crate::config::{Config, ENV_PREFIX, OnChildExit};
 use crate::reaper::Reaper;
 use crate::state::Shared;
 
-pub const FEATURES: &[&str] = &["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"];
+pub const FEATURES: &[&str] = &[
+    "exec",
+    "fs",
+    "tcp",
+    "exec-start-stream",
+    "fs-manifest",
+    "home",
+];
 
 pub fn version_line() -> String {
     format!(
@@ -144,6 +152,8 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/v1/fs/manifest", get(fs::manifest))
         .route("/v1/fs/remove", post(fs::remove))
         .route("/v1/tcp", get(tcp::open))
+        .route("/v1/home", get(home::get).put(home::put))
+        .route("/v1/home/flush", post(home::flush))
         .route("/v1/sessions", get(sessions::list))
         .route(
             "/v1/sessions/{id}",

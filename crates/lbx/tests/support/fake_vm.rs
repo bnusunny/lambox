@@ -7,6 +7,7 @@
 //! the shell script a test names for each command the CLI sends, instead of the command.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, to_bytes};
@@ -28,16 +29,23 @@ pub struct Seen {
     pub execs: Vec<Value>,
     /// Every request as `METHOD /path` (no query), in order.
     pub requests: Vec<String>,
+    /// The `PUT /v1/home` bodies, in a daemon from `start_home`.
+    pub homes: Vec<Value>,
 }
 
 struct State_ {
     /// Act like a daemon from before `fs-manifest`.
     legacy: bool,
+    /// Answer the `/v1/home` routes with fixed bodies: mounting needs a real image.
+    home: bool,
     script: Option<Script>,
     seen: Arc<Mutex<Seen>>,
+    stall_home: Arc<AtomicBool>,
 }
 
 pub struct Vm {
+    /// While set, a `/v1/home` request is read and never answered.
+    pub stall_home: Arc<AtomicBool>,
     pub port: u16,
     pub seen: Arc<Mutex<Seen>>,
 }
@@ -67,6 +75,10 @@ impl Vm {
             .collect()
     }
 
+    pub fn homes(&self) -> Vec<Value> {
+        self.seen.lock().unwrap().homes.clone()
+    }
+
     pub fn sessions(&self) -> Vec<Value> {
         self.seen.lock().unwrap().sessions.clone()
     }
@@ -74,15 +86,21 @@ impl Vm {
 
 /// A started daemon. `script` switches on agent mode.
 pub async fn start(script: Option<Script>) -> Vm {
-    start_with(script, false).await
+    start_with(script, false, false).await
+}
+
+/// A daemon whose `/v1/home` routes answer as if the home mounted: `PUT` and `GET` give a
+/// `HomeInfo` for the put spec, `POST /v1/home/flush` a written generation.
+pub async fn start_home() -> Vm {
+    start_with(None, false, true).await
 }
 
 /// A daemon that predates `fs-manifest`: it neither lists the feature nor serves its routes.
 pub async fn start_legacy() -> Vm {
-    start_with(None, true).await
+    start_with(None, true, false).await
 }
 
-async fn start_with(script: Option<Script>, legacy: bool) -> Vm {
+async fn start_with(script: Option<Script>, legacy: bool, home: bool) -> Vm {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let shared = Arc::new(lambox_init::state::Shared::new(
@@ -92,10 +110,13 @@ async fn start_with(script: Option<Script>, legacy: bool) -> Vm {
         },
     ));
     let seen = Arc::new(Mutex::new(Seen::default()));
+    let stall_home = Arc::new(AtomicBool::new(false));
     let state = Arc::new(State_ {
         legacy,
+        home,
         script,
         seen: seen.clone(),
+        stall_home: stall_home.clone(),
     });
     let app = lambox_init::router(shared).layer(middleware::from_fn_with_state(state, wrapper));
     tokio::spawn(async move {
@@ -113,7 +134,11 @@ async fn start_with(script: Option<Script>, legacy: bool) -> Vm {
         .send()
         .await
         .unwrap();
-    Vm { port, seen }
+    Vm {
+        stall_home,
+        port,
+        seen,
+    }
 }
 
 fn reply(status: StatusCode, body: Value) -> Response {
@@ -140,6 +165,12 @@ async fn wrapper(State(st): State<Arc<State_>>, req: Request, next: Next) -> Res
         );
     }
     let mut req = req;
+    if path.starts_with("/v1/home") && st.stall_home.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+    }
+    if st.home && path.starts_with("/v1/home") {
+        return fake_home(&st, &method, &path, req).await;
+    }
     if let Some(script) = &st.script {
         if let Some(id) = path.strip_prefix("/v1/sessions/")
             && (method == Method::PUT || method == Method::DELETE)
@@ -201,4 +232,31 @@ async fn wrapper(State(st): State<Arc<State_>>, req: Request, next: Next) -> Res
         response = Response::from_parts(parts, Body::from(new));
     }
     response
+}
+
+async fn fake_home(st: &State_, method: &Method, path: &str, req: Request) -> Response {
+    if path == "/v1/home/flush" {
+        return reply(
+            StatusCode::OK,
+            json!({"generation": "1797500000000", "written": true, "archive_bytes": 2048,
+                   "sha256": "ab", "files": 3, "millis": 4}),
+        );
+    }
+    if *method == Method::PUT {
+        let body = to_bytes(req.into_body(), 1 << 20).await.unwrap_or_default();
+        let spec: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        st.seen.lock().unwrap().homes.push(spec);
+    }
+    let Some(spec) = st.seen.lock().unwrap().homes.last().cloned() else {
+        return reply(
+            StatusCode::NOT_FOUND,
+            json!({"code": "E_FS_NOT_FOUND", "message": "no home", "retryable": false}),
+        );
+    };
+    reply(
+        StatusCode::OK,
+        json!({"home_id": spec["home_id"], "path": spec["path"], "fs": spec["fs"],
+               "mount_path": "/mnt/lambox-home", "mode": "tar", "cap_dropped": false,
+               "skipped_generations": 0, "home_bytes": 5, "setup_millis": 7}),
+    )
 }

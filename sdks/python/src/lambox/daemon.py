@@ -761,6 +761,52 @@ class Daemon:
                 return CommandResult(exit_status(event.result), bytes(out), bytes(err), event.result)
         raise InvalidError("the exec stream ended without a result")
 
+    # ------------------------------------------------------------------------- home
+
+    def home_put(
+        self,
+        fs: str,
+        home_id: str,
+        path: str,
+        *,
+        ap: Optional[str] = None,
+        mode: str = "auto",
+        auto_threshold_bytes: Optional[int] = None,
+        mount_path: Optional[str] = None,
+        state_dir: Optional[str] = None,
+        exclude: Optional[List[str]] = None,
+        flush_interval_seconds: Optional[int] = None,
+        keep_generations: Optional[int] = None,
+    ) -> t.HomeInfo:
+        """Mount the S3 Files file system `fs` and make the directory `path` persistent: the
+        newest verified generation of the home `home_id` is restored first. `mode` is "auto"
+        (an overlay from `auto_threshold_bytes`, default 2 GiB, else a tar home), "overlay" or
+        "tar"; a home that already has generations keeps its mode. The same arguments again
+        return the same home; others raise `ApiError` `E_HOME_CONFLICT`. Needs the daemon
+        feature `home`."""
+        spec = t.HomeSpec(
+            fs=fs,
+            home_id=home_id,
+            path=path,
+            ap=ap,
+            mode=t.HomeMode(mode),
+            auto_threshold_bytes=auto_threshold_bytes,
+            mount_path=mount_path,
+            state_dir=state_dir,
+            exclude=list(exclude or []),
+            flush_interval_seconds=flush_interval_seconds,
+            keep_generations=keep_generations,
+        )
+        return t.HomeInfo.from_dict(self._json("PUT", "/v1/home", spec.to_dict()))
+
+    def home_get(self) -> t.HomeInfo:
+        """The home this VM has set up (`E_FS_NOT_FOUND` when none)."""
+        return t.HomeInfo.from_dict(self._json("GET", "/v1/home"))
+
+    def home_flush(self) -> t.HomeFlush:
+        """Write a new generation of the home now, whether or not anything changed."""
+        return t.HomeFlush.from_dict(self._json("POST", "/v1/home/flush"))
+
     # ------------------------------------------------------------------- sessions
 
     def session_put(

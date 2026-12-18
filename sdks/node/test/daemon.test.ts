@@ -94,7 +94,7 @@ describe("Daemon against lambox-init", { skip }, () => {
       const t0 = Date.now();
       const health = await w.waitReady(10_000);
       assert.ok(Date.now() - t0 >= 500);
-      assert.deepEqual(health.features, ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]);
+      assert.deepEqual(health.features, ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest", "home"]);
     } finally {
       await fresh.stop();
     }
@@ -387,3 +387,20 @@ for (const serves of [true, false]) {
     });
   });
 }
+
+test("a VM has no home until one is set up", { skip }, async () => {
+  const proc = await startDaemon();
+  try {
+    await startVm(proc.base);
+    const d = Daemon.direct(proc.base);
+    await assert.rejects(d.homeGet(), (e: unknown) => e instanceof ApiError && e.status === 404 && e.code === types.ErrorCode.E_FS_NOT_FOUND);
+    await assert.rejects(d.homeFlush(), (e: unknown) => e instanceof ApiError && e.code === types.ErrorCode.E_FS_NOT_FOUND);
+    await assert.rejects(
+      d.homePut({ fs: "not-a-file-system", home_id: "crew", path: "/srv/home", mode: types.HomeMode.OVERLAY }),
+      (e: unknown) => e instanceof ApiError && e.status === 400 && e.code === types.ErrorCode.E_BAD_REQUEST,
+    );
+    assert.equal((await d.health()).features?.includes("home"), true);
+  } finally {
+    await proc.stop();
+  }
+});

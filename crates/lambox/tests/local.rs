@@ -109,7 +109,14 @@ async fn wait_ready_waits_for_the_run_hook() {
     let health = waiter.await.unwrap().unwrap();
     assert_eq!(
         health.features,
-        ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]
+        [
+            "exec",
+            "fs",
+            "tcp",
+            "exec-start-stream",
+            "fs-manifest",
+            "home"
+        ]
     );
 }
 

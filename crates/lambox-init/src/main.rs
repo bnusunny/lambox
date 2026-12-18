@@ -22,6 +22,10 @@ fn main() -> ExitCode {
         Some(lambox_init::gitcred::HELPER_ARG) => {
             return exit_code(lambox_init::gitcred::main(&args[1..]));
         }
+        // Runs `mount` for an overlay with CAP_DAC_READ_SEARCH out of its bounding set.
+        Some(lambox_init::home::CAP_EXEC_ARG) => {
+            return exit_code(lambox_init::home::cap_exec_main(&args[1..]));
+        }
         _ => {}
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread()

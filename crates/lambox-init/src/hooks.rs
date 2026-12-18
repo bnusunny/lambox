@@ -226,7 +226,7 @@ async fn run(shared: &Shared, body: &[u8]) -> Response {
 
 // ------------------------------------------------------------------ suspend, resume, terminate
 
-async fn suspend(shared: &Shared, body: &[u8]) -> Response {
+async fn suspend(shared: &Arc<Shared>, body: &[u8]) -> Response {
     if !shared.is_ready() {
         return respond(409, "suspend before the VM was bootstrapped");
     }
@@ -234,6 +234,8 @@ async fn suspend(shared: &Shared, body: &[u8]) -> Response {
     if let Err((status, why)) = forward_to_app(shared, "suspend", body, true).await {
         return respond(status, why);
     }
+    // The home's files reach the mount before the VM freezes (and may be reclaimed).
+    let _ = crate::home::flush_for_hook(shared, crate::home::HOOK_BUDGET).await;
     shared.lifecycle.lock().expect("lifecycle lock").suspended = true;
     respond(200, "ok")
 }
@@ -257,7 +259,7 @@ async fn resume(shared: &Shared, body: &[u8]) -> Response {
     }
 }
 
-async fn terminate(shared: &Shared, body: &[u8]) -> Response {
+async fn terminate(shared: &Arc<Shared>, body: &[u8]) -> Response {
     if !shared.is_ready() {
         return respond(409, "terminate before the VM was bootstrapped");
     }
@@ -265,6 +267,8 @@ async fn terminate(shared: &Shared, body: &[u8]) -> Response {
     let outcome = forward_to_app(shared, "terminate", body, true).await;
     supervisor::terminate_app_group(shared);
     shared.execs.signal_all(rustix::process::Signal::TERM);
+    // Last, so the flush sees what the app and its execs wrote on the way out.
+    let _ = crate::home::flush_for_hook(shared, crate::home::HOOK_BUDGET).await;
     match outcome {
         Ok(()) => respond(200, "ok"),
         Err((status, why)) => respond(status, why),

@@ -651,6 +651,19 @@ pub fn probe() -> io::Result<()> {
     load(DENY_METADATA_4, Hook::Connect4, "lambox_probe").map(drop)
 }
 
+/// Remove `cap` from this process's capability bounding set (`prctl(PR_CAPBSET_DROP)`), for
+/// good: no exec or later call can add it back. Needs `CAP_SETPCAP`, which root has.
+pub fn drop_bounding_cap(cap: u32) -> io::Result<()> {
+    // SAFETY: PR_CAPBSET_DROP takes one integer and no pointers; the other arguments are
+    // ignored zeros.
+    let rc = unsafe { libc::prctl(libc::PR_CAPBSET_DROP, libc::c_ulong::from(cap), 0, 0, 0) };
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1005,6 +1018,14 @@ mod tests {
             1
         );
         assert_eq!(DNS_PORT, 0x3500);
+    }
+
+    #[test]
+    fn dropping_a_bounding_capability_needs_privilege() {
+        if is_root() {
+            return;
+        }
+        assert!(drop_bounding_cap(2).is_err());
     }
 
     #[test]

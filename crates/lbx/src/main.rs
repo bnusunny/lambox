@@ -14,6 +14,7 @@ mod contract;
 mod cp;
 mod exec;
 mod forward;
+mod home;
 mod image;
 #[cfg(test)]
 mod portable_tests;
@@ -30,6 +31,7 @@ use std::time::Duration;
 
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use lambox::proto::{HomeFlush, HomeInfo};
 use lambox::{Daemon, Error, Info, Microvms, Result, RunOptions};
 use lambox_plugin::Context;
 
@@ -117,15 +119,17 @@ struct RunArgs {
     /// The image version to start. Default: the image's latest active version.
     #[arg(long, value_name = "VERSION")]
     image_version: Option<String>,
+    #[command(flatten)]
+    home: home::HomeArgs,
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Start a MicroVM from an image and wait until its daemon is ready. Prints the id.
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// List MicroVMs in the region.
     List,
-    /// Show one MicroVM.
+    /// Show one MicroVM, and its persistent home when a running VM has one.
     Get { id: String },
     /// Report the daemon's health and protocol version.
     Health { id: String },
@@ -134,6 +138,10 @@ enum Command {
         id: String,
         #[arg(long)]
         wait: bool,
+        /// Write a generation of the VM's persistent home first, even if nothing changed. The
+        /// VM is not suspended when the flush fails.
+        #[arg(long)]
+        flush: bool,
     },
     /// Resume a suspended MicroVM.
     Resume {
@@ -142,7 +150,13 @@ enum Command {
         wait: bool,
     },
     /// Terminate a MicroVM.
-    Terminate { id: String },
+    Terminate {
+        id: String,
+        /// Write a generation of the VM's persistent home first, even if nothing changed. The
+        /// VM is not terminated when the flush fails.
+        #[arg(long)]
+        flush: bool,
+    },
     /// Run a command in a MicroVM. Exits with the command's status.
     Exec {
         id: String,
@@ -380,8 +394,22 @@ fn resolve_run(
     if let Some(ctx) = ctx {
         apply_samconfig(&ctx.samconfig, &typed, &mut run)?;
     }
+    // A template's own images win; without any, --home starts the home image.
+    let has_template_images = ctx
+        .and_then(|c| c.microvm_images.as_deref())
+        .is_some_and(|i| !i.is_empty());
+    let default_home_image = run.home.wanted() && run.image.is_none() && !has_template_images;
+    if default_home_image {
+        run.image = Some(home::DEFAULT_IMAGE.to_string());
+    }
     let choice = lambox_plugin::select_image(ctx, run.image.as_deref(), &read_file)
         .map_err(|e| Error::Usage(e.0))?;
+    if default_home_image {
+        eprintln!(
+            "lbx: --home without an image starts {}",
+            home::DEFAULT_IMAGE
+        );
+    }
     if !typed("egress_connector") && run.egress_connector.is_empty() {
         run.egress_connector = choice.egress_network_connectors.clone();
     }
@@ -403,9 +431,9 @@ fn run_options(run: RunArgs, image: String) -> RunOptions {
     }
 }
 
-fn print_info(info: &Info, json: bool) {
+fn print_info(info: &Info, json: bool, home: Option<&HomeInfo>) {
     if json {
-        let value = serde_json::json!({
+        let mut value = serde_json::json!({
             "microvmId": info.microvm_id,
             "state": info.state,
             "endpoint": info.endpoint,
@@ -415,6 +443,9 @@ fn print_info(info: &Info, json: bool) {
             "stateReason": info.state_reason,
             "executionRoleArn": info.execution_role_arn,
         });
+        if let Some(h) = home {
+            value["home"] = serde_json::json!(h);
+        }
         println!("{value}");
     } else {
         let image = info.image_arn.rsplit(':').next().unwrap_or(&info.image_arn);
@@ -432,19 +463,31 @@ fn print_info(info: &Info, json: bool) {
             "{}  {:<11}  {image}:{}  {}{role}{reason}",
             info.microvm_id, info.state, info.image_version, info.started_at
         );
+        if let Some(h) = home {
+            println!("  home {}", home::info_text(h));
+        }
     }
 }
 
 /// The `--json` line of `suspend`, `resume` and `terminate`. `state` is the state the wait
 /// ended in, or `null` when the call did not wait. Text mode prints nothing, as before.
-fn print_lifecycle(json: bool, event: &str, id: &str, state: Option<String>) {
+fn print_lifecycle(
+    json: bool,
+    event: &str,
+    id: &str,
+    state: Option<String>,
+    flushed: Option<&HomeFlush>,
+) {
     if json {
-        let line = serde_json::json!({
+        let mut line = serde_json::json!({
             "event": event,
             "microvmId": id,
             "waited": state.is_some(),
             "state": state,
         });
+        if let Some(f) = flushed {
+            line["flush"] = serde_json::json!(f);
+        }
         println!("{line}");
     }
 }
@@ -453,6 +496,46 @@ fn print_copied(json: bool, done: &cp::Copied) {
     if json {
         println!("{}", done.json());
     }
+}
+
+const HOME_LOOKUP: Duration = Duration::from_secs(5);
+
+/// The home of a running VM. Failing to reach the daemon is a warning: `get` still shows
+/// the VM.
+async fn home_of(microvms: &Microvms, info: &Info) -> Option<HomeInfo> {
+    if info.state != "RUNNING" {
+        return None;
+    }
+    // One short look: a daemon that does not answer must not hold `get` for a minute.
+    let look = async { home::status(&microvms.daemon(&info.microvm_id).await?).await };
+    let found = tokio::time::timeout(HOME_LOOKUP, look)
+        .await
+        .unwrap_or_else(|_| Err(Error::Timeout(format!("no answer within {HOME_LOOKUP:?}"))));
+    found.unwrap_or_else(|e| {
+        eprintln!(
+            "lbx: warning: could not read the home of {}: {e}",
+            info.microvm_id
+        );
+        None
+    })
+}
+
+/// `--flush` of `suspend` and `terminate`: write a generation before the VM goes. Any
+/// failure, including a VM with no home, stops the command.
+async fn flush_first(
+    microvms: &Microvms,
+    id: &str,
+    flush: bool,
+    json: bool,
+) -> Result<Option<HomeFlush>> {
+    if !flush {
+        return Ok(None);
+    }
+    let flushed = microvms.daemon(id).await?.home_flush().await?;
+    if !json {
+        println!("{}", home::flush_text(&flushed));
+    }
+    Ok(Some(flushed))
 }
 
 /// Settings every command shares, after the context is applied.
@@ -546,7 +629,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         Command::Run(args) => {
             let run_matches = matches.subcommand_matches("run");
             let typed = |id: &str| typed_in(run_matches, id);
-            let (run, choice) = resolve_run(args, s.context.as_ref(), typed)?;
+            let (run, choice) = resolve_run(*args, s.context.as_ref(), typed)?;
             for warning in &choice.warnings {
                 eprintln!("lbx: warning: {warning}");
             }
@@ -555,8 +638,17 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             }
             let microvms = control(s).await?;
             let no_wait = run.no_wait;
+            let home_spec = run.home.spec();
+            let defaulted_home_image =
+                run.home.wanted() && run.image.as_deref() == Some(home::DEFAULT_IMAGE);
             let options = run_options(run, choice.identifier.clone());
-            let started = microvms.run(&options).await?;
+            let started = microvms.run(&options).await.map_err(|e| match e {
+                Error::NotFound(m) if defaulted_home_image => Error::NotFound(format!(
+                    "{m}; build it from image/home in the lambox repository with `lbx image ensure image/home --name {} --privileged --build-role <BUILD_ROLE_ARN> --bucket <BUCKET>`",
+                    home::DEFAULT_IMAGE
+                )),
+                e => e,
+            })?;
             let mut event = "started";
             if !no_wait {
                 eprintln!("Waiting for {} ...", started.microvm_id);
@@ -583,25 +675,72 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                     }
                 }
             }
+            let home_info = match &home_spec {
+                Some(spec) => {
+                    // The id goes to stdout before the setup, which can take minutes and
+                    // can fail: the caller must be able to find the running VM.
+                    if s.json {
+                        println!(
+                            "{}",
+                            serde_json::json!({"event": "started", "microvmId": started.microvm_id})
+                        );
+                    } else {
+                        println!("{}", started.microvm_id);
+                    }
+                    let daemon = Daemon::platform(
+                        microvms.client().clone(),
+                        &started.microvm_id,
+                        &started.endpoint,
+                    );
+                    let put = tokio::select! {
+                        put = daemon.home_put(spec) => put,
+                        () = signals::terminate() => {
+                            eprintln!(
+                                "lbx: stopped while the home was being set up; {} is running",
+                                started.microvm_id
+                            );
+                            return Ok(signals::TERMINATED);
+                        }
+                    };
+                    Some(put.inspect_err(|_| {
+                        eprintln!(
+                            "lbx: the home was not set up; {} is running",
+                            started.microvm_id
+                        );
+                    })?)
+                }
+                None => None,
+            };
             if s.json {
-                let line = serde_json::json!({
+                let mut line = serde_json::json!({
                     "event": event,
                     "microvmId": started.microvm_id,
                     "endpoint": started.endpoint,
                     "image": choice.identifier,
                     "logicalId": choice.logical_id,
                 });
+                if let Some(h) = &home_info {
+                    line["home"] = serde_json::json!(h);
+                }
                 println!("{line}");
+            } else if let Some(h) = &home_info {
+                // The id was printed before the setup.
+                eprintln!("Home: {}", home::info_text(h));
             } else {
                 println!("{}", started.microvm_id);
             }
         }
         Command::List => {
             for info in control(s).await?.list().await? {
-                print_info(&info, s.json);
+                print_info(&info, s.json, None);
             }
         }
-        Command::Get { id } => print_info(&control(s).await?.get(&id).await?, s.json),
+        Command::Get { id } => {
+            let microvms = control(s).await?;
+            let info = microvms.get(&id).await?;
+            let home = home_of(&microvms, &info).await;
+            print_info(&info, s.json, home.as_ref());
+        }
         Command::Health { id } => {
             let health = daemon_for(s, &id).await?.health().await?;
             if s.json {
@@ -619,8 +758,9 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                 );
             }
         }
-        Command::Suspend { id, wait } => {
+        Command::Suspend { id, wait, flush } => {
             let microvms = control(s).await?;
+            let flushed = flush_first(&microvms, &id, flush, s.json).await?;
             microvms.suspend(&id).await?;
             let state = if wait {
                 let info = microvms
@@ -630,7 +770,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             } else {
                 None
             };
-            print_lifecycle(s.json, "suspend", &id, state);
+            print_lifecycle(s.json, "suspend", &id, state, flushed.as_ref());
         }
         Command::Resume { id, wait } => {
             let microvms = control(s).await?;
@@ -643,11 +783,13 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             } else {
                 None
             };
-            print_lifecycle(s.json, "resume", &id, state);
+            print_lifecycle(s.json, "resume", &id, state, None);
         }
-        Command::Terminate { id } => {
-            control(s).await?.terminate(&id).await?;
-            print_lifecycle(s.json, "terminate", &id, None);
+        Command::Terminate { id, flush } => {
+            let microvms = control(s).await?;
+            let flushed = flush_first(&microvms, &id, flush, s.json).await?;
+            microvms.terminate(&id).await?;
+            print_lifecycle(s.json, "terminate", &id, None, flushed.as_ref());
         }
         Command::Exec {
             id,
@@ -927,7 +1069,7 @@ mod tests {
             panic!("not run")
         };
         let run_matches = matches.subcommand_matches("run");
-        resolve_run(args, ctx, |id| typed_in(run_matches, id))
+        resolve_run(*args, ctx, |id| typed_in(run_matches, id))
     }
 
     #[test]

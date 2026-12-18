@@ -4,7 +4,10 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use lambox::proto::{Egress, ErrorCode, ExecResultKind, ExecStartRequest, SessionAws, SessionSpec};
+use lambox::proto::{
+    Egress, ErrorCode, ExecResultKind, ExecStartRequest, HomeMode, HomeSpec, SessionAws,
+    SessionSpec,
+};
 use lambox::{Daemon, ExecEvent, Offsets};
 use lambox_init::config::Config;
 use lambox_init::state::Shared;
@@ -145,4 +148,34 @@ async fn an_unknown_exec_has_no_stream() {
         .err()
         .unwrap();
     assert_eq!(e.code(), Some(ErrorCode::ExecNotFound), "{e}");
+}
+
+#[tokio::test]
+async fn a_vm_has_no_home_until_one_is_set_up_and_a_bad_spec_is_refused() {
+    let d = daemon(true).await;
+    assert_eq!(
+        d.home_get().await.unwrap_err().code(),
+        Some(ErrorCode::FsNotFound)
+    );
+    assert_eq!(
+        d.home_flush().await.unwrap_err().code(),
+        Some(ErrorCode::FsNotFound)
+    );
+    let spec = HomeSpec {
+        fs: "not-a-file-system".into(),
+        ap: None,
+        home_id: "crew".into(),
+        path: "/srv/home".into(),
+        mode: HomeMode::Auto,
+        auto_threshold_bytes: None,
+        mount_path: None,
+        state_dir: None,
+        exclude: Vec::new(),
+        flush_interval_seconds: None,
+        keep_generations: None,
+    };
+    assert_eq!(
+        d.home_put(&spec).await.unwrap_err().code(),
+        Some(ErrorCode::BadRequest)
+    );
 }

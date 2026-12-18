@@ -32,7 +32,7 @@ def test_wait_ready_waits_for_the_run_hook(daemon_process):
     started = time.monotonic()
     health = d.wait_ready(timeout=10)
     assert time.monotonic() - started >= 0.5
-    assert health.features == ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest"]
+    assert health.features == ["exec", "fs", "tcp", "exec-start-stream", "fs-manifest", "home"]
 
 
 def test_run_returns_status_and_output(daemon_both):
@@ -318,3 +318,16 @@ def test_a_new_handle_learns_the_feature_from_health(daemon_process):
     assert d.start_stream_feature is None
     assert d.run(["true"]).exit_code == 0
     assert d.start_stream_feature is True
+
+
+def test_a_vm_has_no_home_until_one_is_set_up(daemon):
+    with pytest.raises(ApiError) as e:
+        daemon.home_get()
+    assert (e.value.status, e.value.code) == (404, types.ErrorCode.E_FS_NOT_FOUND)
+    with pytest.raises(ApiError) as e:
+        daemon.home_flush()
+    assert e.value.code == types.ErrorCode.E_FS_NOT_FOUND
+    with pytest.raises(ApiError) as e:
+        daemon.home_put("not-a-file-system", "crew", "/srv/home", mode="overlay", exclude=["target"])
+    assert (e.value.status, e.value.code) == (400, types.ErrorCode.E_BAD_REQUEST)
+    assert "home" in daemon.health().features

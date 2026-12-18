@@ -1,0 +1,23 @@
+{
+  "type": "HomeSpec",
+  "cases": [
+    {"name": "minimal", "valid": true,
+     "value": {"fs": "fs-0123456789abcdef0", "home_id": "crew-1", "path": "/home/crew"}},
+    {"name": "overlay-with-an-access-point", "valid": true,
+     "value": {"fs": "fs-0123", "ap": "fsap-0456", "home_id": "crew-1", "path": "/home/crew", "mode": "overlay"}},
+    {"name": "everything", "valid": true,
+     "value": {"fs": "fs-0123", "ap": "fsap-0456", "home_id": "crew-1", "path": "/home/crew", "mode": "auto",
+               "auto_threshold_bytes": 2147483648, "mount_path": "/mnt/lambox-home", "state_dir": "/var/lib/lambox-home",
+               "exclude": ["target", "node_modules"], "flush_interval_seconds": 0, "keep_generations": 3}},
+    {"name": "tar", "valid": true,
+     "value": {"fs": "fs-0123", "home_id": "crew-1", "path": "/home/crew", "mode": "tar"}},
+    {"name": "unknown-mode", "valid": false,
+     "value": {"fs": "fs-0123", "home_id": "crew-1", "path": "/home/crew", "mode": "rsync"}},
+    {"name": "missing-fs", "valid": false,
+     "value": {"home_id": "crew-1", "path": "/home/crew"}},
+    {"name": "exclude-is-a-string", "valid": false,
+     "value": {"fs": "fs-0123", "home_id": "crew-1", "path": "/home/crew", "exclude": "target"}},
+    {"name": "negative-threshold", "valid": false,
+     "value": {"fs": "fs-0123", "home_id": "crew-1", "path": "/home/crew", "auto_threshold_bytes": -1}}
+  ]
+}

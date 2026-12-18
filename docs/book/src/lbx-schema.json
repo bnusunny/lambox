@@ -141,6 +141,164 @@
           "short": null,
           "takesValue": true,
           "valueName": "VERSION"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Make a directory persistent in S3 Files after the VM is ready. NAME is the home's name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait",
+          "kind": "flag",
+          "long": "--home",
+          "name": "home",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "NAME"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The S3 Files file system id, `fs-...`",
+          "kind": "flag",
+          "long": "--home-fs",
+          "name": "home_fs",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "FS"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The access point id, `fsap-...`. Its POSIX user owns the files on the mount",
+          "kind": "flag",
+          "long": "--home-ap",
+          "name": "home_ap",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "AP"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The absolute directory in the VM to make persistent",
+          "kind": "flag",
+          "long": "--home-path",
+          "name": "home_path",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATH"
+        },
+        {
+          "choices": [
+            "auto",
+            "overlay",
+            "tar"
+          ],
+          "default": null,
+          "env": null,
+          "help": "The home's layout. Default: auto",
+          "kind": "flag",
+          "long": "--home-mode",
+          "name": "home_mode",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "HOME_MODE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "With --home-mode auto, the size in bytes from which a new home is an overlay",
+          "kind": "flag",
+          "long": "--home-auto-threshold",
+          "name": "home_auto_threshold",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "BYTES"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Where the file system is mounted in the VM. Default: /mnt/lambox-home",
+          "kind": "flag",
+          "long": "--home-mount-path",
+          "name": "home_mount_path",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATH"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Local directory for the overlay's upper and work directories and archive staging. Default: /var/lib/lambox-home",
+          "kind": "flag",
+          "long": "--home-state-dir",
+          "name": "home_state_dir",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATH"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "A `tar --exclude` pattern for a tar home's flush. Repeatable",
+          "kind": "flag",
+          "long": "--home-exclude",
+          "name": "home_exclude",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATTERN"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Seconds between automatic flushes, skipped when nothing changed. 0 turns them off. Default: 300",
+          "kind": "flag",
+          "long": "--home-flush-interval",
+          "name": "home_flush_interval",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "SECONDS"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Generations kept on the mount after a flush. Default: 3",
+          "kind": "flag",
+          "long": "--home-keep",
+          "name": "home_keep",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "N"
         }
       ],
       "commands": [],
@@ -151,6 +309,7 @@
             "event": "ready",
             "fields": {
               "endpoint": "string",
+              "home": "object, the daemon's HomeInfo (schema/HomeInfo.schema.json), only with --home",
               "image": "string",
               "logicalId": "string|null",
               "microvmId": "string"
@@ -220,6 +379,7 @@
             "fields": {
               "endpoint": "string",
               "executionRoleArn": "string|null",
+              "home": "object, the daemon's HomeInfo (schema/HomeInfo.schema.json), only when the VM is running and has a home",
               "imageArn": "string",
               "imageVersion": "string",
               "microvmId": "string",
@@ -231,7 +391,7 @@
         ]
       },
       "path": "get",
-      "summary": "Show one MicroVM"
+      "summary": "Show one MicroVM, and its persistent home when a running VM has one"
     },
     {
       "arguments": [
@@ -299,6 +459,20 @@
           "short": null,
           "takesValue": false,
           "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Write a generation of the VM's persistent home first, even if nothing changed. The VM is not suspended when the flush fails",
+          "kind": "flag",
+          "long": "--flush",
+          "name": "flush",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
         }
       ],
       "commands": [],
@@ -308,6 +482,7 @@
           {
             "event": "suspend",
             "fields": {
+              "flush": "object, the daemon's HomeFlush (schema/HomeFlush.schema.json), only with --flush",
               "microvmId": "string",
               "state": "string|null, the state --wait ended in",
               "waited": "boolean"
@@ -381,6 +556,20 @@
           "short": null,
           "takesValue": true,
           "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Write a generation of the VM's persistent home first, even if nothing changed. The VM is not terminated when the flush fails",
+          "kind": "flag",
+          "long": "--flush",
+          "name": "flush",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
         }
       ],
       "commands": [],
@@ -390,6 +579,7 @@
           {
             "event": "terminate",
             "fields": {
+              "flush": "object, the daemon's HomeFlush (schema/HomeFlush.schema.json), only with --flush",
               "microvmId": "string",
               "state": "string|null, the state --wait ended in",
               "waited": "boolean"

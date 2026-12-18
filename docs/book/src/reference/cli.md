@@ -12,7 +12,7 @@ Usage: lbx [OPTIONS] <COMMAND>
 Commands:
   run              Start a MicroVM from an image and wait until its daemon is ready. Prints the id
   list             List MicroVMs in the region
-  get              Show one MicroVM
+  get              Show one MicroVM, and its persistent home when a running VM has one
   health           Report the daemon's health and protocol version
   suspend          Suspend a MicroVM
   resume           Resume a suspended MicroVM
@@ -76,6 +76,17 @@ Options:
       --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LAMBOX_EXECUTION_ROLE=]
       --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
       --image-version <VERSION>        The image version to start. Default: the image's latest active version
+      --home <NAME>                    Make a directory persistent in S3 Files after the VM is ready. NAME is the home's name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait
+      --home-fs <FS>                   The S3 Files file system id, `fs-...`
+      --home-ap <AP>                   The access point id, `fsap-...`. Its POSIX user owns the files on the mount
+      --home-path <PATH>               The absolute directory in the VM to make persistent
+      --home-mode <HOME_MODE>          The home's layout. Default: auto [possible values: auto, overlay, tar]
+      --home-auto-threshold <BYTES>    With --home-mode auto, the size in bytes from which a new home is an overlay
+      --home-mount-path <PATH>         Where the file system is mounted in the VM. Default: /mnt/lambox-home
+      --home-state-dir <PATH>          Local directory for the overlay's upper and work directories and archive staging. Default: /var/lib/lambox-home
+      --home-exclude <PATTERN>         A `tar --exclude` pattern for a tar home's flush. Repeatable
+      --home-flush-interval <SECONDS>  Seconds between automatic flushes, skipped when nothing changed. 0 turns them off. Default: 300
+      --home-keep <N>                  Generations kept on the mount after a flush. Default: 3
   -h, --help                           Print help
 ```
 
@@ -97,7 +108,7 @@ Options:
 ### `lbx get`
 
 ```text
-Show one MicroVM
+Show one MicroVM, and its persistent home when a running VM has one
 
 Usage: lbx get [OPTIONS] <ID>
 
@@ -143,6 +154,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --wait               
+      --flush              Write a generation of the VM's persistent home first, even if nothing changed. The VM is not suspended when the flush fails
       --profile <PROFILE>  AWS profile
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
@@ -179,6 +191,7 @@ Arguments:
   <ID>  
 
 Options:
+      --flush              Write a generation of the VM's persistent home first, even if nothing changed. The VM is not terminated when the flush fails
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
