@@ -94,6 +94,8 @@ A forward already survives a suspend and resume (above) and does not end when th
 
 ## Suspend and resume
 
+To keep a directory across suspend, termination and relaunch, use a [persistent home](persistent-home.md).
+
 The platform suspends an idle VM and keeps its memory, then resumes it on the next request. Running commands survive a suspend. A tunnel does not: connections through `lbx port-forward` are reset and an SSH session ends. The forward itself keeps listening, as described above; reconnect the SSH session after the resume.
 
 ### Keep a VM from suspending

@@ -56,11 +56,11 @@ Retrying `retryable` errors is safe for reads. For `lbx run`, a failure after th
 
 | Command | stdout with `--json` |
 |---|---|
-| `run` | `{"event":"ready"\|"started","microvmId","endpoint","image","logicalId"}` |
-| `list`, `get` | one object per VM: `microvmId`, `state`, `endpoint`, `imageArn`, `imageVersion`, `startedAt`, `stateReason`, `executionRoleArn` |
+| `run` | `{"event":"ready"\|"started","microvmId","endpoint","image","logicalId"}`. With `--home` there are two lines: first `{"event":"started","microvmId"}`, printed before the home is set up, then the line above with a `home` object (the daemon's home info). |
+| `list`, `get` | one object per VM: `microvmId`, `state`, `endpoint`, `imageArn`, `imageVersion`, `startedAt`, `stateReason`, `executionRoleArn`. `get` adds `home` when the running VM has a persistent home. |
 | `health` | the daemon's health object |
-| `suspend`, `resume` | `{"event":"suspend"\|"resume","microvmId","waited","state"}`. `state` is the state `--wait` ended in, and `null` without `--wait`. |
-| `terminate` | `{"event":"terminate","microvmId","waited":false,"state":null}` |
+| `suspend`, `resume` | `{"event":"suspend"\|"resume","microvmId","waited","state"}`. `state` is the state `--wait` ended in, and `null` without `--wait`. With `suspend --flush`, a `flush` object (the generation written) is added. |
+| `terminate` | `{"event":"terminate","microvmId","waited":false,"state":null}`, plus a `flush` object with `--flush` |
 | `exec` | events, see below |
 | `cp` | `{"event":"copied","direction":"upload"\|"download","source","target","bytes","seconds","members"}`. `members` is the number of archive members for a directory upload, else `null`. `target` is the path the data landed at. |
 | `port-forward` | first line `{"event":"listening","microvmId","local":"127.0.0.1:PORT","port","remote"}`. `port` is the one chosen when you asked for 0. Nothing follows, unless `--reconnect` is given: then `{"event":"reconnecting","microvmId","state","attempt","message"}` after a failed connection, `{"event":"reconnected","microvmId","after"}` after the next one that works, and `{"event":"stopped","microvmId","reason":"signal"\|"gone"}` last. `gone` means the VM is terminated; the exit status is then 6. |

@@ -12,6 +12,7 @@
 - **Never rely on a prompt.** `lbx image delete` asks unless you pass `--yes`.
 - **`lbx port-forward` runs until killed.** Start it in the background with local port 0 (`lbx port-forward ID 0:8080`) and read `port` from its first line, `{"event":"listening",...}`. Add `--reconnect` to have it exit with status 6 when the VM is terminated, and to get `reconnecting` events while a connection fails.
 - **`lbx sync LOCAL ID:/dir` pushes only what changed**, one manifest request and one upload per round. Use it instead of `lbx cp` when you edit and re-run. `--watch` runs until killed: start it in the background and read its `synced` events. `--delete` removes extra files in the VM's directory only; try `--dry-run` first.
+- **`lbx run --home` prints two lines with `--json`**: `{"event":"started",...}` before the home is set up, then the usual line with a `home` object. Read the last line. If the setup fails the VM keeps running: terminate it. `lbx suspend --flush` and `lbx terminate --flush` write the home first and stop when that fails.
 - **Credentials come from the usual AWS configuration** (`AWS_PROFILE`, `AWS_REGION`, `--profile`, `--region`). Exit status 3 means they are missing or expired: stop and tell the user, do not guess.
 
 ### A typical session

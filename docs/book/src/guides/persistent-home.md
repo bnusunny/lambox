@@ -9,7 +9,7 @@ lbx suspend "$id" --flush      # write a generation now, then suspend
 lbx terminate "$id" --flush    # the same before terminating
 ```
 
-`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running. `lbx` prints its id on stdout before the setup starts (in `--json` mode as a `started` event), so a script can find it. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
+`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running. `lbx` prints its id on stdout before the setup starts, so a script can find it. With `--json` that is a `{"event":"started","microvmId":...}` line; the `ready` line, with the `home` object, follows when the setup is done. A script that reads one line must read the last. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
 
 ## The image
 
@@ -19,6 +19,8 @@ Without an image, `lbx run --home` starts the image named `lambox-home`, built f
 lbx image ensure image/home --name lambox-home --privileged \
   --build-role "$LAMBOX_BUILD_ROLE" --bucket "$LAMBOX_IMAGE_BUCKET"
 ```
+
+If the image does not exist, `lbx run` fails with `E_NOT_FOUND` and prints the `lbx image ensure` command above. The image takes `lambox-init` from `lambox-base`, so rebuild it after a new `lambox-base` is published: an image built from an older one has a daemon without the `/v1/home` routes, and the setup fails.
 
 Name another image to use your own, which must have the same tools: `lbx run my-image --home ...`. A template's own images (plugin mode) are used as they always were. The daemon reports the `home` feature whatever the image has, so a missing tool shows up as a failed setup, not in `lbx health`.
 

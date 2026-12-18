@@ -332,6 +332,8 @@ A forward already survives a suspend and resume (above) and does not end when th
 
 ## Suspend and resume
 
+To keep a directory across suspend, termination and relaunch, use a [persistent home](persistent-home.md).
+
 The platform suspends an idle VM and keeps its memory, then resumes it on the next request. Running commands survive a suspend. A tunnel does not: connections through `lbx port-forward` are reset and an SSH session ends. The forward itself keeps listening, as described above; reconnect the SSH session after the resume.
 
 ### Keep a VM from suspending
@@ -404,7 +406,7 @@ lbx suspend "$id" --flush      # write a generation now, then suspend
 lbx terminate "$id" --flush    # the same before terminating
 ```
 
-`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running. `lbx` prints its id on stdout before the setup starts (in `--json` mode as a `started` event), so a script can find it. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
+`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running. `lbx` prints its id on stdout before the setup starts, so a script can find it. With `--json` that is a `{"event":"started","microvmId":...}` line; the `ready` line, with the `home` object, follows when the setup is done. A script that reads one line must read the last. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
 
 ## The image
 
@@ -414,6 +416,8 @@ Without an image, `lbx run --home` starts the image named `lambox-home`, built f
 lbx image ensure image/home --name lambox-home --privileged \
   --build-role "$LAMBOX_BUILD_ROLE" --bucket "$LAMBOX_IMAGE_BUCKET"
 ```
+
+If the image does not exist, `lbx run` fails with `E_NOT_FOUND` and prints the `lbx image ensure` command above. The image takes `lambox-init` from `lambox-base`, so rebuild it after a new `lambox-base` is published: an image built from an older one has a daemon without the `/v1/home` routes, and the setup fails.
 
 Name another image to use your own, which must have the same tools: `lbx run my-image --home ...`. A template's own images (plugin mode) are used as they always were. The daemon reports the `home` feature whatever the image has, so a missing tool shows up as a failed setup, not in `lbx health`.
 
@@ -806,6 +810,7 @@ cargo run -p lambox --example quickstart -- my-image
 - `Daemon::exec_follow` yields `Stdout`, `Stderr`, `Gap` (bytes the daemon's buffer dropped) and `Exit` events, and reconnects from the last byte it received.
 - `Daemon::exec_run` starts an exec and returns its follower. On a daemon that lists `exec-start-stream` in its health, the start and the output share one WebSocket, so a command costs one request against the VM endpoint's request rate instead of three. On older daemons it falls back to `exec_start` plus `exec_follow`. Call `ExecFollower::ack` after the exit to release the exec.
 - `Daemon::fs_manifest(dir, hashes)` lists what is under a directory (path, type, size, mode, mtime, and a SHA-256 per file when asked) and `Daemon::fs_remove(dir, names)` removes names beneath it, confined to it. A daemon serves them when its health lists `fs-manifest` (`FEATURE_FS_MANIFEST`). `lbx sync` is built on them and on `tar_upload`.
+- `Daemon::home_put(&spec)`, `home_get()` and `home_flush()` set up, read and flush a persistent home, the same as `lbx run --home`. A daemon serves them when its health lists `home`. See the [persistent home guide](../guides/persistent-home.md).
 - `Daemon::keepalive(interval)` keeps the VM from an idle suspend while the handle (or a clone) lives, by asking for its health every `interval`. It is off by default; see [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
 - `Daemon::forward(remote_port, local_port)` listens on `127.0.0.1` and opens a tunnel for each local connection, so it keeps working across a suspend and resume. Connections in flight at the suspend are reset. `PortForward::errors()` lists the failures.
 - The API docs: `cargo doc -p lambox --open`.
@@ -875,6 +880,8 @@ Downloads and an exec's events are async iterators (`async for`).
 
 `fs_manifest(dir, hashes=False)` lists what is under a directory and `fs_remove(dir, names)` removes names beneath it, confined to it (both on `AsyncDaemon` too). A daemon serves them when its health lists `fs-manifest` (`FEATURE_FS_MANIFEST`).
 
+`home_put(fs, home_id, path, ...)`, `home_get()` and `home_flush()` (both APIs) set up, read and flush a persistent home, the same as `lbx run --home`. See the [persistent home guide](../guides/persistent-home.md). A daemon serves them when its health lists `home`.
+
 ## Keepalive and forwards
 
 `vms.daemon(id, keepalive=30)` (the same on `AsyncMicrovms.daemon`) asks for the daemon's health every 30 seconds while the handle lives, so the platform does not suspend the VM for being idle; `d.close()` stops it. Use half the idle timeout or less. See [Keep a VM from suspending](../guides/microvms.md#keep-a-vm-from-suspending).
@@ -929,6 +936,8 @@ try {
 ## Commands
 
 `run` starts a command and streams its output over one WebSocket when the daemon lists `exec-start-stream` in its health, so each command costs one request against the VM endpoint's request rate. With older daemons it uses three requests (start, stream, ack). `execRun(request)` does the same and returns the follower; call its `ack()` after the exit.
+
+`homePut(spec)`, `homeGet()` and `homeFlush()` set up, read and flush a persistent home, the same as `lbx run --home`. See the [persistent home guide](../guides/persistent-home.md). A daemon serves them when its health lists `home`.
 
 ## Images and versions
 
@@ -1870,11 +1879,11 @@ Retrying `retryable` errors is safe for reads. For `lbx run`, a failure after th
 
 | Command | stdout with `--json` |
 |---|---|
-| `run` | `{"event":"ready"\|"started","microvmId","endpoint","image","logicalId"}` |
-| `list`, `get` | one object per VM: `microvmId`, `state`, `endpoint`, `imageArn`, `imageVersion`, `startedAt`, `stateReason`, `executionRoleArn` |
+| `run` | `{"event":"ready"\|"started","microvmId","endpoint","image","logicalId"}`. With `--home` there are two lines: first `{"event":"started","microvmId"}`, printed before the home is set up, then the line above with a `home` object (the daemon's home info). |
+| `list`, `get` | one object per VM: `microvmId`, `state`, `endpoint`, `imageArn`, `imageVersion`, `startedAt`, `stateReason`, `executionRoleArn`. `get` adds `home` when the running VM has a persistent home. |
 | `health` | the daemon's health object |
-| `suspend`, `resume` | `{"event":"suspend"\|"resume","microvmId","waited","state"}`. `state` is the state `--wait` ended in, and `null` without `--wait`. |
-| `terminate` | `{"event":"terminate","microvmId","waited":false,"state":null}` |
+| `suspend`, `resume` | `{"event":"suspend"\|"resume","microvmId","waited","state"}`. `state` is the state `--wait` ended in, and `null` without `--wait`. With `suspend --flush`, a `flush` object (the generation written) is added. |
+| `terminate` | `{"event":"terminate","microvmId","waited":false,"state":null}`, plus a `flush` object with `--flush` |
 | `exec` | events, see below |
 | `cp` | `{"event":"copied","direction":"upload"\|"download","source","target","bytes","seconds","members"}`. `members` is the number of archive members for a directory upload, else `null`. `target` is the path the data landed at. |
 | `port-forward` | first line `{"event":"listening","microvmId","local":"127.0.0.1:PORT","port","remote"}`. `port` is the one chosen when you asked for 0. Nothing follows, unless `--reconnect` is given: then `{"event":"reconnecting","microvmId","state","attempt","message"}` after a failed connection, `{"event":"reconnected","microvmId","after"}` after the next one that works, and `{"event":"stopped","microvmId","reason":"signal"\|"gone"}` last. `gone` means the VM is terminated; the exit status is then 6. |
