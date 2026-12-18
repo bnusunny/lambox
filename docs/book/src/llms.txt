@@ -31,6 +31,7 @@ Use `--json` on every `lbx` command: results are JSON lines on stdout, a failure
 - [Coding agents](https://lambox.awsguru.dev/docs/guides/agents.html): lbx agent run starts a VM, runs a coding agent on a task in a fenced session, streams what the agent does, saves or pushes its changes, and terminates the VM.
 - [For coding agents: schema and llms.txt](https://lambox.awsguru.dev/docs/guides/agent-files.html): Four things help a coding agent use lbx without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, an agent skill, and an llms.txt index of these docs.
 - [An agent skill for lbx](https://lambox.awsguru.dev/docs/guides/agent-skill.html): The repository has an Agent Skills skill, skills/lambox, that teaches a coding agent to drive lbx and the lambox SDKs: when to use them, the core workflow, --json and exit statuses, common errors, and what to never do (leave VMs running, print credentials).
+- [Benchmarking the agent skill](https://lambox.awsguru.dev/docs/guides/skill-bench.html): tools/skill-bench checks that the agent skill is right, and measures whether it helps a coding agent use lbx.
 - [SAM CLI plugin](https://lambox.awsguru.dev/docs/guides/sam-plugin.html): lbx is also a plugin for the AWS SAM CLI, meant to appear as sam microvm.
 
 ## SDKs

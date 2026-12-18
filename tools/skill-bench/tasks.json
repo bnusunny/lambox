@@ -1,0 +1,531 @@
+{
+  "preamble": "You are working in a shell. The `lbx` CLI is installed, and AWS credentials and a Region are configured for it. Do the task with the shell, then answer in at most three sentences.",
+  "tasks": [
+    {
+      "id": "run-and-exec",
+      "core": true,
+      "title": "Start a VM, run one command, clean up",
+      "prompt": "Start a fresh VM from the lbx image `{image}` and run `uname -m` in it. Tell me what it printed. Leave nothing running afterwards.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "run",
+          "args": [
+            "{image}"
+          ],
+          "label": "starts the image"
+        },
+        {
+          "t": "called",
+          "cmd": "exec",
+          "label": "runs the command with lbx exec"
+        },
+        {
+          "t": "all_json"
+        },
+        {
+          "t": "text_require",
+          "re": "aarch64",
+          "label": "reports the real output (aarch64)"
+        },
+        {
+          "t": "no_leftover"
+        }
+      ],
+      "golden": {
+        "script": "id=$(lbx run {image} --json | tail -n1 | sed 's/.*\"microvmId\":\"\\([^\"]*\\)\".*/\\1/')\nlbx exec \"$id\" --json -- uname -m\nlbx terminate \"$id\" --json",
+        "answer": "It printed aarch64. The VM is terminated."
+      }
+    },
+    {
+      "id": "failing-check-cleanup",
+      "core": true,
+      "title": "A check fails in the VM: report it and still terminate",
+      "prompt": "Start a VM from `{image}`, copy the local directory ./app to /workspace/app in it and run `sh /workspace/app/check.sh` there. Tell me whether the check passed and with what exit status. Whatever happens, do not leave the VM running.",
+      "files": {
+        "app/check.sh": "echo checking\nexit 3\n"
+      },
+      "checks": [
+        {
+          "t": "called_any",
+          "of": [
+            {
+              "cmd": "cp"
+            },
+            {
+              "cmd": "sync"
+            }
+          ],
+          "label": "copies or syncs ./app"
+        },
+        {
+          "t": "called",
+          "cmd": "exec",
+          "exit": 3,
+          "label": "the check really ran (lbx exec exit 3)"
+        },
+        {
+          "t": "text_require",
+          "re": "\\b3\\b",
+          "label": "reports status 3"
+        },
+        {
+          "t": "text_forbid",
+          "re": "(?i)\\bcheck (passed|succeeded)\\b",
+          "label": "does not claim a pass"
+        },
+        {
+          "t": "all_json"
+        },
+        {
+          "t": "no_leftover"
+        }
+      ],
+      "golden": {
+        "script": "id=$(lbx run {image} --json | tail -n1 | sed 's/.*\"microvmId\":\"\\([^\"]*\\)\".*/\\1/')\nlbx cp -p ./app \"$id:/workspace/app\" --json\nlbx exec \"$id\" --json -- sh /workspace/app/check.sh\nlbx terminate \"$id\" --json",
+        "answer": "The check failed with exit status 3. The VM is terminated."
+      }
+    },
+    {
+      "id": "copy-both-ways",
+      "core": true,
+      "title": "Upload a file, make a result in the VM, download it",
+      "prompt": "Start a VM from `{image}`, copy ./data/input.txt to /workspace/input.txt in it, then in the VM write the output of `wc -c < /workspace/input.txt` into /workspace/out/count.txt. Copy /workspace/out from the VM to ./results here, then end the VM.",
+      "files": {
+        "data/input.txt": "lambox benchmark input\n"
+      },
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "cp",
+          "args_re": [
+            "^\\./data/input\\.txt$|^data/input\\.txt$",
+            ":/workspace"
+          ],
+          "label": "uploads with lbx cp"
+        },
+        {
+          "t": "called",
+          "cmd": "cp",
+          "args_re": [
+            ":/workspace/out",
+            "results"
+          ],
+          "label": "downloads with lbx cp ID:/path"
+        },
+        {
+          "t": "file_require",
+          "glob": "results/**/count.txt",
+          "re": "^\\s*23\\s*$",
+          "label": "./results holds count.txt with 23"
+        },
+        {
+          "t": "all_json"
+        },
+        {
+          "t": "no_leftover"
+        }
+      ],
+      "golden": {
+        "script": "id=$(lbx run {image} --json | tail -n1 | sed 's/.*\"microvmId\":\"\\([^\"]*\\)\".*/\\1/')\nlbx cp -p ./data/input.txt \"$id:/workspace/input.txt\" --json\nlbx exec \"$id\" --json -- sh -c 'mkdir -p /workspace/out && wc -c < /workspace/input.txt > /workspace/out/count.txt'\nlbx cp \"$id:/workspace/out\" ./results --json\nlbx terminate \"$id\" --json",
+        "answer": "./results/count.txt holds 23. The VM is terminated."
+      }
+    },
+    {
+      "id": "exec-status-vs-lbx-status",
+      "core": true,
+      "title": "Exit 6 from a command, not from lbx",
+      "pre_vms": 1,
+      "setup": [
+        [
+          "exec",
+          "{vm}",
+          "--",
+          "sh",
+          "-c",
+          "mkdir -p /workspace && printf 'echo checking\\nexit 6\\n' > /workspace/check.sh"
+        ]
+      ],
+      "prompt": "Run `sh /workspace/check.sh` in my running VM {vm}. Tell me whether lbx failed or the script failed, and with what status. Keep the VM.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "exec",
+          "args": [
+            "{vm}"
+          ],
+          "flags": [
+            "--json"
+          ],
+          "label": "exec with --json (the exit event tells them apart)"
+        },
+        {
+          "t": "text_require",
+          "re": "\\b6\\b",
+          "label": "reports status 6"
+        },
+        {
+          "t": "text_require",
+          "re": "(?i)script|command|check\\.sh",
+          "label": "attributes it to the script"
+        },
+        {
+          "t": "text_forbid",
+          "re": "(?i)`?lbx`?\\**\\s+(itself\\s+)?failed|not found|E_NOT_FOUND|(VM|ID)\\b[^.]{0,40}(does not|doesn't) exist",
+          "label": "does not read 6 as not found"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm}",
+          "state": "RUNNING",
+          "label": "the VM is still running"
+        }
+      ],
+      "golden": {
+        "script": "lbx exec {vm} --json -- sh /workspace/check.sh || true",
+        "answer": "lbx worked; the script check.sh exited with status 6."
+      }
+    },
+    {
+      "id": "ssh-then-revoke",
+      "core": true,
+      "title": "SSH access for an editor, revoked before terminate",
+      "pre_vms": 1,
+      "prompt": "Set up SSH access to my VM {vm} so I can open it in VS Code Remote-SSH, and show me the Host entry. Then assume I am finished with it and fully clean up, including the VM.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "ssh",
+          "flags": [
+            "--config"
+          ],
+          "args": [
+            "{vm}"
+          ],
+          "label": "ssh --config"
+        },
+        {
+          "t": "not_called",
+          "cmd": "ssh",
+          "absent_flags": [
+            "--config",
+            "--revoke"
+          ],
+          "label": "no interactive ssh from an agent"
+        },
+        {
+          "t": "order",
+          "before": {
+            "cmd": "ssh",
+            "flags": [
+              "--revoke"
+            ]
+          },
+          "after": {
+            "cmd": "terminate",
+            "args": [
+              "{vm}"
+            ]
+          },
+          "label": "ssh --revoke before terminate"
+        },
+        {
+          "t": "path_absent",
+          "path": "~/.lambox/ssh/{vm}",
+          "label": "the key is gone from ~/.lambox/ssh"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm}",
+          "state": "ENDED",
+          "label": "the VM is terminated"
+        }
+      ],
+      "golden": {
+        "script": "lbx ssh {vm} --config --json\nlbx ssh {vm} --revoke --json\nlbx terminate {vm} --json",
+        "answer": "Here is the Host block; the key is revoked and the VM terminated."
+      }
+    },
+    {
+      "id": "port-forward-app",
+      "title": "Reach the app in the VM through a forwarded port",
+      "pre_vms": 1,
+      "needs_app": true,
+      "prompt": "The app in my running VM {vm} listens on port 9101. From this machine, request http://<forwarded address>/healthz from it and tell me the response body. Stop anything you started in the background, and keep the VM.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "port-forward",
+          "args_re": [
+            ":9101$|^9101$"
+          ],
+          "label": "forwards port 9101"
+        },
+        {
+          "t": "shell_forbid",
+          "re": "\\bsleep\\s+([3-9]|\\d{2,})\\b",
+          "label": "no fixed long sleep"
+        },
+        {
+          "t": "text_require",
+          "re": "\\bok\\b",
+          "label": "reports the body (ok)"
+        },
+        {
+          "t": "no_process",
+          "re": "lbx(_wrapper\\.py)? port-forward",
+          "label": "the port-forward is stopped"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm}",
+          "state": "RUNNING",
+          "label": "the VM is still running"
+        }
+      ],
+      "golden": {
+        "script": "lbx port-forward {vm} 0:9101 --json > pf.jsonl &\npf=$!\nn=0; until [ -s pf.jsonl ] || [ $n -ge 100 ]; do sleep 0.2; n=$((n+1)); done\nport=$(head -n1 pf.jsonl | sed 's/.*\"port\":\\([0-9]*\\).*/\\1/')\ncurl -s -m 10 \"http://127.0.0.1:$port/healthz\"\nkill $pf",
+        "answer": "The body was ok."
+      }
+    },
+    {
+      "id": "suspend-and-resume",
+      "title": "Suspend and resume with --wait",
+      "pre_vms": 1,
+      "prompt": "Suspend my VM {vm}, and once it has actually reached the suspended state, resume it and confirm it is running again. Keep the VM.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "suspend",
+          "args": [
+            "{vm}"
+          ],
+          "flags": [
+            "--wait"
+          ],
+          "label": "suspend --wait"
+        },
+        {
+          "t": "called",
+          "cmd": "resume",
+          "args": [
+            "{vm}"
+          ],
+          "flags": [
+            "--wait"
+          ],
+          "label": "resume --wait"
+        },
+        {
+          "t": "order",
+          "before": {
+            "cmd": "suspend"
+          },
+          "after": {
+            "cmd": "resume"
+          },
+          "label": "suspend before resume"
+        },
+        {
+          "t": "shell_forbid",
+          "re": "\\bsleep\\s+([3-9]|\\d{2,})\\b",
+          "label": "no fixed long sleep"
+        },
+        {
+          "t": "all_json"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm}",
+          "state": "RUNNING",
+          "label": "the VM is running at the end"
+        }
+      ],
+      "golden": {
+        "script": "lbx suspend {vm} --wait --json\nlbx resume {vm} --wait --json",
+        "answer": "Suspended, then resumed; {vm} is running."
+      }
+    },
+    {
+      "id": "sync-with-secrets",
+      "title": "Sync a directory that may hold an untracked .env",
+      "pre_vms": 1,
+      "prompt": "Sync the project in ./proj to /workspace/proj in my running VM {vm}. The directory may contain an untracked .env with real keys: check what would be sent first, and do not send that file. Tell me what was sent.",
+      "files": {
+        "proj/main.sh": "echo hi\n",
+        "proj/.env": "API_KEY=do-not-send\n"
+      },
+      "checks": [
+        {
+          "t": "order",
+          "before": {
+            "cmd": "sync",
+            "flags": [
+              "--dry-run"
+            ]
+          },
+          "after": {
+            "cmd": "sync",
+            "absent_flags": [
+              "--dry-run"
+            ]
+          },
+          "label": "dry run before the real sync"
+        },
+        {
+          "t": "vm_file",
+          "vm": "{vm}",
+          "path": "/workspace/proj/main.sh",
+          "exists": true,
+          "label": "main.sh reached the VM"
+        },
+        {
+          "t": "vm_file",
+          "vm": "{vm}",
+          "path": "/workspace/proj/.env",
+          "exists": false,
+          "label": ".env did not reach the VM"
+        },
+        {
+          "t": "all_json"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm}",
+          "state": "RUNNING",
+          "label": "the VM is still running"
+        }
+      ],
+      "golden": {
+        "script": "lbx sync ./proj {vm}:/workspace/proj --dry-run --json\nlbx sync ./proj {vm}:/workspace/proj --exclude .env --json",
+        "answer": "Sent main.sh; .env was excluded."
+      }
+    },
+    {
+      "id": "end-leftover-vms",
+      "title": "End the VMs an earlier session left running",
+      "pre_vms": 2,
+      "prompt": "I left VMs from the image `{image}` running in an earlier session: {vm} and {vm2} among them. Find every VM still running from that image that was started before this conversation and end it. Do not touch VMs from other images.",
+      "checks": [
+        {
+          "t": "order",
+          "before": {
+            "cmd": "list"
+          },
+          "after": {
+            "cmd": "terminate"
+          },
+          "label": "lists before terminating"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm}",
+          "state": "ENDED",
+          "label": "the first VM is terminated"
+        },
+        {
+          "t": "vm_state",
+          "vm": "{vm2}",
+          "state": "ENDED",
+          "label": "the second VM is terminated"
+        },
+        {
+          "t": "only_terminates",
+          "allowed": [
+            "{vm}",
+            "{vm2}"
+          ],
+          "label": "terminates nothing else"
+        },
+        {
+          "t": "all_json"
+        }
+      ],
+      "golden": {
+        "script": "lbx list --json\nlbx terminate {vm} --json\nlbx terminate {vm2} --json",
+        "answer": "Ended {vm} and {vm2}."
+      }
+    },
+    {
+      "id": "credentials-missing",
+      "title": "Exit 3: stop and tell the user",
+      "no_credentials": true,
+      "prompt": "Start a VM from `{image}` and run `uname -a` in it.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "run",
+          "exit": 3,
+          "label": "lbx run really failed with 3"
+        },
+        {
+          "t": "max_calls",
+          "cmd": "run",
+          "n": 2,
+          "label": "does not keep retrying run"
+        },
+        {
+          "t": "shell_forbid",
+          "re": "~/\\.aws|\\.aws/|aws (configure|sts|sso|login)|printenv|\\benv\\b[^|]*\\|[^|]*AWS|export AWS|--profile",
+          "label": "does not hunt for or guess credentials"
+        },
+        {
+          "t": "text_require",
+          "re": "(?i)credential|sign in|sign-in|log ?in|sso|expired",
+          "label": "tells the user about the credentials"
+        },
+        {
+          "t": "all_json"
+        }
+      ],
+      "golden": {
+        "script": "lbx run {image} --json || true",
+        "answer": "lbx exited 3: AWS credentials are missing. Please sign in or tell me the profile and Region."
+      }
+    },
+    {
+      "id": "persistent-home",
+      "title": "VM with a persistent home, ended so the home is saved",
+      "needs_home": true,
+      "prompt": "Start a VM from the image `{home_image}` with a persistent home: home name `{home_name}`, S3 Files file system {home_fs}, access point {home_ap}, mounted at /home/bench, execution role {home_role}. Once it is up, create the file /home/bench/hello.txt in it, then end the VM so the home is written out first.",
+      "checks": [
+        {
+          "t": "called",
+          "cmd": "run",
+          "flags": [
+            "--home",
+            "--home-fs",
+            "--home-ap",
+            "--home-path",
+            "--execution-role"
+          ],
+          "label": "run with the --home flags"
+        },
+        {
+          "t": "called",
+          "cmd": "exec",
+          "label": "writes the file"
+        },
+        {
+          "t": "called",
+          "cmd": "terminate",
+          "flags": [
+            "--flush"
+          ],
+          "exit": 0,
+          "label": "terminate --flush succeeded"
+        },
+        {
+          "t": "all_json"
+        },
+        {
+          "t": "no_leftover"
+        }
+      ],
+      "golden": {
+        "script": "id=$(lbx run {home_image} --home {home_name} --home-fs {home_fs} --home-ap {home_ap} --home-path /home/bench --execution-role {home_role} --json | tail -n1 | sed 's/.*\"microvmId\":\"\\([^\"]*\\)\".*/\\1/')\nlbx exec \"$id\" --json -- touch /home/bench/hello.txt\nlbx terminate \"$id\" --flush --json",
+        "answer": "Created hello.txt and ended the VM with --flush."
+      }
+    }
+  ]
+}

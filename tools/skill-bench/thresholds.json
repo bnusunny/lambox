@@ -1,0 +1,6 @@
+{
+  "min_with_skill_pass_rate": 0.6,
+  "min_lift": 0.2,
+  "max_agent_errors": 1,
+  "max_drop_vs_previous": 0.25
+}

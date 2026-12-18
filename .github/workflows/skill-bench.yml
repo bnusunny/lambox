@@ -1,0 +1,46 @@
+name: skill-bench
+
+# Layer A of the lambox agent skill benchmark (docs/book/src/guides/skill-bench.md): the
+# skill's commands, flags, exit codes, events and links against this commit's lbx, and the
+# benchmark's own tests. Offline and free, on every pull request and daily. Layer B, the agent
+# on real MicroVMs, is the skill-bench job of e2e.yml.
+on:
+  pull_request:
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skill-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install
+      - run: cargo build --locked -p lbx
+      # The agentskills.io reference validator; the package installs its CLI as `agentskills`.
+      - run: pip install skills-ref==0.1.1
+      - run: python3 tools/skill-bench/check_static.py --json static.json | tee static.txt
+      - run: python3 -m unittest discover -s tools/skill-bench -v
+      - if: always()
+        run: |
+          { echo '## Skill benchmark, layer A (static)'; echo; echo '```'; cat static.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: skill-bench-static
+          path: static.json
+          if-no-files-found: ignore
