@@ -126,7 +126,7 @@ struct RunArgs {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Start a MicroVM from an image and wait until its daemon is ready. Prints the id.
-    Run(RunArgs),
+    Run(Box<RunArgs>),
     /// List MicroVMs in the region.
     List,
     /// Show one MicroVM, and its persistent home when a running VM has one.
@@ -626,7 +626,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
         Command::Run(args) => {
             let run_matches = matches.subcommand_matches("run");
             let typed = |id: &str| typed_in(run_matches, id);
-            let (run, choice) = resolve_run(args, s.context.as_ref(), typed)?;
+            let (run, choice) = resolve_run(*args, s.context.as_ref(), typed)?;
             for warning in &choice.warnings {
                 eprintln!("lbx: warning: {warning}");
             }
@@ -1046,7 +1046,7 @@ mod tests {
             panic!("not run")
         };
         let run_matches = matches.subcommand_matches("run");
-        resolve_run(args, ctx, |id| typed_in(run_matches, id))
+        resolve_run(*args, ctx, |id| typed_in(run_matches, id))
     }
 
     #[test]

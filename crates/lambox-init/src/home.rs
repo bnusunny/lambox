@@ -1945,15 +1945,19 @@ mod tests {
     fn a_pipeline_accepts_a_tar_that_saw_a_file_change_and_nothing_else() {
         let dir = scratch("tar-changed");
         let out = dir.join("out");
-        let run = |tar: &str| {
-            SysRunner
-                .pipeline(
-                    &[vec![tar.to_string()], vec!["cat".to_string()]],
-                    None,
-                    Some(&out),
-                )
-                .unwrap()
+        // A script just written can be "text file busy" while another test forks.
+        let pipe = |stages: &[Vec<String>]| {
+            for _ in 0..50 {
+                match SysRunner.pipeline(stages, None, Some(&out)) {
+                    Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    other => return other.unwrap(),
+                }
+            }
+            panic!("still busy");
         };
+        let run = |tar: &str| pipe(&[vec![tar.to_string()], vec!["cat".to_string()]]);
         let msg = "echo 'tar: a/log: file changed as we read it' >&2";
         let changed = tool(&dir.join("a"), "tar", &format!("echo data; {msg}; exit 1"));
         let r = run(&changed);
@@ -1974,13 +1978,7 @@ mod tests {
         let not_tar = tool(&dir.join("e"), "other", &format!("{msg}; exit 1"));
         assert!(!run(&not_tar).ok);
         // A later stage failing is not forgiven.
-        let r = SysRunner
-            .pipeline(
-                &[vec![changed], vec!["false".to_string()]],
-                None,
-                Some(&out),
-            )
-            .unwrap();
+        let r = pipe(&[vec![changed], vec!["false".to_string()]]);
         assert!(!r.ok);
     }
 
