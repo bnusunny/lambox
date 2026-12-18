@@ -12,9 +12,7 @@ FROM ghcr.io/bnusunny/lambox-base:0
 # amazon-efs-utils (4.0.0 or later) provides mount.s3files; util-linux has setpriv, which drops
 # CAP_DAC_READ_SEARCH for overlay mounts; tar and zstd write and read generations; the rest is
 # what an overlay mount over NFS needs. strace, attr, lsof and psmisc are for looking inside a VM.
-RUN dnf install -y amazon-efs-utils nfs-utils stunnel openssl util-linux tar zstd gzip \
+RUN dnf install -y 'amazon-efs-utils >= 4.0.0' nfs-utils stunnel openssl util-linux tar zstd gzip \
         strace attr lsof psmisc \
- && rpm -q amazon-efs-utils \
- && rpm -ql amazon-efs-utils | grep -q mount.s3files \
- && command -v setpriv && command -v tar && command -v zstd \
+ && command -v mount.s3files && command -v setpriv && command -v tar && command -v zstd \
  && dnf clean all

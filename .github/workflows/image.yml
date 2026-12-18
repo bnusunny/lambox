@@ -29,6 +29,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its earlier run. A tag or manual run never cancels
+# another (each run id is its own group), so a release push is not cut short.
+concurrency:
+  group: image-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   IMAGE: ghcr.io/${{ github.repository_owner }}/lambox-base
@@ -177,6 +183,14 @@ jobs:
           if [ -n "$TAG" ]; then
             echo "contexts=ghcr.io/bnusunny/lambox-base:0=docker-image://$IMAGE:$VERSION" >> "$GITHUB_OUTPUT"
           fi
+      # Before the test builds: they pull lambox-base from ghcr, which needs the login if the
+      # package is private. Skipped without a tag.
+      - if: env.TAG != ''
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - id: meta
@@ -206,12 +220,6 @@ jobs:
               case "$out" in "lambox-init $VERSION "*) ;; *) echo "::error::$arch image reports '$out'"; exit 1 ;; esac
             fi
           done
-      - if: env.TAG != ''
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       # Same push settings as lambox-base: Lambda MicroVMs pulls gzip layers only (no zstd).
       - id: build
         uses: docker/build-push-action@v7

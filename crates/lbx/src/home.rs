@@ -26,18 +26,15 @@ impl From<ModeArg> for HomeMode {
 /// (`docs/book/src/guides/persistent-home.md`).
 pub const DEFAULT_IMAGE: &str = "lambox-home";
 
-/// `lbx run --home NAME`: mount an S3 Files file system and make a directory persistent.
-///
-/// The newest verified generation of the home is restored before anything else. A home is
-/// either a plain local directory flushed as one archive (`tar`) or an overlay whose base
-/// lives on the mount and whose changes are flushed (`overlay`). `auto` picks an overlay
-/// from --home-auto-threshold bytes. A home that already has generations keeps its layout.
-/// The image needs amazon-efs-utils 4.0.0 or later and `additionalOsCapabilities: ["ALL"]`.
-/// Each of the other options is unset unless typed, so the daemon's defaults apply.
+// The options of `lbx run --home`. clap ignores a doc comment on a flattened struct, so
+// what `--help` shows lives on the fields. Each option is unset unless typed, so the
+// daemon's defaults apply.
 #[derive(Debug, Clone, Args)]
 pub struct HomeArgs {
     /// Make a directory persistent in S3 Files after the VM is ready. NAME is the home's
     /// name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait.
+    /// The newest verified generation is restored first. The image needs amazon-efs-utils
+    /// 4.0.0 or later and `--privileged`; without an image, `lambox-home` starts.
     #[arg(
         long = "home",
         value_name = "NAME",
@@ -67,7 +64,7 @@ pub struct HomeArgs {
     /// Default: /var/lib/lambox-home.
     #[arg(long, value_name = "PATH", requires = "home")]
     home_state_dir: Option<String>,
-    /// A `tar --exclude` pattern for a tar home's flush. Repeatable.
+    /// A `tar --exclude` pattern for each flush, in either layout. Repeatable.
     #[arg(long, value_name = "PATTERN", requires = "home")]
     home_exclude: Vec<String>,
     /// Seconds between automatic flushes, skipped when nothing changed. 0 turns them off.

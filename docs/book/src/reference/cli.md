@@ -76,7 +76,7 @@ Options:
       --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LAMBOX_EXECUTION_ROLE=]
       --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
       --image-version <VERSION>        The image version to start. Default: the image's latest active version
-      --home <NAME>                    Make a directory persistent in S3 Files after the VM is ready. NAME is the home's name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait
+      --home <NAME>                    Make a directory persistent in S3 Files after the VM is ready. NAME is the home's name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait. The newest verified generation is restored first. The image needs amazon-efs-utils 4.0.0 or later and `--privileged`; without an image, `lambox-home` starts
       --home-fs <FS>                   The S3 Files file system id, `fs-...`
       --home-ap <AP>                   The access point id, `fsap-...`. Its POSIX user owns the files on the mount
       --home-path <PATH>               The absolute directory in the VM to make persistent
@@ -84,7 +84,7 @@ Options:
       --home-auto-threshold <BYTES>    With --home-mode auto, the size in bytes from which a new home is an overlay
       --home-mount-path <PATH>         Where the file system is mounted in the VM. Default: /mnt/lambox-home
       --home-state-dir <PATH>          Local directory for the overlay's upper and work directories and archive staging. Default: /var/lib/lambox-home
-      --home-exclude <PATTERN>         A `tar --exclude` pattern for a tar home's flush. Repeatable
+      --home-exclude <PATTERN>         A `tar --exclude` pattern for each flush, in either layout. Repeatable
       --home-flush-interval <SECONDS>  Seconds between automatic flushes, skipped when nothing changed. 0 turns them off. Default: 300
       --home-keep <N>                  Generations kept on the mount after a flush. Default: 3
   -h, --help                           Print help
