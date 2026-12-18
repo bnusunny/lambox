@@ -25,6 +25,17 @@ fn lbx(home: &Path, cwd: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
+/// Coverage builds drop a `.profraw` file in the working directory, so look for skill folders.
+fn assert_nothing_written(home: &Path) {
+    for entry in std::fs::read_dir(home).unwrap() {
+        let name = entry.unwrap().file_name();
+        assert!(
+            !matches!(name.to_str(), Some(".claude" | ".kiro" | ".agents")),
+            "{name:?} was written"
+        );
+    }
+}
+
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
 }
@@ -162,13 +173,13 @@ fn print_writes_files_to_stdout_and_nothing_to_disk() {
         s.contains("==> lambox/SKILL.md <==") && s.contains("name: lambox"),
         "{s}"
     );
-    assert!(std::fs::read_dir(&home).unwrap().next().is_none());
+    assert_nothing_written(&home);
 
     let out = lbx(&home, &home, &["--json", "skill", "install", "--print"]);
     let v: Value = serde_json::from_str(text(&out.stdout).trim()).unwrap();
     assert_eq!(v["event"], "printed");
     assert_eq!(v["files"].as_array().unwrap().len(), 6);
-    assert!(std::fs::read_dir(&home).unwrap().next().is_none());
+    assert_nothing_written(&home);
 }
 
 #[test]
