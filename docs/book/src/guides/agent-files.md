@@ -44,7 +44,7 @@ The `AGENTS.md` at the root of the lambox repository is for people working on la
 
 ## The agent skill
 
-[`skills/lambox`](https://github.com/bnusunny/lambox/tree/main/skills/lambox) is the same guidance as an Agent Skills directory that Claude Code, Kiro and Codex load on demand. See [An agent skill for lbx](agent-skill.md).
+[`skills/lambox`](https://github.com/bnusunny/lambox/tree/main/skills/lambox) is the same guidance as an Agent Skills directory that Claude Code, Kiro and Codex load on demand. Install it with one line, given in [An agent skill for lbx](agent-skill.md#install).
 
 ## `llms.txt`
 

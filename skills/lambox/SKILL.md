@@ -28,19 +28,19 @@ compatibility: Needs the lbx CLI on PATH and AWS credentials for an account and 
 
 ```sh
 lbx image ensure DIR --name NAME --build-role ARN --bucket BUCKET   # once; reuses an identical ACTIVE version
-id=$(lbx run NAME --json | jq -r .microvmId)                        # with --json, read the last line
+id=$(lbx run NAME --json | tail -n1 | jq -r .microvmId)             # the last line is the result
 lbx cp ./src "$id:/workspace" --json                                # or lbx sync, below
-lbx exec "$id" --json -- sh -c 'cd /workspace && make test'
+lbx exec "$id" --json --inherit-env -- sh -c 'cd /workspace && make test'
 lbx terminate "$id" --json                                          # always, also on failure
 ```
 
 | Task | Command |
 |---|---|
 | Copy either way | `lbx cp ./src ID:/workspace`, `lbx cp ID:/out ./out`. `-p` creates missing parents of a file's destination. |
-| Push only what changed | `lbx sync ./src ID:/workspace`. Honours `.gitignore`. `--watch` runs until killed, so start it in the background. `--delete` removes extra files in that directory only; try `--dry-run` first. |
-| Run a command | `lbx exec ID -- CMD...`. Add `-i` for stdin, `--cwd`, `-e KEY=VALUE`, `--timeout SECONDS`. |
+| Push only what changed | `lbx sync ./src ID:/workspace`. Honours `.gitignore`, but sends every other file, so run it with `--dry-run` first on a directory that may hold secrets (an untracked `.env`). `--watch` runs until killed, so start it in the background. `--delete` removes extra files in that directory only; try `--dry-run` first. |
+| Run a command | `lbx exec ID -- CMD...`. Add `-i` for stdin, `--cwd`, `-e KEY=VALUE`, `--timeout SECONDS`. It starts with an empty environment: add `--inherit-env` to get the image's `PATH` and variables. |
 | Forward a port | `lbx port-forward ID 0:8080` (local port 0 picks a free one; read `port` from the first line). Runs until killed. `--reconnect` rides out suspend and resume and exits 6 when the VM is gone. |
-| Shell or editor | `lbx ssh ID`. `lbx ssh ID --config` prints a `Host` block for `~/.ssh/config`; `--revoke` removes its key. |
+| Shell or editor | An agent has no terminal, so do not run plain `lbx ssh ID`. Run `lbx ssh ID --config`, add the `Host` block it prints to `~/.ssh/config`, then run `ssh` and `scp` yourself. Run `lbx ssh ID --revoke` before you terminate: it removes the key. |
 | Pause and continue | `lbx suspend ID --wait`, `lbx resume ID --wait`. Idle VMs suspend after `--idle-timeout` (900 s) and resume on traffic. |
 | Inspect | `lbx list`, `lbx get ID`, `lbx health ID`. |
 
@@ -83,7 +83,7 @@ More: [references/troubleshooting.md](references/troubleshooting.md).
 
 ## References
 
-- [references/workflows.md](references/workflows.md): images, running tests, many tasks, ports, ssh, home.
+- [references/workflows.md](references/workflows.md): images, running tests, ports, suspend, home, ssh, a coding agent, several agent tasks, clean up.
 - [references/commands.md](references/commands.md): every command with its flags (generated from `lbx schema`).
 - [references/exit-codes.md](references/exit-codes.md): exit statuses, error codes and `--json` output.
 - [references/sdks.md](references/sdks.md): the Rust, Python and Node.js SDKs.

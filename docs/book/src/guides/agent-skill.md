@@ -17,12 +17,15 @@ skills/lambox/
 
 ## Install
 
-Get the directory, then copy it, or link it, into the skills folder of your agent:
+One line, for Claude Code in every project. It downloads the repository archive and unpacks only `skills/lambox`:
 
 ```sh
-git clone --depth 1 --filter=blob:none --sparse https://github.com/bnusunny/lambox.git /tmp/lambox
-git -C /tmp/lambox sparse-checkout set skills/lambox
+mkdir -p ~/.claude/skills && curl -fsSL https://github.com/bnusunny/lambox/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 lambox-main/skills/lambox
 ```
+
+For Kiro, use `~/.kiro/skills` in both places. For Codex, use `~/.agents/skills`. For one repository, use that repository's `.claude/skills`, `.kiro/skills` or `.agents/skills` (run it from the repository root). Run it again to update. The line needs `curl` and `tar` and works in bash and zsh.
+
+The archive URL serves `main`, so the line works once the skill is merged. Before that, replace `refs/heads/main` with `refs/heads/feat/agent-skill` and `lambox-main` with `lambox-feat-agent-skill`.
 
 | Agent | For all your projects | For one repository |
 |---|---|---|
@@ -30,14 +33,15 @@ git -C /tmp/lambox sparse-checkout set skills/lambox
 | Kiro | `~/.kiro/skills/lambox` | `.kiro/skills/lambox` |
 | Codex | `~/.agents/skills/lambox` | `.agents/skills/lambox` |
 
-For example, for Claude Code in every project:
+To follow later `git pull`s, clone the repository somewhere permanent and link the directory instead (Claude Code and Codex follow symlinked skill folders):
 
 ```sh
-mkdir -p ~/.claude/skills
-cp -R /tmp/lambox/skills/lambox ~/.claude/skills/lambox
+git clone --depth 1 --filter=blob:none --sparse https://github.com/bnusunny/lambox.git ~/lambox
+git -C ~/lambox sparse-checkout set skills/lambox
+ln -s ~/lambox/skills/lambox ~/.claude/skills/lambox
 ```
 
-Use `ln -s /tmp/lambox/skills/lambox ~/.claude/skills/lambox` instead to follow later `git pull`s (Claude Code and Codex follow symlinked skill folders). Keep the clone somewhere permanent for that, not in `/tmp`. To share the skill with a team, commit the copy under `.claude/skills/`, `.kiro/skills/` or `.agents/skills/` in your repository.
+To share the skill with a team, commit the copy under `.claude/skills/`, `.kiro/skills/` or `.agents/skills/` in your repository.
 
 Kiro can also import it: in the Kiro panel, Agent Steering & Skills, choose Import a skill from a repository URL and give it `https://github.com/bnusunny/lambox/tree/main/skills/lambox`. Kiro CLI 3.7.1 or later also reads `.agents/skills/`.
 
