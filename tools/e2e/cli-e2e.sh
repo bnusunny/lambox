@@ -14,9 +14,10 @@ real_lbx=${2:-target/release/lbx}
 work=$(mktemp -d)
 # Every lbx call is bounded, so a hang ends that call (exit 124) instead of the whole job. The
 # slowest call is the 30 s exec across a suspend and resume; 300 s is generous for all of them.
+# shellcheck source=tools/e2e/bounded.sh
+. "$(dirname "$0")/bounded.sh"
 lbx=$work/lbx
-printf '#!/bin/sh\nexec timeout -k 5 300 "%s" "$@"\n' "$(cd "$(dirname "$real_lbx")" && pwd)/$(basename "$real_lbx")" >"$lbx"
-chmod +x "$lbx"
+bounded_wrapper "$real_lbx" "$lbx"
 # The AWS CLI gets the same: a connect and a read limit per call, and 60 s overall.
 awsb() { timeout -k 5 60 aws --cli-connect-timeout 10 --cli-read-timeout 30 "$@"; }
 step() { echo "STEP  $*"; }
@@ -193,11 +194,12 @@ check "the VM is suspended" sh -c "'$lbx' get '$id' | grep -q SUSPENDED"
 echo "after the suspend" >"$src/lib/f8.txt"
 check "sync --watch: an edit made while suspended resumes the VM and is sent" await_events 6
 check "sync --watch: it is in the VM after the resume" test "$(vmsh "cat $remote/lib/f8.txt")" = "after the suspend"
-kill -TERM "$watch_pid"
+stop_bounded "$watch_pid" TERM
 wait "$watch_pid"
 status=$?
 watch_pid=""
 check "sync --watch: SIGTERM exits 0" test "$status" = 0
+[ "$status" = 0 ] || echo "sync --watch: exit status $status; stderr: $(tail -n 3 "$work/w.err")"
 check "sync --watch: it prints a summary" sh -c "tail -n 1 '$work/w.out' | jq -e '.event==\"stopped\" and .rounds>=6 and .uploaded>=4 and .removed>=1' && grep -q 'stopped after' '$work/w.err'"
 echo "sync --watch: $(tail -n 1 "$work/w.out")"
 # The suite has one image, built from this commit, so there is no older daemon to test the

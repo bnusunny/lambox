@@ -160,7 +160,8 @@ impl Lbx {
         self
     }
 
-    fn command(&self) -> std::process::Command {
+    /// `lbx` with these arguments and the environment that points it at the stand-ins.
+    pub fn command(&self) -> std::process::Command {
         let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_lbx"));
         c.args(&self.args);
         for k in [

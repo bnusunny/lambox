@@ -652,3 +652,46 @@ async fn a_skipped_symlink_is_reported_once_not_after_every_round() {
         assert_eq!(w.child.wait_code(), 0);
     });
 }
+
+/// The way tools/e2e/cli-e2e.sh runs and stops a watch: a background job of a script, under
+/// its `timeout` wrapper, stopped with `stop_bounded`. On a host whose `timeout` is uutils
+/// (Ubuntu 26.04, the CI runners) signalling the wrapper itself made the job exit 124.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watch_under_the_e2e_wrapper_exits_0_when_stopped() {
+    let s = setup("watch-e2e").await;
+    put(&s.local.join("a.txt"), "alpha");
+    let dir = scratch("watch-e2e-run");
+    let helpers = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/e2e/bounded.sh");
+    let script = r#"
+        . "$HELPERS"
+        bounded_wrapper "$LBX" "$DIR/lbx"
+        "$DIR/lbx" --json sync --watch "$SRC" "$DEST" >"$DIR/w.out" 2>"$DIR/w.err" &
+        pid=$!
+        for _ in $(seq 1 200); do grep -q '"event":"synced"' "$DIR/w.out" && break; sleep 0.1; done
+        stop_bounded "$pid" TERM
+        wait "$pid"
+        echo $? >"$DIR/code"
+    "#;
+    let mut c = lbx(&s.cp, &[]).command();
+    c.env("HELPERS", &helpers)
+        .env("LBX", env!("CARGO_BIN_EXE_lbx"))
+        .env("DIR", &dir)
+        .env("SRC", &s.local)
+        .env("DEST", s.dest());
+    let mut bash = std::process::Command::new("bash");
+    bash.args(["-c", script]);
+    for (k, v) in c.get_envs() {
+        if let Some(v) = v {
+            bash.env(k, v);
+        }
+    }
+    // The VM's daemon in this process reaps children, so the status is read from a file.
+    tokio::task::block_in_place(|| {
+        let _ = bash.status();
+    });
+    let code = std::fs::read_to_string(dir.join("code")).unwrap_or_default();
+    let err = std::fs::read_to_string(dir.join("w.err")).unwrap_or_default();
+    assert_eq!(code.trim(), "0", "{err}");
+    let out = std::fs::read_to_string(dir.join("w.out")).unwrap();
+    assert!(out.contains("\"event\":\"stopped\""), "{out}");
+}
