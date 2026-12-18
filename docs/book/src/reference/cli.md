@@ -748,7 +748,7 @@ Options:
           AWS region. Defaults to the AWS configuration
 
       --dir <PATH>
-          Write to this skills folder instead (the skill lands in PATH/lambox). A path with `..` is refused
+          Write to this skills folder instead (the skill lands in PATH/lambox). The path is used as given: absolute paths and symlinks are followed. Only a path with `..` is refused, to catch typos
 
       --profile <PROFILE>
           AWS profile

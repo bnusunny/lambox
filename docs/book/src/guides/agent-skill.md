@@ -63,7 +63,7 @@ lbx skill install --project             # the current repository's .claude/skill
 lbx skill install --dir ~/my/skills     # any skills folder: ~/my/skills/lambox
 ```
 
-The skill that lands is the one generated for your `lbx` version, so its flags match your binary. An existing copy that differs (an older `lbx`, your own edits) is left alone and the command exits 1 and lists the files that differ. `--force` replaces the whole `lambox` folder. A copy that already matches is reported as unchanged. `--print` writes the files to stdout and nothing to disk. `--json` prints one object with the version, the folder and every file written. A `--dir` path with `..` in it is refused.
+The skill that lands is the one generated for your `lbx` version, so its flags match your binary. An existing copy that differs (your own edits, or the copy of an older `lbx`) is left alone and the command exits 1 and lists the files that differ. `--force` replaces the whole `lambox` folder, and updating after you upgrade `lbx` needs it. A copy that already matches is reported as unchanged. `--print` writes the files to stdout and nothing to disk. `--json` prints one object with the version, the folder and every file written. `--dir` uses the folder you name as given, absolute paths and symlinks included; it refuses only a path with `..` in it, which usually is a typo.
 
 ## Skill or AGENTS.md?
 

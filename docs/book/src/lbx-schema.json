@@ -2531,7 +2531,7 @@
               "choices": [],
               "default": null,
               "env": null,
-              "help": "Write to this skills folder instead (the skill lands in PATH/lambox). A path with `..` is refused",
+              "help": "Write to this skills folder instead (the skill lands in PATH/lambox). The path is used as given: absolute paths and symlinks are followed. Only a path with `..` is refused, to catch typos",
               "kind": "flag",
               "long": "--dir",
               "name": "dir",

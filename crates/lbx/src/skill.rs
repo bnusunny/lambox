@@ -83,8 +83,9 @@ pub struct InstallArgs {
     /// Whose skills folder to write to.
     #[arg(long, value_enum, default_value = "claude-code")]
     agent: Agent,
-    /// Write to this skills folder instead (the skill lands in PATH/lambox). A path with `..`
-    /// is refused.
+    /// Write to this skills folder instead (the skill lands in PATH/lambox). The path is used
+    /// as given: absolute paths and symlinks are followed. Only a path with `..` is refused,
+    /// to catch typos.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["agent", "global", "project"])]
     dir: Option<PathBuf>,
     /// Install under your home directory, for every project. The default.
@@ -154,6 +155,16 @@ fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// An I/O error that names the path it happened at; a bare `Permission denied` does not.
+fn io_at(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
+    move |e| {
+        Error::Io(std::io::Error::new(
+            e.kind(),
+            format!("{}: {e}", path.display()),
+        ))
+    }
+}
+
 /// How an installed copy compares with the embedded one.
 #[derive(Debug, PartialEq, Eq)]
 enum State {
@@ -178,7 +189,7 @@ fn compare(dir: &Path) -> Result<State> {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 diffs.push(format!("missing: {rel}"));
             }
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(io_at(&dir.join(rel))(e)),
         }
     }
     let mut extra = Vec::new();
@@ -203,9 +214,9 @@ fn list_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> Result<()> {
         return Ok(());
     };
     for entry in entries {
-        let entry = entry?;
+        let entry = entry.map_err(io_at(dir))?;
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
+        if entry.file_type().map_err(io_at(&path))?.is_dir() {
             list_files(root, &path, out)?;
         } else if let Ok(rel) = path.strip_prefix(root) {
             let parts: Vec<_> = rel
@@ -233,7 +244,7 @@ fn set_mode(_: &Path, _: u32) -> std::io::Result<()> {
 /// Write the whole skill into a fresh sibling folder, then move it into place, so a reader
 /// sees the old copy or the new one and never half of either. Directories get 0755, files 0644.
 fn write_skill(skills: &Path, dest: &Path, replace: bool) -> Result<()> {
-    std::fs::create_dir_all(skills)?;
+    std::fs::create_dir_all(skills).map_err(io_at(skills))?;
     let stage = skills.join(format!(".{NAME}.new-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&stage);
     let result = stage_and_swap(&stage, dest, replace);
@@ -244,14 +255,14 @@ fn write_skill(skills: &Path, dest: &Path, replace: bool) -> Result<()> {
 }
 
 fn stage_and_swap(stage: &Path, dest: &Path, replace: bool) -> Result<()> {
-    std::fs::create_dir(stage)?;
+    std::fs::create_dir(stage).map_err(io_at(stage))?;
     for (rel, text) in FILES {
         let path = stage.join(rel);
         let parent = path.parent().unwrap_or(stage);
-        std::fs::create_dir_all(parent)?;
-        set_mode(parent, 0o755)?;
-        std::fs::write(&path, text)?;
-        set_mode(&path, 0o644)?;
+        std::fs::create_dir_all(parent).map_err(io_at(parent))?;
+        set_mode(parent, 0o755).map_err(io_at(parent))?;
+        std::fs::write(&path, text).map_err(io_at(&path))?;
+        set_mode(&path, 0o644).map_err(io_at(&path))?;
     }
     if !replace {
         // Fails when something appeared at `dest` since the comparison; a rename onto an
@@ -262,14 +273,14 @@ fn stage_and_swap(stage: &Path, dest: &Path, replace: bool) -> Result<()> {
                 dest.display()
             )));
         }
-        std::fs::rename(stage, dest)?;
+        std::fs::rename(stage, dest).map_err(io_at(dest))?;
         return Ok(());
     }
     let old = dest.with_file_name(format!(".{NAME}.old-{}", std::process::id()));
-    std::fs::rename(dest, &old)?;
+    std::fs::rename(dest, &old).map_err(io_at(dest))?;
     if let Err(e) = std::fs::rename(stage, dest) {
         let _ = std::fs::rename(&old, dest);
-        return Err(e.into());
+        return Err(io_at(dest)(e));
     }
     // A symlink (as `npx skills` leaves) is removed itself; its target is not touched.
     if std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_dir()) {
@@ -297,7 +308,7 @@ fn install(args: &InstallArgs, t: &Target) -> Result<(PathBuf, Outcome)> {
         }
         State::Differs(diffs) if !args.force => {
             return Err(Error::Invalid(format!(
-                "{} differs from the skill in lbx {} ({}); not overwriting it. Pass --force to replace it.",
+                "{} differs from the skill in lbx {} ({}); not overwriting it. Pass --force to replace it. After upgrading lbx, an older copy of the skill differs too, so updating it needs --force.",
                 dest.display(),
                 env!("CARGO_PKG_VERSION"),
                 diffs.join(", ")
@@ -489,6 +500,46 @@ mod tests {
     }
 
     #[test]
+    fn dir_help_does_not_promise_containment() {
+        use clap::CommandFactory;
+        let cmd = Wrap::command();
+        let help = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "dir")
+            .and_then(|a| a.get_long_help().or(a.get_help()))
+            .unwrap()
+            .to_string();
+        assert!(
+            help.contains("as given") && help.contains("symlinks"),
+            "{help}"
+        );
+    }
+
+    #[test]
+    fn io_errors_name_the_path() {
+        let skills = scratch("ioerr");
+        // A folder where SKILL.md should be makes the read fail with something other than NotFound.
+        let dest = skills.join(NAME);
+        std::fs::create_dir_all(dest.join("SKILL.md")).unwrap();
+        let e = compare(&dest).unwrap_err();
+        assert!(matches!(e, Error::Io(_)), "{e}");
+        assert!(
+            e.to_string()
+                .contains(&dest.join("SKILL.md").display().to_string()),
+            "{e}"
+        );
+        // A file where the skills folder should be.
+        let blocked = skills.join("blocked");
+        std::fs::write(&blocked, "x").unwrap();
+        let e = write_skill(&blocked, &blocked.join(NAME), false).unwrap_err();
+        assert!(matches!(e, Error::Io(_)), "{e}");
+        assert!(
+            e.to_string().contains(&blocked.display().to_string()),
+            "{e}"
+        );
+    }
+
+    #[test]
     fn flags_that_contradict_each_other_are_refused() {
         assert!(refused(&["--dir", "d", "--agent", "codex"]));
         assert!(refused(&["--dir", "d", "--project"]));
@@ -544,6 +595,7 @@ mod tests {
             msg.contains("extra: notes.txt") && msg.contains("--force"),
             "{msg}"
         );
+        assert!(msg.contains("After upgrading lbx"), "{msg}");
         assert_eq!(
             std::fs::read_to_string(dest.join("SKILL.md")).unwrap(),
             "mine"
