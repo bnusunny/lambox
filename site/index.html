@@ -173,22 +173,21 @@ when done, even if the tests fail. Branch
 on the exit status, retry only when
 retryable is true, and stop and tell me
 on exit status 3.</code></pre><button class="copy" type="button" hidden aria-label="Copy the prompt">Copy</button></div>
-          <h3>Or add the rules to your repo</h3>
+          <h3>Add the rules to your repo</h3>
           <p class="note">Paste <a href="/docs/agent/lbx-agent-instructions.txt">lbx-agent-instructions.txt</a> into your <code>AGENTS.md</code> or <code>CLAUDE.md</code>. It is generated from <code>lbx schema</code>.</p>
-          <h3>Or install the agent skill</h3>
-          <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y</code></pre><button class="copy" type="button" hidden data-copy="npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y" aria-label="Copy the Claude Code skill install command">Copy</button></div>
-          <p class="note">That is for Claude Code. For Kiro use <code>-a kiro-cli</code> and for Codex <code>-a codex</code>:</p>
-          <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>npx skills add bnusunny/lambox --skill lambox -g -a kiro-cli -y</code></pre><button class="copy" type="button" hidden data-copy="npx skills add bnusunny/lambox --skill lambox -g -a kiro-cli -y" aria-label="Copy the Kiro skill install command">Copy</button></div>
-          <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>npx skills add bnusunny/lambox --skill lambox -g -a codex -y</code></pre><button class="copy" type="button" hidden data-copy="npx skills add bnusunny/lambox --skill lambox -g -a codex -y" aria-label="Copy the Codex skill install command">Copy</button></div>
-          <p class="note">Each installs <a href="https://github.com/bnusunny/lambox/tree/main/skills/lambox"><code>skills/lambox</code></a>, an <a href="https://agentskills.io/specification">Agent Skills</a> directory, and needs Node.js. The agent loads it when you ask for work in a MicroVM. Already have <code>lbx</code>? It carries the skill, so this needs no Node.js and no network (also <code>--agent kiro-cli</code> and <code>--agent codex</code>):</p>
+          <h3>Install the agent skill</h3>
+          <p class="note">The <a href="https://github.com/bnusunny/lambox/tree/main/skills/lambox"><code>lambox</code> skill</a> is an <a href="https://agentskills.io/specification">Agent Skills</a> directory. The agent loads it when you ask for work in a MicroVM.</p>
+          <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y</code></pre><button class="copy" type="button" hidden data-copy="npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y" aria-label="Copy the npx skills install command">Copy</button></div>
+          <p class="note">Needs Node.js. For Kiro use <code>-a kiro-cli</code>, for Codex <code>-a codex</code>.</p>
+          <p class="note">Already have <code>lbx</code>? It carries the skill, so this needs no Node.js and no network:</p>
           <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>lbx skill install --agent claude-code</code></pre><button class="copy" type="button" hidden data-copy="lbx skill install --agent claude-code" aria-label="Copy the lbx skill install command">Copy</button></div>
-          <p class="note"><a href="/docs/guides/agent-skill.html">More ways to install it</a>.</p>
+          <p class="note">Use <code>--agent kiro-cli</code> or <code>--agent codex</code> for the others. <a href="/docs/guides/agent-skill.html">More ways to install it</a>.</p>
           <h3>Machine-readable files</h3>
           <ul class="links">
             <li><a href="/docs/llms.txt">/docs/llms.txt</a><span>An index of the docs, one line per page.</span></li>
             <li><a href="/docs/llms-full.txt">/docs/llms-full.txt</a><span>All the pages in one file.</span></li>
             <li><a href="/docs/lbx-schema.json">/docs/lbx-schema.json</a><span>Every command, flag, exit code and <code>--json</code> output shape. The same as <code>lbx schema</code>.</span></li>
-            <li><a href="/docs/guides/agent-files.html">For coding agents: schema and llms.txt</a><span>How these files are made and used.</span></li>
+            <li><a href="/docs/guides/agent-files.html">Agent files guide</a><span>How these files are made and used.</span></li>
           </ul>
         </div>
         <div>
