@@ -402,8 +402,15 @@ fn resolve_run(
     if default_home_image {
         run.image = Some(home::DEFAULT_IMAGE.to_string());
     }
-    let choice = lambox_plugin::select_image(ctx, run.image.as_deref(), &read_file)
+    let named_image = run.image.is_some();
+    let mut choice = lambox_plugin::select_image(ctx, run.image.as_deref(), &read_file)
         .map_err(|e| Error::Usage(e.0))?;
+    if run.home.wanted() && !named_image && has_template_images {
+        choice.warnings.push(format!(
+            "--home starts the template's image {}, which must have amazon-efs-utils, setpriv, tar and zstd (see image/home/Dockerfile)",
+            choice.identifier
+        ));
+    }
     if default_home_image {
         eprintln!(
             "lbx: --home without an image starts {}",
@@ -470,7 +477,8 @@ fn print_info(info: &Info, json: bool, home: Option<&HomeInfo>) {
 }
 
 /// The `--json` line of `suspend`, `resume` and `terminate`. `state` is the state the wait
-/// ended in, or `null` when the call did not wait. Text mode prints nothing, as before.
+/// ended in, or `null` when the call did not wait. Text mode prints nothing here; with
+/// `--flush`, `flush_first` has already printed the flush line.
 fn print_lifecycle(
     json: bool,
     event: &str,
@@ -1125,6 +1133,33 @@ mod tests {
         ctx.samconfig
             .insert("beta_features".into(), serde_json::json!(true));
         assert!(run_from(&["lbx", "run", "x"], Some(&ctx)).is_ok());
+    }
+
+    #[test]
+    fn home_with_a_template_image_warns_that_it_needs_the_home_tools() {
+        let mut ctx = lambox_plugin::parse(WITH_IMAGES).unwrap();
+        ctx.microvm_images.as_mut().unwrap().truncate(1);
+        let home = ["--home", "h", "--home-fs", "fs-1", "--home-path", "/h"];
+        let argv = |image: Option<&'static str>| {
+            let mut v = vec!["lbx", "run"];
+            v.extend(image);
+            v.extend(home);
+            v
+        };
+        let (_, choice) = run_from(&argv(None), Some(&ctx)).unwrap();
+        assert!(
+            choice
+                .warnings
+                .iter()
+                .any(|w| w.contains("amazon-efs-utils")),
+            "{:?}",
+            choice.warnings
+        );
+        let (_, named) = run_from(&argv(Some("Sandbox")), Some(&ctx)).unwrap();
+        assert!(
+            named.warnings.is_empty(),
+            "a named image is the user's choice"
+        );
     }
 
     #[test]

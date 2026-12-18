@@ -85,6 +85,6 @@ Nothing here is done by the workflows or by an agent. Publishing is irreversible
 | `lambox-base` for arm64 and amd64 | `ghcr.io/bnusunny/lambox-base` |
 | `lambox-home` for arm64 and amd64 | `ghcr.io/bnusunny/lambox-home` |
 
-A new ghcr package starts private. After the first push, make `lambox-home` public in its package settings and link it to the repository.
+A new ghcr package starts private. After the first push, make `lambox-home` public in its package settings.
 
 Not done yet: signing and notarization of the binaries.
