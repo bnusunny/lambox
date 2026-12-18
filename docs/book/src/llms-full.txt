@@ -444,7 +444,7 @@ homes/<home-id>/gen/<ms>/{home.tar.zst|upper.tar.zst, manifest.json}
 homes/<home-id>/lower/<id>/...      (overlay) and <id>.json
 ```
 
-A generation exists once its `manifest.json` is there; it is written after the archive. The setup restores the newest generation whose archive has the manifest's size and SHA-256 (`skipped_generations` counts the ones that did not), and an unverified archive is never unpacked. `--home-keep` generations stay.
+A generation exists once its `manifest.json` is there; it is written after the archive. The setup restores the newest generation whose archive has the manifest's size and SHA-256 (`skipped_generations` counts the ones that did not), and an unverified archive is never unpacked. When a home has generations but none verifies, the setup fails with `E_HOME_FAILED` instead of starting empty. After each flush, the generations older than the `--home-keep` newest ones that verify are removed; with fewer good ones than that, none is. A flush where `tar` reports a file that changed while it was read still succeeds, and the warning goes to the daemon's log. Overlay lowers are never removed.
 
 ## Things to know
 

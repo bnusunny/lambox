@@ -549,12 +549,19 @@ impl Runner for SysRunner {
             exits.push(Reaper::global().register(pid_of(&child)));
         }
         let mut ok = true;
+        let mut codes = Vec::new();
         for exit in exits {
-            ok &= exit.blocking_recv().is_ok_and(|info| info.code == Some(0));
+            codes.push(exit.blocking_recv().ok().and_then(|info| info.code));
+        }
+        let errors: Vec<String> = errors
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect();
+        for ((stage, code), text) in stages.iter().zip(codes).zip(&errors) {
+            ok &= code == Some(0) || tar_saw_changes(stage, code, text);
         }
         let stderr = errors
             .into_iter()
-            .map(|h| h.join().unwrap_or_default())
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("; ");
@@ -571,6 +578,19 @@ impl Runner for SysRunner {
                         .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
             })
     }
+}
+
+const TAR_CHANGED: &str = "file changed as we read it";
+
+/// GNU tar exits 1 when a file changed while it was read, which a live home does. The archive
+/// is complete for every other file, so that exit is a success whose only message is the
+/// warning. Any other message or exit status is a failure.
+fn tar_saw_changes(stage: &[String], code: Option<i32>, stderr: &str) -> bool {
+    let is_tar = stage
+        .first()
+        .is_some_and(|p| p.rsplit('/').next() == Some("tar"));
+    let mut lines = stderr.lines().filter(|l| !l.trim().is_empty()).peekable();
+    is_tar && code == Some(1) && lines.peek().is_some() && lines.all(|l| l.contains(TAR_CHANGED))
 }
 
 struct Codec {
@@ -862,19 +882,29 @@ struct Picked {
     skipped: u64,
 }
 
+/// A generation that verifies and, for an overlay, whose lower is committed.
+fn usable_generation(root: &Path, home_id: &str, generation: &str) -> Result<Manifest, String> {
+    let m = verify_generation(root, home_id, generation)?;
+    match (&m.mode, &m.lower_id) {
+        (HomeMode::Overlay, Some(id)) if lower_meta_path(root, id).is_file() => Ok(m),
+        (HomeMode::Overlay, _) => Err("its lower is missing".to_string()),
+        _ => Ok(m),
+    }
+}
+
+/// Whether any generation has a manifest, that is, was committed.
+fn has_committed(root: &Path) -> bool {
+    list_generations(root)
+        .iter()
+        .any(|g| gen_dir(root, g).join("manifest.json").is_file())
+}
+
 /// The newest generation that verifies, and an overlay generation also needs its lower to be
 /// committed. Each rejected one is counted and skipped.
 fn pick_generation(root: &Path, home_id: &str) -> Picked {
     let mut skipped = 0;
     for generation in list_generations(root).iter().rev() {
-        let ok = verify_generation(root, home_id, generation).and_then(|m| {
-            match (&m.mode, &m.lower_id) {
-                (HomeMode::Overlay, Some(id)) if lower_meta_path(root, id).is_file() => Ok(m),
-                (HomeMode::Overlay, _) => Err("its lower is missing".to_string()),
-                _ => Ok(m),
-            }
-        });
-        match ok {
+        match usable_generation(root, home_id, generation) {
             Ok(m) => {
                 return Picked {
                     manifest: Some(m),
@@ -893,18 +923,26 @@ fn pick_generation(root: &Path, home_id: &str) -> Picked {
     }
 }
 
-/// Remove generations beyond the newest `keep` committed ones, and uncommitted ones older than
-/// the oldest kept. Only called after the new manifest is in place.
-fn prune(root: &Path, keep: usize) {
+/// Remove what is older than the `keep`-th newest generation that verifies. `written` is the
+/// generation just flushed, known good; with fewer than `keep` good ones nothing is removed.
+/// Only called after the new manifest is in place.
+fn prune(root: &Path, home_id: &str, keep: usize, written: &str) {
     let all = list_generations(root);
-    let committed: Vec<&String> = all
-        .iter()
-        .filter(|g| gen_dir(root, g).join("manifest.json").is_file())
-        .collect();
-    let Some(oldest_kept) = committed.get(committed.len().saturating_sub(keep)) else {
+    let mut good = 0;
+    let mut oldest_kept = None;
+    for g in all.iter().rev() {
+        if g == written || usable_generation(root, home_id, g).is_ok() {
+            good += 1;
+            if good == keep {
+                oldest_kept = Some(g);
+                break;
+            }
+        }
+    }
+    let Some(oldest_kept) = oldest_kept else {
         return;
     };
-    for g in all.iter().filter(|g| g < oldest_kept) {
+    for g in all.iter().filter(|g| *g < oldest_kept) {
         let _ = fs::remove_dir_all(gen_dir(root, g));
     }
 }
@@ -1083,6 +1121,12 @@ impl Home {
         fs::create_dir_all(root.join("lower")).map_err(|e| io_failed("home directory", &e))?;
         fs::create_dir_all(&r.path).map_err(|e| io_failed("path", &e))?;
         let picked = pick_generation(&root, &spec.home_id);
+        if picked.manifest.is_none() && has_committed(&root) {
+            return Err(failed(format!(
+                "no stored generation of the home verifies ({} skipped); not starting an empty home",
+                picked.skipped
+            )));
+        }
         let local = scan_tree(
             &r.path,
             if spec.mode == HomeMode::Tar {
@@ -1253,6 +1297,9 @@ impl Home {
                 out.stderr
             )));
         }
+        if !out.stderr.is_empty() {
+            eprintln!("lambox-init: home flush warning: {}", out.stderr);
+        }
         let dir = gen_dir(&root, &generation);
         fs::create_dir_all(&dir).map_err(|e| io_failed("generation directory", &e))?;
         let (sha256, archive_bytes) = copy_commit(&staged, &dir, &archive)
@@ -1276,7 +1323,7 @@ impl Home {
         let json = serde_json::to_vec_pretty(&manifest).expect("manifest serializes");
         // The manifest is the commit: it goes in last, and nothing is pruned before it.
         write_atomic(&dir, "manifest.json", &json).map_err(|e| io_failed("manifest", &e))?;
-        prune(&root, snapshot.keep);
+        prune(&root, &snapshot.home_id, snapshot.keep, &generation);
         let flush = HomeFlush {
             generation,
             written: true,
@@ -1851,14 +1898,90 @@ mod tests {
         fs::create_dir_all(gen_dir(&root, &gen_name(2)).join("x")).unwrap();
         fs::remove_file(gen_dir(&root, &gen_name(2)).join("manifest.json")).unwrap();
         fs::create_dir_all(gen_dir(&root, &gen_name(9))).unwrap();
-        prune(&root, 2);
+        prune(&root, "crew-1", 2, &gen_name(4));
         assert_eq!(
             list_generations(&root),
             [gen_name(3), gen_name(4), gen_name(9)]
         );
-        prune(&root, 1);
+        prune(&root, "crew-1", 1, &gen_name(4));
         assert_eq!(list_generations(&root), [gen_name(4), gen_name(9)]);
-        prune(&scratch("empty"), 1);
+        prune(&scratch("empty"), "crew-1", 1, &gen_name(1));
+    }
+
+    #[test]
+    fn pruning_counts_only_generations_that_verify_and_keeps_the_last_good_one() {
+        let root = scratch("prune-good");
+        for g in 1..=4 {
+            commit(&root, &gen_name(g), HomeMode::Tar, None, b"x");
+        }
+        // The two newest committed generations have a bad archive; 4 was just written.
+        fs::write(gen_dir(&root, &gen_name(3)).join("home.tar.gz"), b"y").unwrap();
+        fs::write(gen_dir(&root, &gen_name(4)).join("home.tar.gz"), b"y").unwrap();
+        prune(&root, "crew-1", 2, &gen_name(4));
+        // Good: 4 (written) and 2. Everything older than 2 goes; the bad 3 is not counted.
+        assert_eq!(
+            list_generations(&root),
+            [gen_name(2), gen_name(3), gen_name(4)]
+        );
+        // Fewer good ones than `keep`: nothing is removed.
+        fs::write(gen_dir(&root, &gen_name(2)).join("home.tar.gz"), b"y").unwrap();
+        prune(&root, "crew-1", 2, &gen_name(9));
+        assert_eq!(list_generations(&root).len(), 3);
+        // Keeping one never removes the last good generation, however many bad ones are newer.
+        commit(&root, &gen_name(1), HomeMode::Tar, None, b"x");
+        prune(&root, "crew-1", 1, &gen_name(9));
+        assert!(list_generations(&root).contains(&gen_name(1)));
+    }
+
+    fn tool(dir: &Path, name: &str, script: &str) -> String {
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[test]
+    fn a_pipeline_accepts_a_tar_that_saw_a_file_change_and_nothing_else() {
+        let dir = scratch("tar-changed");
+        let out = dir.join("out");
+        let run = |tar: &str| {
+            SysRunner
+                .pipeline(
+                    &[vec![tar.to_string()], vec!["cat".to_string()]],
+                    None,
+                    Some(&out),
+                )
+                .unwrap()
+        };
+        let msg = "echo 'tar: a/log: file changed as we read it' >&2";
+        let changed = tool(&dir.join("a"), "tar", &format!("echo data; {msg}; exit 1"));
+        let r = run(&changed);
+        assert!(r.ok, "{r:?}");
+        assert!(r.stderr.contains("file changed as we read it"));
+        assert_eq!(fs::read_to_string(&out).unwrap(), "data\n");
+        // Another message, another status, another program, or no message: still a failure.
+        let other = tool(
+            &dir.join("b"),
+            "tar",
+            &format!("{msg}; echo 'tar: x: Cannot open' >&2; exit 1"),
+        );
+        assert!(!run(&other).ok);
+        let two = tool(&dir.join("c"), "tar", &format!("{msg}; exit 2"));
+        assert!(!run(&two).ok);
+        let silent = tool(&dir.join("d"), "tar", "exit 1");
+        assert!(!run(&silent).ok);
+        let not_tar = tool(&dir.join("e"), "other", &format!("{msg}; exit 1"));
+        assert!(!run(&not_tar).ok);
+        // A later stage failing is not forgiven.
+        let r = SysRunner
+            .pipeline(
+                &[vec![changed], vec!["false".to_string()]],
+                None,
+                Some(&out),
+            )
+            .unwrap();
+        assert!(!r.ok);
     }
 
     // ------------------------------------------------------------------ a tar home
@@ -2027,12 +2150,16 @@ mod tests {
         bytes[last] ^= 0xff;
         fs::write(&archive, bytes).unwrap();
         fs::remove_dir_all(base.join("home")).unwrap();
+        let err = home(&fake).up(&s).unwrap_err();
+        assert_eq!(err.code, ErrorCode::HomeFailed, "{}", err.message);
+        assert!(!base.join("home/f").exists());
+        // A generation that was never committed is not a stored generation: start empty.
+        fs::remove_file(gen_dir(&root, &flush.generation).join("manifest.json")).unwrap();
         let info = home(&fake).up(&s).unwrap();
         assert_eq!(
             (info.restored_generation, info.skipped_generations),
             (None, 1)
         );
-        assert!(!base.join("home/f").exists());
     }
 
     // ------------------------------------------------------------------ an overlay home
