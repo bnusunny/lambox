@@ -24,6 +24,7 @@ Generated from `lbx schema`. Flags marked with `*` are required. The `--json` ou
 - `lbx image retire NAME VERSION`: Mark a version INACTIVE
 - `lbx image restore NAME VERSION`: Mark a version ACTIVE again
 - `lbx image delete NAME [--version VERSION, --yes]`: Delete an image, or one of its versions
+- `lbx skill install [--agent AGENT, --dir PATH, --global, --project, --force, --print]`: Write the lambox agent skill, embedded in this binary, into an agent's skills folder
 - `lbx ssh ID [SSH_ARGS...] [--user USER, --port PORT, --config, --revoke]`: Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key.
 - `lbx plugin-manifest`: Print the plugin manifest SAM CLI reads before it launches this binary
 - `lbx schema`: Print every command, flag, exit code and `--json` output shape as one JSON document

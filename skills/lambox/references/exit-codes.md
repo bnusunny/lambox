@@ -68,6 +68,7 @@ Retrying `retryable` errors is safe for reads. For `lbx run`, a failure after th
 | `image build` | as before: `{"event":...}` lines |
 | `image list`, `get`, `versions` | as before |
 | `image init` | `{"event":"initialized","dockerfile"}` |
+| `skill install` | `{"event":"installed"\|"unchanged"\|"printed","version",...}`: for `installed` and `unchanged`, `agent`, `scope`, `path`, `replaced` and `files`; for `printed`, `files` as `{path, content}` objects. A copy that differs without `--force` is an error (exit 1, `E_INVALID`); a `--dir` with `..` is exit 2. |
 | `image retire`, `restore` | `{"event":"retired"\|"restored","image","version"}` |
 | `image delete` | `{"event":"deleting","image","version"}`. Declining the question is an error (exit 1, `E_INVALID`, message `not deleted`). |
 | `image logs` | `{"event":"log","line"}` per line |

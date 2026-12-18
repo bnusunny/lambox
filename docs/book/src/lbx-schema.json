@@ -2505,6 +2505,143 @@
       "summary": "Build and manage MicroVM images"
     },
     {
+      "arguments": [],
+      "commands": [
+        {
+          "arguments": [
+            {
+              "choices": [
+                "claude-code",
+                "kiro-cli",
+                "codex"
+              ],
+              "default": "claude-code",
+              "env": null,
+              "help": "Whose skills folder to write to",
+              "kind": "flag",
+              "long": "--agent",
+              "name": "agent",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "AGENT"
+            },
+            {
+              "choices": [],
+              "default": null,
+              "env": null,
+              "help": "Write to this skills folder instead (the skill lands in PATH/lambox). The path is used as given: absolute paths and symlinks are followed. Only a path with `..` is refused, to catch typos",
+              "kind": "flag",
+              "long": "--dir",
+              "name": "dir",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": true,
+              "valueName": "PATH"
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Install under your home directory, for every project. The default",
+              "kind": "flag",
+              "long": "--global",
+              "name": "global",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Install under the current repository's root (the nearest parent with a `.git`, else the current directory)",
+              "kind": "flag",
+              "long": "--project",
+              "name": "project",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Replace an existing copy that differs",
+              "kind": "flag",
+              "long": "--force",
+              "name": "force",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            },
+            {
+              "choices": [],
+              "default": "false",
+              "env": null,
+              "help": "Print the skill's files to stdout and write nothing",
+              "kind": "flag",
+              "long": "--print",
+              "name": "print",
+              "repeatable": false,
+              "required": false,
+              "short": null,
+              "takesValue": false,
+              "valueName": null
+            }
+          ],
+          "commands": [],
+          "name": "install",
+          "output": {
+            "lines": [
+              {
+                "event": "installed",
+                "fields": {
+                  "agent": "string|null: claude-code, kiro-cli or codex; null with --dir",
+                  "files": "array of strings, every file written",
+                  "path": "string, the skill's folder",
+                  "replaced": "boolean, true when --force replaced a copy that differed",
+                  "scope": "string: global, project or dir",
+                  "version": "string, the lbx version the skill came from"
+                }
+              },
+              {
+                "event": "unchanged",
+                "fields": {
+                  "agent": "string|null",
+                  "files": "array, always empty: the copy already matched",
+                  "path": "string",
+                  "replaced": "boolean, always false",
+                  "scope": "string",
+                  "version": "string"
+                }
+              },
+              {
+                "event": "printed",
+                "fields": {
+                  "files": "array of {path, content} objects; with --print, nothing is written",
+                  "version": "string"
+                }
+              }
+            ]
+          },
+          "path": "skill install",
+          "summary": "Write the lambox agent skill, embedded in this binary, into an agent's skills folder"
+        }
+      ],
+      "name": "skill",
+      "path": "skill",
+      "summary": "Install the lambox agent skill into a coding agent's skills folder"
+    },
+    {
       "arguments": [
         {
           "choices": [],

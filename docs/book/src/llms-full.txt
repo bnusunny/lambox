@@ -769,7 +769,23 @@ skills/lambox/
 
 ## Install
 
-One line, with the [`skills`](https://github.com/vercel-labs/skills) installer (needs Node.js). It installs `skills/lambox` from this repository for every project you open:
+### With lbx
+
+If you already have `lbx`, this is the shortest route. `lbx` carries the skill inside its binary, so it needs neither Node.js nor a network connection, and no AWS credentials:
+
+```sh
+lbx skill install --agent claude-code      # Claude Code, all your projects: ~/.claude/skills/lambox
+lbx skill install --agent kiro-cli      # ~/.kiro/skills/lambox
+lbx skill install --agent codex         # ~/.agents/skills/lambox
+lbx skill install --project             # the current repository's .claude/skills/lambox (add --agent for another agent)
+lbx skill install --dir ~/my/skills     # any skills folder: ~/my/skills/lambox
+```
+
+The skill that lands is the one generated for your `lbx` version, so its flags match your binary. An existing copy that differs (your own edits, or the copy of an older `lbx`) is left alone and the command exits 1 and lists the files that differ. `--force` replaces the whole `lambox` folder. After you upgrade `lbx`, refreshing the copy needs `--force`. A copy that already matches is reported as unchanged. `--print` writes the files to stdout and nothing to disk. `--json` prints one object with the version, the folder and every file written. `--dir` uses the folder you name as given, absolute paths and symlinks included; it refuses only a path with `..` in it, which usually is a typo.
+
+### With npx
+
+If you do not have `lbx` yet, or want a different agent, use the [`skills`](https://github.com/vercel-labs/skills) installer (needs Node.js). It installs `skills/lambox` from this repository for every project you open:
 
 ```sh
 npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
@@ -785,11 +801,7 @@ npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
 
 Each line was run against `main` in bash and zsh with an empty home directory, and left `SKILL.md` and `references/` in the folder shown.
 
-Without Node.js, this line does the same for Claude Code using only `curl` and `tar`. For Kiro use `~/.kiro/skills` and for Codex `~/.agents/skills`, in both places. For one repository, run it from the repository root without the `~/`.
-
-```sh
-mkdir -p ~/.claude/skills && curl -fsSL https://github.com/bnusunny/lambox/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 lambox-main/skills/lambox
-```
+### Clone and link, share, import
 
 To follow later `git pull`s, clone the repository somewhere permanent and link the directory instead (Claude Code and Codex follow symlinked skill folders):
 
@@ -1162,6 +1174,7 @@ Commands:
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
   image            Build and manage MicroVM images
+  skill            Install the lambox agent skill into a coding agent's skills folder
   ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
   plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
   schema           Print every command, flag, exit code and `--json` output shape as one JSON document
@@ -1847,6 +1860,72 @@ Options:
   -h, --help               Print help
 ```
 
+### `lbx skill`
+
+```text
+Install the lambox agent skill into a coding agent's skills folder
+
+Usage: lbx skill [OPTIONS] <COMMAND>
+
+Commands:
+  install  Write the lambox agent skill, embedded in this binary, into an agent's skills folder
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --region <REGION>    AWS region. Defaults to the AWS configuration
+      --profile <PROFILE>  AWS profile
+      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+  -h, --help               Print help
+```
+
+#### `lbx skill install`
+
+```text
+Write the lambox agent skill, embedded in this binary, into an agent's skills folder.
+
+The skill goes to `<skills folder>/lambox`: `~/.claude/skills`, `~/.kiro/skills` or `~/.agents/skills` (Codex) with --global, and the same folders under the current repository's root with --project. An existing copy that differs is left alone unless you pass --force, which replaces the whole `lambox` folder. Needs no AWS credentials.
+
+Usage: lbx skill install [OPTIONS]
+
+Options:
+      --agent <AGENT>
+          Whose skills folder to write to
+          
+          [default: claude-code]
+          [possible values: claude-code, kiro-cli, codex]
+
+      --region <REGION>
+          AWS region. Defaults to the AWS configuration
+
+      --dir <PATH>
+          Write to this skills folder instead (the skill lands in PATH/lambox). The path is used as given: absolute paths and symlinks are followed. Only a path with `..` is refused, to catch typos
+
+      --profile <PROFILE>
+          AWS profile
+
+      --global
+          Install under your home directory, for every project. The default
+
+      --json
+          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
+
+      --context <FILE>
+          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
+
+      --project
+          Install under the current repository's root (the nearest parent with a `.git`, else the current directory)
+
+      --force
+          Replace an existing copy that differs
+
+      --print
+          Print the skill's files to stdout and write nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ### `lbx ssh`
 
 ```text
@@ -1974,6 +2053,7 @@ Retrying `retryable` errors is safe for reads. For `lbx run`, a failure after th
 | `image build` | as before: `{"event":...}` lines |
 | `image list`, `get`, `versions` | as before |
 | `image init` | `{"event":"initialized","dockerfile"}` |
+| `skill install` | `{"event":"installed"\|"unchanged"\|"printed","version",...}`: for `installed` and `unchanged`, `agent`, `scope`, `path`, `replaced` and `files`; for `printed`, `files` as `{path, content}` objects. A copy that differs without `--force` is an error (exit 1, `E_INVALID`); a `--dir` with `..` is exit 2. |
 | `image retire`, `restore` | `{"event":"retired"\|"restored","image","version"}` |
 | `image delete` | `{"event":"deleting","image","version"}`. Declining the question is an error (exit 1, `E_INVALID`, message `not deleted`). |
 | `image logs` | `{"event":"log","line"}` per line |
