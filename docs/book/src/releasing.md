@@ -5,7 +5,7 @@ Releases are driven by [release-plz](https://release-plz.dev), configured in `re
 1. Every push to `main` updates a release PR. It bumps `[workspace.package].version` in `Cargo.toml` and adds the commits since the last `v*` tag to `CHANGELOG.md`. The `release-pr` job then commits `tools/versions.py --write` to the PR branch, which brings the Python and Node SDK versions and the Node lock file to the same version. It pushes nothing when they already match.
 2. You review the PR (edit `CHANGELOG.md` if you want hand-written notes) and merge it. That tags `v<version>` and creates a draft GitHub release with the changelog.
 3. The same workflow runs `release.yml` for the tag. It builds `lbx` for the six targets, checks that the Linux binaries are static, tests the installer against the new archives, attaches everything to the draft and publishes it.
-4. `image.yml` builds and pushes `ghcr.io/bnusunny/lambox-base` for the tag.
+4. `image.yml` builds and pushes `ghcr.io/bnusunny/lambox-base` for the tag, then `ghcr.io/bnusunny/lambox-home` on top of that exact base, with the same tags.
 5. When the binaries are attached, the `sdks` job starts `publish-sdks.yml` for the tag (`gh workflow run`, `dry_run` off). Its `build` job runs unattended. The `crates-io`, `pypi` and `npm` jobs each wait for your approval in the Actions run; approve the three and the release is done.
 
 Still manual: merging the release PR, the three approvals, creating the GitHub App for release PR CI below, and the one-time registry setup further down.
@@ -73,7 +73,7 @@ Nothing here is done by the workflows or by an agent. Publishing is irreversible
 
 - Pushing a `v<version>` tag that matches the workspace version also releases, with generated notes.
 - Running `release.yml` from the Actions tab builds and tests everything and publishes nothing.
-- Running `image.yml` with a tag pushes that release's image again; without a tag it only builds.
+- Running `image.yml` with a tag pushes that release's images again (`gh workflow run image.yml --ref main -f tag=v<version>`; the tag must equal the workspace version at that tag). It rebuilds `lambox-base` too, and moves `latest` and the major tag to that release. Without a tag it builds both images and pushes nothing, so a broken Dockerfile fails the run.
 
 ## Artifacts
 
@@ -83,5 +83,8 @@ Nothing here is done by the workflows or by an agent. Publishing is irreversible
 | `lambox-init-<linux-target>.tar.gz` for aarch64 and x86_64 | The GitHub release |
 | `SHA256SUMS`, `install.sh` | The GitHub release |
 | `lambox-base` for arm64 and amd64 | `ghcr.io/bnusunny/lambox-base` |
+| `lambox-home` for arm64 and amd64 | `ghcr.io/bnusunny/lambox-home` |
+
+A new ghcr package starts private. After the first push, make `lambox-home` public in its package settings and link it to the repository.
 
 Not done yet: signing and notarization of the binaries.
