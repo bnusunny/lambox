@@ -37,6 +37,31 @@ impl Runner for NoMount {
     }
 }
 
+/// Like `NoMount`, and it keeps every command it was asked to run.
+struct Recording(std::sync::Mutex<Vec<Vec<String>>>);
+
+impl Runner for Recording {
+    fn run(&self, argv: &[String], _timeout: Duration) -> io::Result<Output> {
+        self.0.lock().unwrap().push(argv.to_vec());
+        Ok(Output {
+            ok: true,
+            stderr: String::new(),
+        })
+    }
+    fn pipeline(
+        &self,
+        stages: &[Vec<String>],
+        stdin: Option<&Path>,
+        stdout: Option<&Path>,
+    ) -> io::Result<Output> {
+        self.0.lock().unwrap().extend(stages.iter().cloned());
+        SysRunner.pipeline(stages, stdin, stdout)
+    }
+    fn which(&self, program: &str) -> Option<PathBuf> {
+        SysRunner.which(program)
+    }
+}
+
 async fn start(runner: Option<Arc<dyn Runner>>) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -157,6 +182,40 @@ async fn a_home_is_set_up_flushed_and_reported() {
         (status, err["code"].as_str()),
         (409, Some("E_HOME_CONFLICT"))
     );
+}
+
+#[tokio::test]
+async fn an_overlay_home_mounts_with_metacopy_and_flushes_a_sparse_archive() {
+    let base = scratch("metacopy");
+    std::fs::create_dir_all(base.join("home")).unwrap();
+    std::fs::write(base.join("home/seed.txt"), "s").unwrap();
+    let rec = Arc::new(Recording(Default::default()));
+    let port = start(Some(rec.clone())).await;
+    let spec = body(&base).replace(
+        "\"flush_interval",
+        "\"mode\": \"overlay\", \"flush_interval",
+    );
+    let (status, info) = call(port, "PUT", "/v1/home", &spec).await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["mode"], "overlay");
+    assert_eq!(info["cap_dropped"], true);
+    std::fs::write(base.join("state/crew-1/upper/new.txt"), "n").unwrap();
+    let (status, flush) = call(port, "POST", "/v1/home/flush", "").await;
+    assert_eq!(status, 200, "{flush}");
+    let seen = rec.0.lock().unwrap().clone();
+    let mount = seen
+        .iter()
+        .find(|c| c.iter().any(|a| a == "overlay"))
+        .expect("an overlay mount");
+    assert!(
+        mount.iter().any(|a| a.ends_with(",metacopy=on")),
+        "{mount:?}"
+    );
+    let tar = seen
+        .iter()
+        .find(|c| c[0] == "tar" && c.iter().any(|a| a == "-cf"))
+        .expect("a tar flush");
+    assert!(tar.iter().any(|a| a == "--sparse"), "{tar:?}");
 }
 
 async fn last_generation(port: u16) -> Option<String> {
