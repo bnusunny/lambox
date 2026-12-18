@@ -15,6 +15,8 @@
 //!   `CAP_DAC_READ_SEARCH`, checked in that process before it execs `mount`. With the
 //!   capability overlayfs tries to encode the NFS file handle of the lower file, which does not
 //!   fit, and every copy-up fails with `EIO`.
+//! - Every mount of an upper uses `metacopy=on`, and a flush archives the upper with
+//!   `tar --sparse`, so a file whose data is still in the lower stays a hole in the archive.
 //! - The lower is written before the mount and never while an overlay uses it.
 //! - A generation is one archive plus a `manifest.json` written last. A restore uses the newest
 //!   generation whose manifest parses and whose archive has the recorded size and SHA-256, and
@@ -68,6 +70,10 @@ const OVERLAY_XATTRS: [&str; 3] = [
     "--xattrs-include=trusted.overlay.*",
     "--xattrs-include=user.overlay.*",
 ];
+/// Overlay option on every mount of an upper: a chmod, chown or touch of a lower file copies
+/// only the metadata up, and the upper holds a marker (`trusted.overlay.metacopy`) instead of
+/// the data. An upper that holds markers and is mounted without the option shows empty files.
+const METACOPY: &str = "metacopy=on";
 
 // ---------------------------------------------------------------------------- errors
 
@@ -654,9 +660,29 @@ fn pick_codec(runner: &dyn Runner) -> Codec {
     codec_for_ext(ext).expect("a known extension")
 }
 
+fn overlay_options(lower: &Path, upper: &Path, work: &Path) -> String {
+    format!(
+        "lowerdir={},upperdir={},workdir={},{METACOPY}",
+        lower.display(),
+        upper.display(),
+        work.display()
+    )
+}
+
+/// An upper that holds metacopy markers and is mounted without the option shows empty files,
+/// so no mount goes out without it.
+fn require_metacopy(options: &str) -> Result<(), HomeError> {
+    if options.split(',').any(|o| o == METACOPY) {
+        Ok(())
+    } else {
+        Err(failed("an overlay is only mounted with metacopy=on"))
+    }
+}
+
 fn tar_create(src: &Path, overlay: bool, exclude: &[String]) -> Vec<String> {
     let mut argv = words(&["tar", "--format=posix", "--numeric-owner"]);
     if overlay {
+        argv.push("--sparse".into());
         argv.extend(OVERLAY_XATTRS.iter().map(|s| (*s).to_string()));
     }
     argv.extend(exclude.iter().map(|p| format!("--exclude={p}")));
@@ -1068,18 +1094,15 @@ impl Home {
         at: &Path,
     ) -> Result<(), HomeError> {
         let exe = std::env::current_exe().map_err(|e| io_failed("current_exe", &e))?;
+        let options = overlay_options(lower, upper, work);
+        require_metacopy(&options)?;
         let inner = vec![
             "mount".to_string(),
             "-t".into(),
             "overlay".into(),
             "overlay".into(),
             "-o".into(),
-            format!(
-                "lowerdir={},upperdir={},workdir={}",
-                lower.display(),
-                upper.display(),
-                work.display()
-            ),
+            options,
             at.display().to_string(),
         ];
         let setpriv = self.runner.which("setpriv");
@@ -1087,7 +1110,8 @@ impl Home {
         match self.runner.run(&argv, MOUNT_TIMEOUT) {
             Ok(out) if out.ok => Ok(()),
             Ok(out) => Err(failed(format!(
-                "the overlay was not mounted (it is never mounted with CAP_DAC_READ_SEARCH): {}",
+                "the overlay was not mounted (it is never mounted with CAP_DAC_READ_SEARCH, and always \
+                 with metacopy=on, which the kernel must support): {}",
                 out.stderr
             ))),
             Err(e) => Err(io_failed("overlay mount", &e)),
@@ -2286,6 +2310,111 @@ mod tests {
             "{:?}",
             fake.violations.lock().unwrap()
         );
+    }
+
+    #[test]
+    fn every_overlay_mount_uses_metacopy_on_through_the_helper() {
+        let base = scratch("metacopy");
+        let fake = Fake::new();
+        write(&base.join("home/f"), "x");
+        let s = big(&base);
+        let h = home(&fake);
+        h.up(&s).unwrap();
+        write(&base.join("state/crew-1/upper/new.txt"), "n");
+        let flush = h.flush(true).unwrap().unwrap();
+        fs::remove_dir_all(base.join("state")).unwrap();
+        // Restore on a new VM: a second mount of the same upper.
+        let again = home(&fake).up(&s).unwrap();
+        assert_eq!(again.restored_generation, Some(flush.generation));
+        let mounts = fake.overlay_mounts();
+        assert_eq!(mounts.len(), 2);
+        for m in &mounts {
+            let opts = m.iter().find(|a| a.starts_with("lowerdir=")).unwrap();
+            assert!(opts.split(',').any(|o| o == "metacopy=on"), "{opts}");
+        }
+        assert!(fake.violations.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_mount_without_metacopy_is_refused() {
+        assert!(require_metacopy("lowerdir=/a,upperdir=/b,workdir=/c,metacopy=on").is_ok());
+        for bad in [
+            "lowerdir=/a,upperdir=/b,workdir=/c",
+            "lowerdir=/a,upperdir=/b,workdir=/c,metacopy=off",
+            "lowerdir=/a,xmetacopy=on",
+        ] {
+            let e = require_metacopy(bad).unwrap_err();
+            assert_eq!(e.code, ErrorCode::HomeFailed);
+        }
+        let o = overlay_options(Path::new("/l"), Path::new("/u"), Path::new("/w"));
+        assert_eq!(o, "lowerdir=/l,upperdir=/u,workdir=/w,metacopy=on");
+    }
+
+    #[test]
+    fn only_an_overlay_flush_is_sparse_and_keeps_the_overlay_xattrs() {
+        let overlay = tar_create(Path::new("/u"), true, &[]);
+        for flag in ["--sparse", "--xattrs", "--xattrs-include=trusted.overlay.*"] {
+            assert!(overlay.iter().any(|a| a == flag), "{flag}");
+        }
+        let tar = tar_create(Path::new("/h"), false, &[]);
+        assert!(
+            !tar.iter()
+                .any(|a| a == "--sparse" || a.starts_with("--xattrs"))
+        );
+        assert!(
+            !tar_extract(Path::new("/h"), false)
+                .iter()
+                .any(|a| a.starts_with("--xattrs"))
+        );
+    }
+
+    /// Run `tar_create` or `tar_extract` for real, uncompressed, through files.
+    fn run_tar(argv: &[String], stdin: Option<&[u8]>) -> Vec<u8> {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let dir = scratch(&format!("tar{}", N.fetch_add(1, Ordering::Relaxed)));
+        let (inp, outp) = (dir.join("in"), dir.join("out"));
+        fs::write(&inp, stdin.unwrap_or_default()).unwrap();
+        // SysRunner waits the way the daemon does, which other tests' reaper threads allow.
+        let out = SysRunner
+            .pipeline(&[argv.to_vec()], Some(&inp), Some(&outp))
+            .unwrap();
+        assert!(out.ok, "{argv:?}: {}", out.stderr);
+        fs::read(&outp).unwrap()
+    }
+
+    #[test]
+    fn a_hole_stays_a_hole_through_flush_and_restore() {
+        use std::os::unix::fs::MetadataExt as _;
+        let base = scratch("sparse");
+        let (src, dst) = (base.join("upper"), base.join("back"));
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&dst).unwrap();
+        let len: u64 = 64 << 20;
+        // What a metacopy file looks like in the upper: full size, no data.
+        File::create(src.join("big")).unwrap().set_len(len).unwrap();
+        if fs::metadata(src.join("big")).unwrap().blocks() * 512 > len / 2 {
+            return; // this file system has no holes, nothing to check
+        }
+        write(&src.join("small"), "s");
+        let archive = run_tar(&tar_create(&src, true, &[]), None);
+        assert!(archive.len() < 1 << 20, "archived {} bytes", archive.len());
+        run_tar(&tar_extract(&dst, true), Some(&archive));
+        let back = fs::metadata(dst.join("big")).unwrap();
+        assert_eq!(back.len(), len);
+        assert!(back.blocks() * 512 < len / 2, "{} blocks", back.blocks());
+        assert_eq!(fs::read_to_string(dst.join("small")).unwrap(), "s");
+        // The same tree archived the old way (no --sparse, what v0.2.1 wrote) still unpacks.
+        let old: Vec<String> = tar_create(&src, true, &[])
+            .into_iter()
+            .filter(|a| a != "--sparse")
+            .collect();
+        let old_archive = run_tar(&old, None);
+        assert!(old_archive.len() > len as usize);
+        let dst2 = base.join("back2");
+        fs::create_dir_all(&dst2).unwrap();
+        run_tar(&tar_extract(&dst2, true), Some(&old_archive));
+        assert_eq!(fs::metadata(dst2.join("big")).unwrap().len(), len);
+        assert_eq!(fs::read_to_string(dst2.join("small")).unwrap(), "s");
     }
 
     #[test]
