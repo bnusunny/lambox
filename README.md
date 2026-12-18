@@ -26,6 +26,14 @@ curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.s
 
 The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's `SHA256SUMS`, and installs to `~/.local/bin` without root. Archives for each platform are on the [releases page](https://github.com/bnusunny/lambox/releases). See [Install](https://lambox.awsguru.dev/docs/install.html) for the options.
 
+To teach your coding agent to use `lbx`, install the [agent skill](https://lambox.awsguru.dev/docs/guides/agent-skill.html). It needs Node.js. Use `-a claude-code`, `-a kiro-cli` or `-a codex` to pick the agent:
+
+```sh
+npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
+```
+
+Without Node.js, the guide has a `curl` and `tar` line.
+
 Then follow the [quickstart](https://lambox.awsguru.dev/docs/quickstart.html): build an image, start a VM, use it, end it.
 
 ## What's in it

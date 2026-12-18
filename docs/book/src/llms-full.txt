@@ -769,21 +769,27 @@ skills/lambox/
 
 ## Install
 
-One line, for Claude Code in every project. It downloads the repository archive and unpacks only `skills/lambox`:
+One line, with the [`skills`](https://github.com/vercel-labs/skills) installer (needs Node.js). It installs `skills/lambox` from this repository for every project you open:
+
+```sh
+npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
+```
+
+`-a` picks the agent: `claude-code`, `kiro-cli` or `codex`. `--skill lambox` names the skill (the repository holds one), `-g` installs to your home directory instead of the current project, and `-y` skips the prompts. Without `-a` the installer asks which agents to use. Leave out `-g` to install into the current repository. Run the line again to update. The flags are from `npx skills add --help` and the [command reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md#skills-add). The installer reports installs (telemetry); add `--no-telemetry` to turn that off.
+
+| Agent | `-a` value | Installed to (`-g`) | Installed to (no `-g`) |
+|---|---|---|---|
+| Claude Code | `claude-code` | `~/.claude/skills/lambox` | `.claude/skills/lambox` |
+| Kiro | `kiro-cli` | `~/.kiro/skills/lambox` | `.kiro/skills/lambox` |
+| Codex | `codex` | `~/.agents/skills/lambox` | `.agents/skills/lambox` |
+
+Each line was run against `main` in bash and zsh with an empty home directory, and left `SKILL.md` and `references/` in the folder shown.
+
+Without Node.js, this line does the same for Claude Code using only `curl` and `tar`. For Kiro use `~/.kiro/skills` and for Codex `~/.agents/skills`, in both places. For one repository, run it from the repository root without the `~/`.
 
 ```sh
 mkdir -p ~/.claude/skills && curl -fsSL https://github.com/bnusunny/lambox/archive/refs/heads/main.tar.gz | tar -xz -C ~/.claude/skills --strip-components=2 lambox-main/skills/lambox
 ```
-
-For Kiro, use `~/.kiro/skills` in both places. For Codex, use `~/.agents/skills`. For one repository, use that repository's `.claude/skills`, `.kiro/skills` or `.agents/skills` (run it from the repository root). Run it again to update. The line needs `curl` and `tar` and works in bash and zsh.
-
-The archive URL serves `main`, so the line works once the skill is merged. Before that, replace `refs/heads/main` with `refs/heads/feat/agent-skill` and `lambox-main` with `lambox-feat-agent-skill`.
-
-| Agent | For all your projects | For one repository |
-|---|---|---|
-| Claude Code | `~/.claude/skills/lambox` | `.claude/skills/lambox` |
-| Kiro | `~/.kiro/skills/lambox` | `.kiro/skills/lambox` |
-| Codex | `~/.agents/skills/lambox` | `.agents/skills/lambox` |
 
 To follow later `git pull`s, clone the repository somewhere permanent and link the directory instead (Claude Code and Codex follow symlinked skill folders):
 
