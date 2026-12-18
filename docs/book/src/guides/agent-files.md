@@ -1,6 +1,6 @@
 # For coding agents: schema, instructions and llms.txt
 
-Three things help a coding agent use `lbx` without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, and an `llms.txt` index of these docs.
+Four things help a coding agent use `lbx` without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, an [agent skill](agent-skill.md), and an `llms.txt` index of these docs.
 
 ## `lbx schema`
 
@@ -42,13 +42,17 @@ It is Markdown with a `.txt` extension, because mdBook only publishes non-Markdo
 
 The `AGENTS.md` at the root of the lambox repository is for people working on lambox itself, not for users of `lbx`.
 
+## The agent skill
+
+[`skills/lambox`](https://github.com/bnusunny/lambox/tree/main/skills/lambox) is the same guidance as an Agent Skills directory that Claude Code, Kiro and Codex load on demand. Install it with one line, given in [An agent skill for lbx](agent-skill.md#install).
+
 ## `llms.txt`
 
 This site publishes [`llms.txt`](../llms.txt), an index of the pages with a one-line description each, and [`llms-full.txt`](../llms-full.txt), all the pages in one file. An agent that is given the site address can read these instead of crawling.
 
 ## Keeping them current
 
-`lbx-schema.json`, the instructions, `llms.txt` and `llms-full.txt` are generated; do not edit them by hand.
+`lbx-schema.json`, the instructions, the skill in `skills/lambox`, `llms.txt` and `llms-full.txt` are generated; do not edit them by hand.
 
 ```sh
 python3 docs/book/agent_files.py          # regenerate

@@ -8,6 +8,7 @@ Use `--json` on every `lbx` command: results are JSON lines on stdout, a failure
 
 - [Agent instructions](https://lambox.awsguru.dev/docs/agent/lbx-agent-instructions.txt): rules and commands to copy into your repository's AGENTS.md or CLAUDE.md
 - [lbx schema](https://lambox.awsguru.dev/docs/lbx-schema.json): every command, flag, exit code and `--json` output shape (the same as `lbx schema`)
+- [Agent skill](https://github.com/bnusunny/lambox/tree/main/skills/lambox): an Agent Skills directory (SKILL.md and references) to copy into your agent's skills folder
 - [llms-full.txt](https://lambox.awsguru.dev/docs/llms-full.txt): all the pages below in one file
 
 ## Overview
@@ -28,7 +29,8 @@ Use `--json` on every `lbx` command: results are JSON lines on stdout, a failure
 - [Images](https://lambox.awsguru.dev/docs/guides/images.html): A MicroVM starts from an image version that the platform builds from a Dockerfile.
 - [The base image](https://lambox.awsguru.dev/docs/guides/base-image.html): ghcr.io/bnusunny/lambox-base is the Lambda MicroVMs Amazon Linux 2023 image (public.ecr.aws/lambda/microvms:al2023-minimal) with lambox-init installed as /usr/local/bin/lambox-init and set as the entrypoint.
 - [Coding agents](https://lambox.awsguru.dev/docs/guides/agents.html): lbx agent run starts a VM, runs a coding agent on a task in a fenced session, streams what the agent does, saves or pushes its changes, and terminates the VM.
-- [For coding agents: schema and llms.txt](https://lambox.awsguru.dev/docs/guides/agent-files.html): Three things help a coding agent use lbx without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, and an llms.txt index of these docs.
+- [For coding agents: schema and llms.txt](https://lambox.awsguru.dev/docs/guides/agent-files.html): Four things help a coding agent use lbx without guessing: a machine-readable description of the command line, a snippet for your repository's agent instructions, an agent skill, and an llms.txt index of these docs.
+- [An agent skill for lbx](https://lambox.awsguru.dev/docs/guides/agent-skill.html): The repository has an Agent Skills skill, skills/lambox, that teaches a coding agent to drive lbx and the lambox SDKs: when to use them, the core workflow, --json and exit statuses, common errors, and what to never do (leave VMs running, print credentials).
 - [SAM CLI plugin](https://lambox.awsguru.dev/docs/guides/sam-plugin.html): lbx is also a plugin for the AWS SAM CLI, meant to appear as sam microvm.
 
 ## SDKs

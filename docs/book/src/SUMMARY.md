@@ -17,6 +17,7 @@
 - [The base image](guides/base-image.md)
 - [Coding agents](guides/agents.md)
 - [For coding agents: schema and llms.txt](guides/agent-files.md)
+- [An agent skill for lbx](guides/agent-skill.md)
 - [SAM CLI plugin](guides/sam-plugin.md)
 
 # SDKs
