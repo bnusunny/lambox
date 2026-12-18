@@ -17,7 +17,23 @@ skills/lambox/
 
 ## Install
 
-One line, with the [`skills`](https://github.com/vercel-labs/skills) installer (needs Node.js). It installs `skills/lambox` from this repository for every project you open:
+### With lbx
+
+If you already have `lbx`, this is the shortest route. `lbx` carries the skill inside its binary, so it needs neither Node.js nor a network connection, and no AWS credentials:
+
+```sh
+lbx skill install --agent claude-code      # Claude Code, all your projects: ~/.claude/skills/lambox
+lbx skill install --agent kiro-cli      # ~/.kiro/skills/lambox
+lbx skill install --agent codex         # ~/.agents/skills/lambox
+lbx skill install --project             # the current repository's .claude/skills/lambox (add --agent for another agent)
+lbx skill install --dir ~/my/skills     # any skills folder: ~/my/skills/lambox
+```
+
+The skill that lands is the one generated for your `lbx` version, so its flags match your binary. An existing copy that differs (your own edits, or the copy of an older `lbx`) is left alone and the command exits 1 and lists the files that differ. `--force` replaces the whole `lambox` folder. After you upgrade `lbx`, refreshing the copy needs `--force`. A copy that already matches is reported as unchanged. `--print` writes the files to stdout and nothing to disk. `--json` prints one object with the version, the folder and every file written. `--dir` uses the folder you name as given, absolute paths and symlinks included; it refuses only a path with `..` in it, which usually is a typo.
+
+### With npx
+
+If you do not have `lbx` yet, or want a different agent, use the [`skills`](https://github.com/vercel-labs/skills) installer (needs Node.js). It installs `skills/lambox` from this repository for every project you open:
 
 ```sh
 npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
@@ -33,7 +49,7 @@ npx skills add bnusunny/lambox --skill lambox -g -a claude-code -y
 
 Each line was run against `main` in bash and zsh with an empty home directory, and left `SKILL.md` and `references/` in the folder shown.
 
-Without Node.js, use `lbx skill install` ([below](#install-with-lbx)). It needs no download.
+### Clone and link, share, import
 
 To follow later `git pull`s, clone the repository somewhere permanent and link the directory instead (Claude Code and Codex follow symlinked skill folders):
 
@@ -50,20 +66,6 @@ Kiro can also import it: in the Kiro panel, Agent Steering & Skills, choose Impo
 The locations are from each tool's own documentation: [Claude Code](https://code.claude.com/docs/en/skills), [Kiro](https://kiro.dev/docs/skills/) and [Codex](https://learn.chatgpt.com/docs/build-skills). Another tool that reads the Agent Skills format will work if you copy the directory to the folder it names. Restart the agent if the skill does not appear.
 
 The skill on `main` describes the newest `lbx`. If your `lbx` is older, a flag it names may be missing: `lbx COMMAND --help` is what your version accepts.
-
-## Install with lbx
-
-`lbx` carries the skill inside its binary, so this needs neither Node.js nor a network connection, and no AWS credentials:
-
-```sh
-lbx skill install                       # Claude Code, all your projects: ~/.claude/skills/lambox
-lbx skill install --agent kiro-cli      # ~/.kiro/skills/lambox
-lbx skill install --agent codex         # ~/.agents/skills/lambox
-lbx skill install --project             # the current repository's .claude/skills/lambox (add --agent for another agent)
-lbx skill install --dir ~/my/skills     # any skills folder: ~/my/skills/lambox
-```
-
-The skill that lands is the one generated for your `lbx` version, so its flags match your binary. An existing copy that differs (your own edits, or the copy of an older `lbx`) is left alone and the command exits 1 and lists the files that differ. `--force` replaces the whole `lambox` folder, and updating after you upgrade `lbx` needs it. A copy that already matches is reported as unchanged. `--print` writes the files to stdout and nothing to disk. `--json` prints one object with the version, the folder and every file written. `--dir` uses the folder you name as given, absolute paths and symlinks included; it refuses only a path with `..` in it, which usually is a typo.
 
 ## Skill or AGENTS.md?
 
