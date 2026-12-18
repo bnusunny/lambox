@@ -141,6 +141,164 @@
           "short": null,
           "takesValue": true,
           "valueName": "VERSION"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Make a directory persistent in S3 Files after the VM is ready. NAME is the home's name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait",
+          "kind": "flag",
+          "long": "--home",
+          "name": "home",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "NAME"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The S3 Files file system id, `fs-...`",
+          "kind": "flag",
+          "long": "--home-fs",
+          "name": "home_fs",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "FS"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The access point id, `fsap-...`. Its POSIX user owns the files on the mount",
+          "kind": "flag",
+          "long": "--home-ap",
+          "name": "home_ap",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "AP"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "The absolute directory in the VM to make persistent",
+          "kind": "flag",
+          "long": "--home-path",
+          "name": "home_path",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATH"
+        },
+        {
+          "choices": [
+            "auto",
+            "overlay",
+            "tar"
+          ],
+          "default": null,
+          "env": null,
+          "help": "The home's layout. Default: auto",
+          "kind": "flag",
+          "long": "--home-mode",
+          "name": "home_mode",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "HOME_MODE"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "With --home-mode auto, the size in bytes from which a new home is an overlay",
+          "kind": "flag",
+          "long": "--home-auto-threshold",
+          "name": "home_auto_threshold",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "BYTES"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Where the file system is mounted in the VM. Default: /mnt/lambox-home",
+          "kind": "flag",
+          "long": "--home-mount-path",
+          "name": "home_mount_path",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATH"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Local directory for the overlay's upper and work directories and archive staging. Default: /var/lib/lambox-home",
+          "kind": "flag",
+          "long": "--home-state-dir",
+          "name": "home_state_dir",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATH"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "A `tar --exclude` pattern for a tar home's flush. Repeatable",
+          "kind": "flag",
+          "long": "--home-exclude",
+          "name": "home_exclude",
+          "repeatable": true,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "PATTERN"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Seconds between automatic flushes, skipped when nothing changed. 0 turns them off. Default: 300",
+          "kind": "flag",
+          "long": "--home-flush-interval",
+          "name": "home_flush_interval",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "SECONDS"
+        },
+        {
+          "choices": [],
+          "default": null,
+          "env": null,
+          "help": "Generations kept on the mount after a flush. Default: 3",
+          "kind": "flag",
+          "long": "--home-keep",
+          "name": "home_keep",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": true,
+          "valueName": "N"
         }
       ],
       "commands": [],
@@ -151,6 +309,7 @@
             "event": "ready",
             "fields": {
               "endpoint": "string",
+              "home": "object, the daemon's HomeInfo (schema/HomeInfo.schema.json), only with --home",
               "image": "string",
               "logicalId": "string|null",
               "microvmId": "string"
@@ -220,6 +379,7 @@
             "fields": {
               "endpoint": "string",
               "executionRoleArn": "string|null",
+              "home": "object, the daemon's HomeInfo (schema/HomeInfo.schema.json), only when the VM is running and has a home",
               "imageArn": "string",
               "imageVersion": "string",
               "microvmId": "string",
@@ -231,7 +391,7 @@
         ]
       },
       "path": "get",
-      "summary": "Show one MicroVM"
+      "summary": "Show one MicroVM, and its persistent home when a running VM has one"
     },
     {
       "arguments": [
@@ -299,6 +459,20 @@
           "short": null,
           "takesValue": false,
           "valueName": null
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Write a generation of the VM's persistent home first, even if nothing changed. The VM is not suspended when the flush fails",
+          "kind": "flag",
+          "long": "--flush",
+          "name": "flush",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
         }
       ],
       "commands": [],
@@ -308,6 +482,7 @@
           {
             "event": "suspend",
             "fields": {
+              "flush": "object, the daemon's HomeFlush (schema/HomeFlush.schema.json), only with --flush",
               "microvmId": "string",
               "state": "string|null, the state --wait ended in",
               "waited": "boolean"
@@ -381,6 +556,20 @@
           "short": null,
           "takesValue": true,
           "valueName": "ID"
+        },
+        {
+          "choices": [],
+          "default": "false",
+          "env": null,
+          "help": "Write a generation of the VM's persistent home first, even if nothing changed. The VM is not terminated when the flush fails",
+          "kind": "flag",
+          "long": "--flush",
+          "name": "flush",
+          "repeatable": false,
+          "required": false,
+          "short": null,
+          "takesValue": false,
+          "valueName": null
         }
       ],
       "commands": [],
@@ -390,6 +579,7 @@
           {
             "event": "terminate",
             "fields": {
+              "flush": "object, the daemon's HomeFlush (schema/HomeFlush.schema.json), only with --flush",
               "microvmId": "string",
               "state": "string|null, the state --wait ended in",
               "waited": "boolean"
@@ -1273,297 +1463,6 @@
       "name": "agent",
       "path": "agent",
       "summary": "Run a coding agent on a task in a fresh MicroVM"
-    },
-    {
-      "arguments": [],
-      "commands": [
-        {
-          "arguments": [
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": null,
-              "kind": "positional",
-              "long": null,
-              "name": "id",
-              "repeatable": false,
-              "required": true,
-              "short": null,
-              "takesValue": true,
-              "valueName": "ID"
-            },
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": "The S3 Files file system id, `fs-...`",
-              "kind": "flag",
-              "long": "--fs",
-              "name": "fs",
-              "repeatable": false,
-              "required": true,
-              "short": null,
-              "takesValue": true,
-              "valueName": "FS"
-            },
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": "The access point id, `fsap-...`. Its POSIX user owns the files on the mount",
-              "kind": "flag",
-              "long": "--ap",
-              "name": "ap",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "AP"
-            },
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": "Names the home on the mount: `homes/NAME/`",
-              "kind": "flag",
-              "long": "--home-id",
-              "name": "home_id",
-              "repeatable": false,
-              "required": true,
-              "short": null,
-              "takesValue": true,
-              "valueName": "NAME"
-            },
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": "The absolute directory in the VM to make persistent",
-              "kind": "flag",
-              "long": "--path",
-              "name": "path",
-              "repeatable": false,
-              "required": true,
-              "short": null,
-              "takesValue": true,
-              "valueName": "PATH"
-            },
-            {
-              "choices": [
-                "auto",
-                "overlay",
-                "tar"
-              ],
-              "default": "auto",
-              "env": null,
-              "help": null,
-              "kind": "flag",
-              "long": "--mode",
-              "name": "mode",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "MODE"
-            },
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": "With --mode auto, the size in bytes from which a new home is an overlay",
-              "kind": "flag",
-              "long": "--auto-threshold",
-              "name": "auto_threshold",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "BYTES"
-            },
-            {
-              "choices": [],
-              "default": "/mnt/lambox-home",
-              "env": null,
-              "help": "Where the file system is mounted in the VM",
-              "kind": "flag",
-              "long": "--mount-path",
-              "name": "mount_path",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "MOUNT_PATH"
-            },
-            {
-              "choices": [],
-              "default": "/var/lib/lambox-home",
-              "env": null,
-              "help": "Local directory for the overlay's upper and work directories and archive staging",
-              "kind": "flag",
-              "long": "--state-dir",
-              "name": "state_dir",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "STATE_DIR"
-            },
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": "A `tar --exclude` pattern for a tar home's flush. Repeatable",
-              "kind": "flag",
-              "long": "--exclude",
-              "name": "exclude",
-              "repeatable": true,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "PATTERN"
-            },
-            {
-              "choices": [],
-              "default": "300",
-              "env": null,
-              "help": "Seconds between automatic flushes, skipped when nothing changed. 0 turns them off",
-              "kind": "flag",
-              "long": "--flush-interval",
-              "name": "flush_interval",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "FLUSH_INTERVAL"
-            },
-            {
-              "choices": [],
-              "default": "3",
-              "env": null,
-              "help": "Generations kept on the mount after a flush",
-              "kind": "flag",
-              "long": "--keep",
-              "name": "keep",
-              "repeatable": false,
-              "required": false,
-              "short": null,
-              "takesValue": true,
-              "valueName": "KEEP"
-            }
-          ],
-          "commands": [],
-          "name": "up",
-          "output": {
-            "lines": [
-              {
-                "event": null,
-                "fields": {
-                  "ap": "string, when the spec had one",
-                  "cap_dropped": "boolean, true for an overlay",
-                  "fs": "string",
-                  "home_bytes": "number",
-                  "home_id": "string",
-                  "last_flush": "object, the daemon's HomeFlush, after a flush",
-                  "mode": "string: overlay|tar",
-                  "mount_path": "string",
-                  "note": "string, why the layout is not the one asked for",
-                  "path": "string",
-                  "restored_generation": "string, when one was restored",
-                  "setup_millis": "number",
-                  "skipped_generations": "number, stored generations that failed verification"
-                }
-              }
-            ]
-          },
-          "path": "home up",
-          "summary": "Mount an S3 Files file system and make a directory in the VM persistent"
-        },
-        {
-          "arguments": [
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": null,
-              "kind": "positional",
-              "long": null,
-              "name": "id",
-              "repeatable": false,
-              "required": true,
-              "short": null,
-              "takesValue": true,
-              "valueName": "ID"
-            }
-          ],
-          "commands": [],
-          "name": "status",
-          "output": {
-            "lines": [
-              {
-                "event": null,
-                "fields": {
-                  "ap": "string, when the spec had one",
-                  "cap_dropped": "boolean, true for an overlay",
-                  "fs": "string",
-                  "home_bytes": "number",
-                  "home_id": "string",
-                  "last_flush": "object, the daemon's HomeFlush, after a flush",
-                  "mode": "string: overlay|tar",
-                  "mount_path": "string",
-                  "note": "string, why the layout is not the one asked for",
-                  "path": "string",
-                  "restored_generation": "string, when one was restored",
-                  "setup_millis": "number",
-                  "skipped_generations": "number, stored generations that failed verification"
-                }
-              }
-            ]
-          },
-          "path": "home status",
-          "summary": "Show the home the VM has set up"
-        },
-        {
-          "arguments": [
-            {
-              "choices": [],
-              "default": null,
-              "env": null,
-              "help": null,
-              "kind": "positional",
-              "long": null,
-              "name": "id",
-              "repeatable": false,
-              "required": true,
-              "short": null,
-              "takesValue": true,
-              "valueName": "ID"
-            }
-          ],
-          "commands": [],
-          "name": "flush",
-          "output": {
-            "lines": [
-              {
-                "event": null,
-                "fields": {
-                  "archive_bytes": "number",
-                  "files": "number",
-                  "generation": "string",
-                  "millis": "number",
-                  "sha256": "string",
-                  "written": "boolean, false when nothing had changed"
-                }
-              }
-            ]
-          },
-          "path": "home flush",
-          "summary": "Write a new generation of the home now"
-        }
-      ],
-      "name": "home",
-      "path": "home",
-      "summary": "Make a directory in a MicroVM persist in an S3 Files file system"
     },
     {
       "arguments": [],

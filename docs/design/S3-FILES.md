@@ -4,7 +4,7 @@ Status: phase 1 built. The wire contract is `PUT /v1/home`, `GET /v1/home` and `
 
 ## What it does
 
-`lbx home up` mounts an S3 Files file system and makes one directory of the VM persistent. State survives suspend (the VM freezes, nothing is lost), termination and relaunch (a new VM mounts the same home and restores it). Everything under `<mount>/homes/<home_id>/`:
+`lbx run --home` mounts an S3 Files file system and makes one directory of the VM persistent. State survives suspend (the VM freezes, nothing is lost), termination and relaunch (a new VM mounts the same home and restores it). Everything under `<mount>/homes/<home_id>/`:
 
 ```
 gen/<taken_at ms, 13 digits>/{home.tar.zst | upper.tar.zst, manifest.json}   one generation per flush

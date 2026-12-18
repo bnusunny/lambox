@@ -72,33 +72,197 @@ async fn an_aws_error_is_reported_and_in_json_mode_is_an_object_on_stderr() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_vm_without_a_home_reports_not_found_and_a_bad_spec_is_refused() {
+async fn a_vm_without_a_home_has_no_home_in_get_and_refuses_flush() {
     let vm = fake_vm::start(None).await;
     let cp = control_plane(vm.endpoint());
-    let out = lbx(&cp, &["home", "status", "m-1"]).run().await;
-    assert_eq!(out.code, 6, "{}", out.stderr);
-    let out = lbx(&cp, &["home", "flush", "m-1", "--json"]).run().await;
-    assert_eq!(out.code, 6, "{}", out.stderr);
+    let out = lbx(&cp, &["--json", "get", "m-1"]).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.json_lines()[0].get("home").is_none(), "{}", out.stdout);
+    for verb in ["suspend", "terminate"] {
+        let out = lbx(&cp, &[verb, "m-1", "--flush"]).run().await;
+        assert_eq!(out.code, 6, "{verb}: {}", out.stderr);
+    }
+    let out = lbx(&cp, &["list"]).run().await;
+    assert!(
+        out.stdout.contains("RUNNING"),
+        "a failed flush keeps the VM: {}",
+        out.stdout
+    );
+    assert!(vm.requests("/v1/home/flush").len() == 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_home_with_a_bad_spec_fails_and_names_the_running_vm() {
+    let vm = fake_vm::start(None).await;
+    let cp = control_plane(vm.endpoint());
     let out = lbx(
         &cp,
         &[
-            "home",
-            "up",
-            "m-1",
-            "--fs",
-            "bad",
-            "--home-id",
+            "run",
+            "--home",
             "crew",
-            "--path",
+            "--home-fs",
+            "bad",
+            "--home-path",
             "/srv/home",
         ],
     )
     .run()
     .await;
     assert_eq!(out.code, 1, "{}", out.stderr);
+    assert!(out.stderr.contains("m-1 is running"), "{}", out.stderr);
     assert!(
         out.stderr.contains("E_BAD_REQUEST") || out.stderr.contains("fs must"),
         "{}",
+        out.stderr
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_home_sends_only_the_typed_settings_and_get_and_flush_report_the_home() {
+    let vm = fake_vm::start_home().await;
+    let cp = control_plane(vm.endpoint());
+    let out = lbx(
+        &cp,
+        &[
+            "--json",
+            "run",
+            "--home",
+            "crew",
+            "--home-fs",
+            "fs-1",
+            "--home-path",
+            "/srv/home",
+            "--home-mode",
+            "tar",
+            "--home-keep",
+            "5",
+        ],
+    )
+    .run()
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let v = &out.json_lines()[0];
+    assert_eq!(
+        (v["event"].as_str(), v["home"]["home_id"].as_str()),
+        (Some("ready"), Some("crew"))
+    );
+    let sent = vm.homes();
+    assert_eq!(
+        sent[0],
+        serde_json::json!({"fs": "fs-1", "home_id": "crew", "path": "/srv/home",
+                           "mode": "tar", "keep_generations": 5}),
+        "defaults must stay unset"
+    );
+    let sent_run = cp
+        .requests()
+        .into_iter()
+        .find(|r| r.method == "POST" && r.path == format!("{API}/microvms"))
+        .unwrap()
+        .json();
+    assert_eq!(
+        sent_run["imageIdentifier"],
+        image_arn("lambox-home"),
+        "the home image is the default"
+    );
+    assert!(out.stderr.contains("starts lambox-home"), "{}", out.stderr);
+
+    let out = lbx(
+        &cp,
+        &[
+            "run",
+            "demo",
+            "--home",
+            "crew",
+            "--home-fs",
+            "fs-1",
+            "--home-path",
+            "/srv/home",
+        ],
+    )
+    .run()
+    .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let runs: Vec<_> = cp
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.path == format!("{API}/microvms"))
+        .collect();
+    assert_eq!(
+        runs[1].json()["imageIdentifier"],
+        image_arn("demo"),
+        "an image wins"
+    );
+    let out = lbx(&cp, &["--json", "get", "m-1"]).run().await;
+    assert_eq!(out.json_lines()[0]["home"]["path"], "/srv/home");
+    let out = lbx(&cp, &["get", "m-1"]).run().await;
+    assert!(
+        out.stdout.contains("\n  home crew fs-1 at /srv/home: tar"),
+        "{}",
+        out.stdout
+    );
+
+    let out = lbx(&cp, &["--json", "suspend", "m-1", "--flush"])
+        .run()
+        .await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let v = &out.json_lines()[0];
+    assert_eq!(
+        (v["event"].as_str(), v["flush"]["generation"].as_str()),
+        (Some("suspend"), Some("1797500000000"))
+    );
+    let out = lbx(&cp, &["terminate", "m-1", "--flush"]).run().await;
+    assert!(
+        out.stdout.contains("generation 1797500000000: 2048 bytes"),
+        "{}",
+        out.stdout
+    );
+    let out = lbx(&cp, &["list"]).run().await;
+    assert!(out.stdout.contains("TERMINATED"), "{}", out.stdout);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn run_home_without_the_home_image_says_how_to_build_it() {
+    let cp = Stub::start(|_| Resp::ok(serde_json::json!({"items": []})));
+    let out = lbx(
+        &cp,
+        &[
+            "run",
+            "--home",
+            "crew",
+            "--home-fs",
+            "fs-1",
+            "--home-path",
+            "/h",
+        ],
+    )
+    .run()
+    .await;
+    assert_eq!(out.code, 6, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("lbx image ensure image/home --name lambox-home"),
+        "{}",
+        out.stderr
+    );
+    let out = lbx(
+        &cp,
+        &[
+            "run",
+            "nope",
+            "--home",
+            "c",
+            "--home-fs",
+            "f",
+            "--home-path",
+            "/h",
+        ],
+    )
+    .run()
+    .await;
+    assert!(
+        !out.stderr.contains("image ensure"),
+        "only for the default: {}",
         out.stderr
     );
 }

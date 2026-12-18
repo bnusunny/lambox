@@ -1,14 +1,26 @@
 # A persistent home
 
-`lbx home` makes one directory of a MicroVM survive suspend, termination and relaunch by keeping it in an [Amazon S3 Files](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files.html) file system. The VM works on local disk; the file system holds generations of that directory and a new VM restores the newest one.
+`lbx run --home` makes one directory of a MicroVM survive suspend, termination and relaunch by keeping it in an [Amazon S3 Files](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files.html) file system. The VM works on local disk; the file system holds generations of that directory and a new VM restores the newest one.
 
 ```sh
-lbx home up "$id" --fs fs-0123 --ap fsap-0456 --home-id crew-1 --path /home/crew
-lbx home status "$id"
-lbx home flush "$id"          # write a generation now
+lbx run --home crew-1 --home-fs fs-0123 --home-ap fsap-0456 --home-path /home/crew
+lbx get "$id"                  # a running VM's home is listed under the VM
+lbx suspend "$id" --flush      # write a generation now, then suspend
+lbx terminate "$id" --flush    # the same before terminating
 ```
 
-`up` is safe to repeat with the same arguments; different arguments for a VM that has a home fail with `E_HOME_CONFLICT`. Run it from the VM's first request on, before anything works in the directory. A flush also runs every 5 minutes when something changed, before suspend and at terminate.
+`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running and `lbx` prints its id. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
+
+## The image
+
+Without an image, `lbx run --home` starts the image named `lambox-home`, built from [`image/home/Dockerfile`](https://github.com/bnusunny/lambox/blob/main/image/home/Dockerfile). It is `lambox-base` with `amazon-efs-utils` (`mount.s3files`), `nfs-utils`, `stunnel`, `util-linux` (`setpriv`), `tar`, `zstd` and a few inspection tools. Build it once per account and region:
+
+```sh
+lbx image ensure image/home --name lambox-home --privileged \
+  --build-role "$LAMBOX_BUILD_ROLE" --bucket "$LAMBOX_IMAGE_BUCKET"
+```
+
+Name another image to use your own, which must have the same tools: `lbx run my-image --home ...`. A template's own images (plugin mode) are used as they always were. The daemon reports the `home` feature whatever the image has, so a missing tool shows up as a failed setup, not in `lbx health`.
 
 ## What the VM needs
 
@@ -18,17 +30,17 @@ lbx home flush "$id"          # write a generation now
 
 ## Two layouts
 
-| `--mode` | What `--path` is | A flush writes | A restore |
+| `--home-mode` | What `--home-path` is | A flush writes | A restore |
 |---|---|---|---|
 | `tar` | a plain local directory | the whole directory, one `tar.zst` | unpacks it |
 | `overlay` | an overlay: its base (the lower) is on the file system, its changes (the upper) are on local disk | the upper only | unpacks the upper, mounts the overlay |
-| `auto` (default) | `overlay` from `--auto-threshold` bytes (default 2 GiB), else `tar` | | |
+| `auto` (default) | `overlay` from `--home-auto-threshold` bytes (default 2 GiB), else `tar` | | |
 
 Measured on one run each, 51,000 files: restoring a 1 GB home took 7.2 s as tar and 4.9 s as overlay; a 5 GB home 49 s and 10.8 s. Flushing took 7.8 s and 71 s as tar, and 0.3 s as overlay after a day of changes at either size. The price of an overlay is that a lower file is read from the file system the first time it is touched: about 0.6 ms a file when many are read at once, 8 to 10 ms one at a time. Reading all 50,000 small files cold took 31 to 34 s, against 3 s on local disk. Small homes, and homes whose work touches every file, do better as `tar`.
 
-How a new home gets its base: with `overlay`, everything that is in `--path` when `up` runs is copied to the file system once, with 16 writers (51,000 files took 82 s at 1 GB and 120 s at 5 GB), and the overlay is then mounted over `--path`. Put the base in place first (in the image, or with `lbx cp`). The originals stay on local disk, hidden under the mount.
+How a new home gets its base: with `overlay`, everything that is in `--home-path` when the home is set up is copied to the file system once, with 16 writers (51,000 files took 82 s at 1 GB and 120 s at 5 GB), and the overlay is then mounted over `--path`. Put the base in place first (in the image, or with `lbx cp`). The originals stay on local disk, hidden under the mount.
 
-A home keeps its layout. A tar home that grew becomes an overlay when you pass `--mode overlay`, or with `auto` when its last generation was at least the threshold. An overlay is not turned back into a tar home.
+A home keeps its layout. A tar home that grew becomes an overlay when you pass `--home-mode overlay`, or with `auto` when its last generation was at least the threshold. An overlay is not turned back into a tar home.
 
 ## What is on the file system
 
@@ -37,12 +49,12 @@ homes/<home-id>/gen/<ms>/{home.tar.zst|upper.tar.zst, manifest.json}
 homes/<home-id>/lower/<id>/...      (overlay) and <id>.json
 ```
 
-A generation exists once its `manifest.json` is there; it is written after the archive. `up` restores the newest generation whose archive has the manifest's size and SHA-256 (`skipped_generations` counts the ones that did not), and an unverified archive is never unpacked. `--keep` generations stay.
+A generation exists once its `manifest.json` is there; it is written after the archive. The setup restores the newest generation whose archive has the manifest's size and SHA-256 (`skipped_generations` counts the ones that did not), and an unverified archive is never unpacked. `--home-keep` generations stay.
 
 ## Things to know
 
 - **Overlays are mounted without `CAP_DAC_READ_SEARCH`.** With it, every first write to a file in the lower fails with `EIO` on S3 Files. `lambox-init` drops it for the mounting process, checks that it is gone and refuses to mount otherwise. Programs you run are not affected.
-- Files you write are flushed on a schedule, not as you write them. A VM that ends between flushes loses up to `--flush-interval` seconds.
+- Files you write are flushed on a schedule, not as you write them. A VM that ends between flushes loses up to `--home-flush-interval` seconds.
 - Anything written to the file system by another route while an overlay uses it as its lower may be invisible or fail with `ESTALE`. Do not write under `homes/<home-id>/lower/`.
 - The VM can mount any access point its role allows. Keep one role per tenant, or a file system policy that pins the role to one access point.
 - Hard links are not supported on the file system. The copy of the base stores each name as its own file.

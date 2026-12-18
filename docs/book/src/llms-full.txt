@@ -395,15 +395,27 @@ Source: https://lambox.awsguru.dev/docs/guides/persistent-home.html
 
 # A persistent home
 
-`lbx home` makes one directory of a MicroVM survive suspend, termination and relaunch by keeping it in an [Amazon S3 Files](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files.html) file system. The VM works on local disk; the file system holds generations of that directory and a new VM restores the newest one.
+`lbx run --home` makes one directory of a MicroVM survive suspend, termination and relaunch by keeping it in an [Amazon S3 Files](https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-files.html) file system. The VM works on local disk; the file system holds generations of that directory and a new VM restores the newest one.
 
 ```sh
-lbx home up "$id" --fs fs-0123 --ap fsap-0456 --home-id crew-1 --path /home/crew
-lbx home status "$id"
-lbx home flush "$id"          # write a generation now
+lbx run --home crew-1 --home-fs fs-0123 --home-ap fsap-0456 --home-path /home/crew
+lbx get "$id"                  # a running VM's home is listed under the VM
+lbx suspend "$id" --flush      # write a generation now, then suspend
+lbx terminate "$id" --flush    # the same before terminating
 ```
 
-`up` is safe to repeat with the same arguments; different arguments for a VM that has a home fail with `E_HOME_CONFLICT`. Run it from the VM's first request on, before anything works in the directory. A flush also runs every 5 minutes when something changed, before suspend and at terminate.
+`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running and `lbx` prints its id. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
+
+## The image
+
+Without an image, `lbx run --home` starts the image named `lambox-home`, built from [`image/home/Dockerfile`](https://github.com/bnusunny/lambox/blob/main/image/home/Dockerfile). It is `lambox-base` with `amazon-efs-utils` (`mount.s3files`), `nfs-utils`, `stunnel`, `util-linux` (`setpriv`), `tar`, `zstd` and a few inspection tools. Build it once per account and region:
+
+```sh
+lbx image ensure image/home --name lambox-home --privileged \
+  --build-role "$LAMBOX_BUILD_ROLE" --bucket "$LAMBOX_IMAGE_BUCKET"
+```
+
+Name another image to use your own, which must have the same tools: `lbx run my-image --home ...`. A template's own images (plugin mode) are used as they always were. The daemon reports the `home` feature whatever the image has, so a missing tool shows up as a failed setup, not in `lbx health`.
 
 ## What the VM needs
 
@@ -413,17 +425,17 @@ lbx home flush "$id"          # write a generation now
 
 ## Two layouts
 
-| `--mode` | What `--path` is | A flush writes | A restore |
+| `--home-mode` | What `--home-path` is | A flush writes | A restore |
 |---|---|---|---|
 | `tar` | a plain local directory | the whole directory, one `tar.zst` | unpacks it |
 | `overlay` | an overlay: its base (the lower) is on the file system, its changes (the upper) are on local disk | the upper only | unpacks the upper, mounts the overlay |
-| `auto` (default) | `overlay` from `--auto-threshold` bytes (default 2 GiB), else `tar` | | |
+| `auto` (default) | `overlay` from `--home-auto-threshold` bytes (default 2 GiB), else `tar` | | |
 
 Measured on one run each, 51,000 files: restoring a 1 GB home took 7.2 s as tar and 4.9 s as overlay; a 5 GB home 49 s and 10.8 s. Flushing took 7.8 s and 71 s as tar, and 0.3 s as overlay after a day of changes at either size. The price of an overlay is that a lower file is read from the file system the first time it is touched: about 0.6 ms a file when many are read at once, 8 to 10 ms one at a time. Reading all 50,000 small files cold took 31 to 34 s, against 3 s on local disk. Small homes, and homes whose work touches every file, do better as `tar`.
 
-How a new home gets its base: with `overlay`, everything that is in `--path` when `up` runs is copied to the file system once, with 16 writers (51,000 files took 82 s at 1 GB and 120 s at 5 GB), and the overlay is then mounted over `--path`. Put the base in place first (in the image, or with `lbx cp`). The originals stay on local disk, hidden under the mount.
+How a new home gets its base: with `overlay`, everything that is in `--home-path` when the home is set up is copied to the file system once, with 16 writers (51,000 files took 82 s at 1 GB and 120 s at 5 GB), and the overlay is then mounted over `--path`. Put the base in place first (in the image, or with `lbx cp`). The originals stay on local disk, hidden under the mount.
 
-A home keeps its layout. A tar home that grew becomes an overlay when you pass `--mode overlay`, or with `auto` when its last generation was at least the threshold. An overlay is not turned back into a tar home.
+A home keeps its layout. A tar home that grew becomes an overlay when you pass `--home-mode overlay`, or with `auto` when its last generation was at least the threshold. An overlay is not turned back into a tar home.
 
 ## What is on the file system
 
@@ -432,12 +444,12 @@ homes/<home-id>/gen/<ms>/{home.tar.zst|upper.tar.zst, manifest.json}
 homes/<home-id>/lower/<id>/...      (overlay) and <id>.json
 ```
 
-A generation exists once its `manifest.json` is there; it is written after the archive. `up` restores the newest generation whose archive has the manifest's size and SHA-256 (`skipped_generations` counts the ones that did not), and an unverified archive is never unpacked. `--keep` generations stay.
+A generation exists once its `manifest.json` is there; it is written after the archive. The setup restores the newest generation whose archive has the manifest's size and SHA-256 (`skipped_generations` counts the ones that did not), and an unverified archive is never unpacked. `--home-keep` generations stay.
 
 ## Things to know
 
 - **Overlays are mounted without `CAP_DAC_READ_SEARCH`.** With it, every first write to a file in the lower fails with `EIO` on S3 Files. `lambox-init` drops it for the mounting process, checks that it is gone and refuses to mount otherwise. Programs you run are not affected.
-- Files you write are flushed on a schedule, not as you write them. A VM that ends between flushes loses up to `--flush-interval` seconds.
+- Files you write are flushed on a schedule, not as you write them. A VM that ends between flushes loses up to `--home-flush-interval` seconds.
 - Anything written to the file system by another route while an overlay uses it as its lower may be invisible or fail with `ESTALE`. Do not write under `homes/<home-id>/lower/`.
 - The VM can mount any access point its role allows. Keep one role per tenant, or a file system policy that pins the role to one access point.
 - Hard links are not supported on the file system. The copy of the base stores each name as its own file.
@@ -1047,7 +1059,7 @@ Usage: lbx [OPTIONS] <COMMAND>
 Commands:
   run              Start a MicroVM from an image and wait until its daemon is ready. Prints the id
   list             List MicroVMs in the region
-  get              Show one MicroVM
+  get              Show one MicroVM, and its persistent home when a running VM has one
   health           Report the daemon's health and protocol version
   suspend          Suspend a MicroVM
   resume           Resume a suspended MicroVM
@@ -1057,7 +1069,6 @@ Commands:
   sync             Push a local directory into a VM, sending only what changed: `lbx sync ./src ID:/workspace`
   port-forward     Forward a port on this machine's loopback to a port inside the MicroVM
   agent            Run a coding agent on a task in a fresh MicroVM
-  home             Make a directory in a MicroVM persist in an S3 Files file system
   image            Build and manage MicroVM images
   ssh              Open an SSH session in a MicroVM: a loopback-only sshd in the VM, reached through the daemon's tunnel, with a throwaway key. Arguments after `--` go to ssh (options or a remote command)
   plugin-manifest  Print the plugin manifest SAM CLI reads before it launches this binary
@@ -1112,6 +1123,17 @@ Options:
       --execution-role <ARN>           The IAM role the VM runs as. Its credentials reach the guest through the metadata service; without one the VM has no AWS access and no runtime logs. You need iam:PassRole on it [env: LAMBOX_EXECUTION_ROLE=]
       --no-wait                        Return once the platform accepts the VM, without waiting for the daemon
       --image-version <VERSION>        The image version to start. Default: the image's latest active version
+      --home <NAME>                    Make a directory persistent in S3 Files after the VM is ready. NAME is the home's name on the mount: `homes/NAME/`. Needs --home-fs and --home-path; not with --no-wait
+      --home-fs <FS>                   The S3 Files file system id, `fs-...`
+      --home-ap <AP>                   The access point id, `fsap-...`. Its POSIX user owns the files on the mount
+      --home-path <PATH>               The absolute directory in the VM to make persistent
+      --home-mode <HOME_MODE>          The home's layout. Default: auto [possible values: auto, overlay, tar]
+      --home-auto-threshold <BYTES>    With --home-mode auto, the size in bytes from which a new home is an overlay
+      --home-mount-path <PATH>         Where the file system is mounted in the VM. Default: /mnt/lambox-home
+      --home-state-dir <PATH>          Local directory for the overlay's upper and work directories and archive staging. Default: /var/lib/lambox-home
+      --home-exclude <PATTERN>         A `tar --exclude` pattern for a tar home's flush. Repeatable
+      --home-flush-interval <SECONDS>  Seconds between automatic flushes, skipped when nothing changed. 0 turns them off. Default: 300
+      --home-keep <N>                  Generations kept on the mount after a flush. Default: 3
   -h, --help                           Print help
 ```
 
@@ -1133,7 +1155,7 @@ Options:
 ### `lbx get`
 
 ```text
-Show one MicroVM
+Show one MicroVM, and its persistent home when a running VM has one
 
 Usage: lbx get [OPTIONS] <ID>
 
@@ -1179,6 +1201,7 @@ Arguments:
 Options:
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --wait               
+      --flush              Write a generation of the VM's persistent home first, even if nothing changed. The VM is not suspended when the flush fails
       --profile <PROFILE>  AWS profile
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
       --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
@@ -1215,6 +1238,7 @@ Arguments:
   <ID>  
 
 Options:
+      --flush              Write a generation of the VM's persistent home first, even if nothing changed. The VM is not terminated when the flush fails
       --region <REGION>    AWS region. Defaults to the AWS configuration
       --profile <PROFILE>  AWS profile
       --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
@@ -1482,135 +1506,6 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
-```
-
-### `lbx home`
-
-```text
-Make a directory in a MicroVM persist in an S3 Files file system
-
-Usage: lbx home [OPTIONS] <COMMAND>
-
-Commands:
-  up      Mount an S3 Files file system and make a directory in the VM persistent
-  status  Show the home the VM has set up
-  flush   Write a new generation of the home now
-  help    Print this message or the help of the given subcommand(s)
-
-Options:
-      --region <REGION>    AWS region. Defaults to the AWS configuration
-      --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
-  -h, --help               Print help
-```
-
-#### `lbx home up`
-
-```text
-Mount an S3 Files file system and make a directory in the VM persistent.
-
-The newest verified generation of the home is restored before anything else. A home is either a plain local directory flushed as one archive (`tar`) or an overlay whose base lives on the mount and whose changes are flushed (`overlay`). `auto` picks an overlay from --auto-threshold bytes. A home that already has generations keeps its layout. The image needs amazon-efs-utils 4.0.0 or later and `additionalOsCapabilities: ["ALL"]`.
-
-Usage: lbx home up [OPTIONS] --fs <FS> --home-id <NAME> --path <PATH> <ID>
-
-Arguments:
-  <ID>
-          
-
-Options:
-      --fs <FS>
-          The S3 Files file system id, `fs-...`
-
-      --region <REGION>
-          AWS region. Defaults to the AWS configuration
-
-      --ap <AP>
-          The access point id, `fsap-...`. Its POSIX user owns the files on the mount
-
-      --profile <PROFILE>
-          AWS profile
-
-      --home-id <NAME>
-          Names the home on the mount: `homes/NAME/`
-
-      --json
-          Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
-
-      --context <FILE>
-          A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
-
-      --path <PATH>
-          The absolute directory in the VM to make persistent
-
-      --mode <MODE>
-          [default: auto]
-          [possible values: auto, overlay, tar]
-
-      --auto-threshold <BYTES>
-          With --mode auto, the size in bytes from which a new home is an overlay
-
-      --mount-path <MOUNT_PATH>
-          Where the file system is mounted in the VM
-          
-          [default: /mnt/lambox-home]
-
-      --state-dir <STATE_DIR>
-          Local directory for the overlay's upper and work directories and archive staging
-          
-          [default: /var/lib/lambox-home]
-
-      --exclude <PATTERN>
-          A `tar --exclude` pattern for a tar home's flush. Repeatable
-
-      --flush-interval <FLUSH_INTERVAL>
-          Seconds between automatic flushes, skipped when nothing changed. 0 turns them off
-          
-          [default: 300]
-
-      --keep <KEEP>
-          Generations kept on the mount after a flush
-          
-          [default: 3]
-
-  -h, --help
-          Print help (see a summary with '-h')
-```
-
-#### `lbx home status`
-
-```text
-Show the home the VM has set up
-
-Usage: lbx home status [OPTIONS] <ID>
-
-Arguments:
-  <ID>  
-
-Options:
-      --region <REGION>    AWS region. Defaults to the AWS configuration
-      --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
-  -h, --help               Print help
-```
-
-#### `lbx home flush`
-
-```text
-Write a new generation of the home now
-
-Usage: lbx home flush [OPTIONS] <ID>
-
-Arguments:
-  <ID>  
-
-Options:
-      --region <REGION>    AWS region. Defaults to the AWS configuration
-      --profile <PROFILE>  AWS profile
-      --json               Print JSON instead of text: results as one JSON object per line on stdout, a failure as one JSON object on stderr. Also set by `SAM_OUTPUT_MODE=json` or `LAMBOX_OUTPUT_MODE=json`
-      --context <FILE>     A SAM CLI plugin context file (schema 1) to take the project's settings from. SAM CLI passes its own as `SAM_CONTEXT_FILE`; `LAMBOX_CONTEXT_FILE` also works
-  -h, --help               Print help
 ```
 
 ### `lbx image`
@@ -2078,7 +1973,7 @@ The design notes live in [`docs/design`](https://github.com/bnusunny/lambox/tree
 | [`EXEC-ONE-REQUEST.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/EXEC-ONE-REQUEST.md) | A design, not built: starting and streaming a command on one WebSocket, one request instead of three. |
 | [`LBX-SYNC.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/LBX-SYNC.md) | `lbx sync`: a one-way push of local changes, with `--watch`, and the daemon's manifest and remove routes. |
 | [`CREDENTIAL-BROKER.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CREDENTIAL-BROKER.md) | Sessions, network fences and brokered AWS and git credentials. |
-| [`S3-FILES.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/S3-FILES.md) | `lbx home`: a persistent home on S3 Files, overlay and tar layouts, flush and restore. |
+| [`S3-FILES.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/S3-FILES.md) | `lbx run --home`: a persistent home on S3 Files, overlay and tar layouts, flush and restore. |
 | [`REMOTE-EXECUTOR.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/REMOTE-EXECUTOR.md) | A sketch, not built: the agent runs outside and the VM runs its tools. |
 | [`VIRTUAL-FUNCTIONS.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/VIRTUAL-FUNCTIONS.md) | A design, not built: typed calls from a VM to Lambda with credentials kept out of reach. |
 | [`CONTEXT-SCHEMA-ADDITION.md`](https://github.com/bnusunny/lambox/blob/main/docs/design/CONTEXT-SCHEMA-ADDITION.md) | The `microvm_images` addition to SAM CLI's plugin context. |

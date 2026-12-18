@@ -170,39 +170,6 @@ const HEALTH: [(&str, &str); 6] = [
     ),
 ];
 
-/// `lbx home up` and `lbx home status`: the daemon's `HomeInfo`, `schema/HomeInfo.schema.json`.
-const HOME_INFO: [(&str, &str); 13] = [
-    ("home_id", "string"),
-    ("path", "string"),
-    ("fs", "string"),
-    ("ap", "string, when the spec had one"),
-    ("mount_path", "string"),
-    ("mode", "string: overlay|tar"),
-    ("cap_dropped", "boolean, true for an overlay"),
-    ("restored_generation", "string, when one was restored"),
-    (
-        "skipped_generations",
-        "number, stored generations that failed verification",
-    ),
-    ("home_bytes", "number"),
-    ("setup_millis", "number"),
-    ("note", "string, why the layout is not the one asked for"),
-    (
-        "last_flush",
-        "object, the daemon's HomeFlush, after a flush",
-    ),
-];
-
-/// `lbx home flush`: the daemon's `HomeFlush`, `schema/HomeFlush.schema.json`.
-const HOME_FLUSH: [(&str, &str); 6] = [
-    ("generation", "string"),
-    ("written", "boolean, false when nothing had changed"),
-    ("archive_bytes", "number"),
-    ("sha256", "string"),
-    ("files", "number"),
-    ("millis", "number"),
-];
-
 const VM_INFO: [(&str, &str); 8] = [
     ("microvmId", "string"),
     ("state", "string"),
@@ -213,6 +180,12 @@ const VM_INFO: [(&str, &str); 8] = [
     ("stateReason", "string|null"),
     ("executionRoleArn", "string|null"),
 ];
+
+const HOME_FIELD: &str = "object, the daemon's HomeInfo (schema/HomeInfo.schema.json), only when the VM is running and has a home";
+const FLUSH_FIELD: &str =
+    "object, the daemon's HomeFlush (schema/HomeFlush.schema.json), only with --flush";
+const RUN_HOME_FIELD: &str =
+    "object, the daemon's HomeInfo (schema/HomeInfo.schema.json), only with --home";
 
 const LIFECYCLE: [(&str, &str); 3] = [
     ("microvmId", "string"),
@@ -307,6 +280,13 @@ pub fn outputs() -> Map<String, Value> {
     let one = |l: Value| json!({"lines": [l]});
     let many = |l: Vec<Value>| json!({"lines": l});
     let lifecycle = |event: &str| one(line(Some(event), &LIFECYCLE));
+    let flushing = |event: &str| {
+        let mut f = LIFECYCLE.to_vec();
+        f.push(("flush", FLUSH_FIELD));
+        one(line(Some(event), &f))
+    };
+    let mut get = VM_INFO.to_vec();
+    get.push(("home", HOME_FIELD));
     let mut m = Map::new();
     let mut put = |k: &str, v: Value| {
         m.insert(k.to_string(), v);
@@ -321,6 +301,7 @@ pub fn outputs() -> Map<String, Value> {
                     ("endpoint", "string"),
                     ("image", "string"),
                     ("logicalId", "string|null"),
+                    ("home", RUN_HOME_FIELD),
                 ],
             ),
             line(
@@ -338,14 +319,11 @@ pub fn outputs() -> Map<String, Value> {
         ]),
     );
     put("list", one(line(None, &VM_INFO)));
-    put("get", one(line(None, &VM_INFO)));
+    put("get", one(line(None, &get)));
     put("health", one(line(None, &HEALTH)));
-    put("home up", one(line(None, &HOME_INFO)));
-    put("home status", one(line(None, &HOME_INFO)));
-    put("home flush", one(line(None, &HOME_FLUSH)));
-    put("suspend", lifecycle("suspend"));
+    put("suspend", flushing("suspend"));
     put("resume", lifecycle("resume"));
-    put("terminate", lifecycle("terminate"));
+    put("terminate", flushing("terminate"));
     put(
         "exec",
         many(vec![
