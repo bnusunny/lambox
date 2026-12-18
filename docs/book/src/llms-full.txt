@@ -404,7 +404,7 @@ lbx suspend "$id" --flush      # write a generation now, then suspend
 lbx terminate "$id" --flush    # the same before terminating
 ```
 
-`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running and `lbx` prints its id. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
+`--home NAME` names the home on the file system (`homes/NAME/`) and needs `--home-fs` and `--home-path`. It sets the home up once the VM is ready, before anything else runs, so it cannot be combined with `--no-wait`. Only the options you type are sent, so the same home put by `lbx` and by an SDK is the same home. The same home with different settings fails with `E_HOME_CONFLICT`. If the setup fails the VM stays running. `lbx` prints its id on stdout before the setup starts (in `--json` mode as a `started` event), so a script can find it. A flush also runs every 5 minutes when something changed, before suspend and at terminate; `--flush` writes one even when nothing changed, and stops `suspend` or `terminate` when it fails.
 
 ## The image
 
@@ -433,7 +433,7 @@ Name another image to use your own, which must have the same tools: `lbx run my-
 
 Measured on one run each, 51,000 files: restoring a 1 GB home took 7.2 s as tar and 4.9 s as overlay; a 5 GB home 49 s and 10.8 s. Flushing took 7.8 s and 71 s as tar, and 0.3 s as overlay after a day of changes at either size. The price of an overlay is that a lower file is read from the file system the first time it is touched: about 0.6 ms a file when many are read at once, 8 to 10 ms one at a time. Reading all 50,000 small files cold took 31 to 34 s, against 3 s on local disk. Small homes, and homes whose work touches every file, do better as `tar`.
 
-How a new home gets its base: with `overlay`, everything that is in `--home-path` when the home is set up is copied to the file system once, with 16 writers (51,000 files took 82 s at 1 GB and 120 s at 5 GB), and the overlay is then mounted over `--path`. Put the base in place first (in the image, or with `lbx cp`). The originals stay on local disk, hidden under the mount.
+How a new home gets its base: with `overlay`, everything that is in `--home-path` when the home is set up is copied to the file system once, with 16 writers (51,000 files took 82 s at 1 GB and 120 s at 5 GB), and the overlay is then mounted over `--home-path`. Put the base in place first (in the image, or with `lbx cp`). The originals stay on local disk, hidden under the mount.
 
 A home keeps its layout. A tar home that grew becomes an overlay when you pass `--home-mode overlay`, or with `auto` when its last generation was at least the threshold. An overlay is not turned back into a tar home.
 

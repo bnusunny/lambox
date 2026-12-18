@@ -498,16 +498,19 @@ fn print_copied(json: bool, done: &cp::Copied) {
     }
 }
 
+const HOME_LOOKUP: Duration = Duration::from_secs(5);
+
 /// The home of a running VM. Failing to reach the daemon is a warning: `get` still shows
 /// the VM.
 async fn home_of(microvms: &Microvms, info: &Info) -> Option<HomeInfo> {
     if info.state != "RUNNING" {
         return None;
     }
-    let found = match microvms.daemon(&info.microvm_id).await {
-        Ok(daemon) => home::status(&daemon).await,
-        Err(e) => Err(e),
-    };
+    // One short look: a daemon that does not answer must not hold `get` for a minute.
+    let look = async { home::status(&microvms.daemon(&info.microvm_id).await?).await };
+    let found = tokio::time::timeout(HOME_LOOKUP, look)
+        .await
+        .unwrap_or_else(|_| Err(Error::Timeout(format!("no answer within {HOME_LOOKUP:?}"))));
     found.unwrap_or_else(|e| {
         eprintln!(
             "lbx: warning: could not read the home of {}: {e}",
@@ -641,7 +644,7 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             let options = run_options(run, choice.identifier.clone());
             let started = microvms.run(&options).await.map_err(|e| match e {
                 Error::NotFound(m) if defaulted_home_image => Error::NotFound(format!(
-                    "{m}; build it with `lbx image ensure image/home --name {} --privileged`",
+                    "{m}; build it from image/home in the lambox repository with `lbx image ensure image/home --name {} --privileged --build-role <BUILD_ROLE_ARN> --bucket <BUCKET>`",
                     home::DEFAULT_IMAGE
                 )),
                 e => e,
@@ -674,12 +677,32 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
             }
             let home_info = match &home_spec {
                 Some(spec) => {
+                    // The id goes to stdout before the setup, which can take minutes and
+                    // can fail: the caller must be able to find the running VM.
+                    if s.json {
+                        println!(
+                            "{}",
+                            serde_json::json!({"event": "started", "microvmId": started.microvm_id})
+                        );
+                    } else {
+                        println!("{}", started.microvm_id);
+                    }
                     let daemon = Daemon::platform(
                         microvms.client().clone(),
                         &started.microvm_id,
                         &started.endpoint,
                     );
-                    Some(daemon.home_put(spec).await.inspect_err(|_| {
+                    let put = tokio::select! {
+                        put = daemon.home_put(spec) => put,
+                        () = signals::terminate() => {
+                            eprintln!(
+                                "lbx: stopped while the home was being set up; {} is running",
+                                started.microvm_id
+                            );
+                            return Ok(signals::TERMINATED);
+                        }
+                    };
+                    Some(put.inspect_err(|_| {
                         eprintln!(
                             "lbx: the home was not set up; {} is running",
                             started.microvm_id
@@ -700,11 +723,11 @@ async fn dispatch(cli: Cli, matches: &ArgMatches) -> Result<i32> {
                     line["home"] = serde_json::json!(h);
                 }
                 println!("{line}");
+            } else if let Some(h) = &home_info {
+                // The id was printed before the setup.
+                eprintln!("Home: {}", home::info_text(h));
             } else {
                 println!("{}", started.microvm_id);
-                if let Some(h) = &home_info {
-                    eprintln!("Home: {}", home::info_text(h));
-                }
             }
         }
         Command::List => {

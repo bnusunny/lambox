@@ -560,8 +560,10 @@ impl Runner for SysRunner {
         for ((stage, code), text) in stages.iter().zip(codes).zip(&errors) {
             ok &= code == Some(0) || tar_saw_changes(stage, code, text);
         }
-        let stderr = errors
-            .into_iter()
+        let stderr = stages
+            .iter()
+            .zip(errors)
+            .map(|(stage, text)| without_tar_notes(stage, &text))
             .filter(|t| !t.is_empty())
             .collect::<Vec<_>>()
             .join("; ");
@@ -581,16 +583,39 @@ impl Runner for SysRunner {
 }
 
 const TAR_CHANGED: &str = "file changed as we read it";
+const TAR_NOTES: [&str; 2] = [TAR_CHANGED, "socket ignored"];
+
+fn is_tar(stage: &[String]) -> bool {
+    stage
+        .first()
+        .is_some_and(|p| p.rsplit('/').next() == Some("tar"))
+}
 
 /// GNU tar exits 1 when a file changed while it was read, which a live home does. The archive
-/// is complete for every other file, so that exit is a success whose only message is the
-/// warning. Any other message or exit status is a failure.
+/// is complete for every other file, so that exit is a success whose only messages are such
+/// notes (a changed file, an ignored socket). Any other message or exit status is a failure.
 fn tar_saw_changes(stage: &[String], code: Option<i32>, stderr: &str) -> bool {
-    let is_tar = stage
-        .first()
-        .is_some_and(|p| p.rsplit('/').next() == Some("tar"));
-    let mut lines = stderr.lines().filter(|l| !l.trim().is_empty()).peekable();
-    is_tar && code == Some(1) && lines.peek().is_some() && lines.all(|l| l.contains(TAR_CHANGED))
+    let mut lines = stderr.lines().filter(|l| !l.trim().is_empty());
+    let (all, changed) = lines.by_ref().fold((true, false), |(all, changed), l| {
+        (
+            all && TAR_NOTES.iter().any(|n| l.contains(n)),
+            changed || l.contains(TAR_CHANGED),
+        )
+    });
+    is_tar(stage) && code == Some(1) && all && changed
+}
+
+/// The stderr of a stage, without the notes tar prints about a live home, which are not
+/// worth a warning on every flush.
+fn without_tar_notes(stage: &[String], stderr: &str) -> String {
+    if !is_tar(stage) {
+        return stderr.to_string();
+    }
+    stderr
+        .lines()
+        .filter(|l| !TAR_NOTES.iter().any(|n| l.contains(n)))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 struct Codec {
@@ -1962,15 +1987,25 @@ mod tests {
         let changed = tool(&dir.join("a"), "tar", &format!("echo data; {msg}; exit 1"));
         let r = run(&changed);
         assert!(r.ok, "{r:?}");
-        assert!(r.stderr.contains("file changed as we read it"));
+        assert_eq!(r.stderr, "", "a benign note is not a warning");
         assert_eq!(fs::read_to_string(&out).unwrap(), "data\n");
+        // A socket in the tree adds a second benign line; any other line stays fatal.
+        let sock = "echo 'tar: ./sock: socket ignored' >&2";
+        let both = tool(&dir.join("f"), "tar", &format!("{msg}; {sock}; exit 1"));
+        assert!(run(&both).ok);
+        let sock_only = tool(&dir.join("g"), "tar", &format!("{sock}; exit 1"));
+        assert!(!run(&sock_only).ok);
+        let sock_zero = tool(&dir.join("h"), "tar", &format!("{sock}; exit 0"));
+        let r = run(&sock_zero);
+        assert!((r.ok, r.stderr.as_str()) == (true, ""), "{r:?}");
         // Another message, another status, another program, or no message: still a failure.
         let other = tool(
             &dir.join("b"),
             "tar",
             &format!("{msg}; echo 'tar: x: Cannot open' >&2; exit 1"),
         );
-        assert!(!run(&other).ok);
+        let r = run(&other);
+        assert!(!r.ok && r.stderr.contains("Cannot open"), "{r:?}");
         let two = tool(&dir.join("c"), "tar", &format!("{msg}; exit 2"));
         assert!(!run(&two).ok);
         let silent = tool(&dir.join("d"), "tar", "exit 1");

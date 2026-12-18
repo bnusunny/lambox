@@ -64,6 +64,14 @@ const ONCE: Retry = Retry {
     attempt_timeout: Some(ATTEMPT_TIMEOUT),
 };
 
+/// A request that may run for minutes (a home restore or flush): no attempt timeout, and no
+/// resend after an unknown outcome, because the daemon answers a second flush with a conflict
+/// while the first still runs. Answers that say they are retryable are still retried.
+const LONG: Retry = Retry {
+    idempotent: false,
+    attempt_timeout: None,
+};
+
 /// A download: idempotent, and as long as the data takes.
 const TRANSFER: Retry = Retry {
     idempotent: true,
@@ -500,7 +508,8 @@ impl Daemon {
     /// home; another spec fails with `E_HOME_CONFLICT`. Needs `home`.
     pub async fn home_put(&self, spec: &HomeSpec) -> Result<HomeInfo> {
         let body = serde_json::to_vec(spec).map_err(|e| Error::Invalid(e.to_string()))?;
-        self.json(Method::PUT, "/v1/home", Some(body)).await
+        self.json_with(Method::PUT, "/v1/home", Some(body), LONG)
+            .await
     }
 
     /// The home this VM has set up, or `E_FS_NOT_FOUND`.
@@ -510,7 +519,8 @@ impl Daemon {
 
     /// Write a new generation of the home now, whether or not anything changed.
     pub async fn home_flush(&self) -> Result<HomeFlush> {
-        self.json(Method::POST, "/v1/home/flush", None).await
+        self.json_with(Method::POST, "/v1/home/flush", None, LONG)
+            .await
     }
 
     // --------------------------------------------------------------------------- exec
@@ -1235,6 +1245,8 @@ mod tests {
         Answer(u16, &'static str),
         /// Read the request and never answer.
         Stall,
+        /// Read the request, wait longer than a control attempt may take, then answer 200.
+        Slow(&'static str),
         /// Complete a WebSocket upgrade.
         Upgrade,
         /// Read the request and close the connection.
@@ -1267,6 +1279,16 @@ mod tests {
                             let mut buf = [0u8; 4096];
                             let _ = sock.read(&mut buf).await;
                             let _ = sock.write_all(b"\x00\x01 not http\r\n\r\n").await;
+                        }
+                        Step::Slow(body) => {
+                            let mut buf = [0u8; 4096];
+                            let _ = sock.read(&mut buf).await;
+                            tokio::time::sleep(ATTEMPT_TIMEOUT * 3).await;
+                            let reply = format!(
+                                "HTTP/1.1 200 X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = sock.write_all(reply.as_bytes()).await;
                         }
                         Step::Stall => {
                             let mut buf = [0u8; 4096];
@@ -1315,6 +1337,37 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    const FLUSHED: &str =
+        r#"{"generation":"1","written":true,"archive_bytes":1,"sha256":"ab","files":1,"millis":1}"#;
+    const HOME: &str = r#"{"home_id":"h","path":"/h","fs":"fs-1","mount_path":"/m","mode":"tar","cap_dropped":false,"skipped_generations":0,"home_bytes":1,"setup_millis":1}"#;
+
+    #[tokio::test]
+    async fn a_flush_slower_than_a_control_attempt_is_not_sent_again() {
+        let (base, seen) = scripted(vec![
+            Step::Slow(FLUSHED),
+            Step::Answer(
+                409,
+                r#"{"code":"E_HOME_CONFLICT","message":"x","retryable":false}"#,
+            ),
+        ])
+        .await;
+        let flushed = Daemon::direct(&base).home_flush().await.unwrap();
+        assert!(flushed.written);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_home_setup_slower_than_a_control_attempt_waits_for_its_answer() {
+        let (base, seen) = scripted(vec![Step::Slow(HOME), Step::Answer(200, HOME)]).await;
+        let spec: HomeSpec = serde_json::from_value(serde_json::json!(
+            {"fs": "fs-1", "home_id": "h", "path": "/h"}
+        ))
+        .unwrap();
+        let info = Daemon::direct(&base).home_put(&spec).await.unwrap();
+        assert_eq!(info.home_id, "h");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

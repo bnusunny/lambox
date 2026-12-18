@@ -2,8 +2,8 @@
 //! (`docs/guides/persistent-home.md`).
 
 use clap::{Args, ValueEnum};
-use lambox::proto::{HomeFlush, HomeInfo, HomeMode, HomeSpec};
-use lambox::{Daemon, Error, Result};
+use lambox::proto::{ErrorCode, HomeFlush, HomeInfo, HomeMode, HomeSpec};
+use lambox::{Daemon, Result};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ModeArg {
@@ -104,11 +104,12 @@ impl HomeArgs {
     }
 }
 
-/// The home of a running VM, or `None` when it has none.
+/// The home of a running VM, or `None` when it has none (the daemon answers
+/// `E_FS_NOT_FOUND`).
 pub async fn status(daemon: &Daemon) -> Result<Option<HomeInfo>> {
     match daemon.home_get().await {
         Ok(info) => Ok(Some(info)),
-        Err(Error::NotFound(_)) => Ok(None),
+        Err(e) if e.code() == Some(ErrorCode::FsNotFound) => Ok(None),
         Err(e) => Err(e),
     }
 }

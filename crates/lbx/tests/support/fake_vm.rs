@@ -7,6 +7,7 @@
 //! the shell script a test names for each command the CLI sends, instead of the command.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::{Body, to_bytes};
@@ -39,9 +40,12 @@ struct State_ {
     home: bool,
     script: Option<Script>,
     seen: Arc<Mutex<Seen>>,
+    stall_home: Arc<AtomicBool>,
 }
 
 pub struct Vm {
+    /// While set, a `/v1/home` request is read and never answered.
+    pub stall_home: Arc<AtomicBool>,
     pub port: u16,
     pub seen: Arc<Mutex<Seen>>,
 }
@@ -106,11 +110,13 @@ async fn start_with(script: Option<Script>, legacy: bool, home: bool) -> Vm {
         },
     ));
     let seen = Arc::new(Mutex::new(Seen::default()));
+    let stall_home = Arc::new(AtomicBool::new(false));
     let state = Arc::new(State_ {
         legacy,
         home,
         script,
         seen: seen.clone(),
+        stall_home: stall_home.clone(),
     });
     let app = lambox_init::router(shared).layer(middleware::from_fn_with_state(state, wrapper));
     tokio::spawn(async move {
@@ -128,7 +134,11 @@ async fn start_with(script: Option<Script>, legacy: bool, home: bool) -> Vm {
         .send()
         .await
         .unwrap();
-    Vm { port, seen }
+    Vm {
+        stall_home,
+        port,
+        seen,
+    }
 }
 
 fn reply(status: StatusCode, body: Value) -> Response {
@@ -155,6 +165,9 @@ async fn wrapper(State(st): State<Arc<State_>>, req: Request, next: Next) -> Res
         );
     }
     let mut req = req;
+    if path.starts_with("/v1/home") && st.stall_home.load(Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_secs(600)).await;
+    }
     if st.home && path.starts_with("/v1/home") {
         return fake_home(&st, &method, &path, req).await;
     }

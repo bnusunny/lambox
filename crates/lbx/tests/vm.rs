@@ -78,6 +78,7 @@ async fn a_vm_without_a_home_has_no_home_in_get_and_refuses_flush() {
     let out = lbx(&cp, &["--json", "get", "m-1"]).run().await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(out.json_lines()[0].get("home").is_none(), "{}", out.stdout);
+    assert_eq!(out.stderr, "", "no home is not a warning");
     for verb in ["suspend", "terminate"] {
         let out = lbx(&cp, &[verb, "m-1", "--flush"]).run().await;
         assert_eq!(out.code, 6, "{verb}: {}", out.stderr);
@@ -110,6 +111,7 @@ async fn run_home_with_a_bad_spec_fails_and_names_the_running_vm() {
     .run()
     .await;
     assert_eq!(out.code, 1, "{}", out.stderr);
+    assert_eq!(out.stdout, "m-1\n", "the id is on stdout for a script");
     assert!(out.stderr.contains("m-1 is running"), "{}", out.stderr);
     assert!(
         out.stderr.contains("E_BAD_REQUEST") || out.stderr.contains("fs must"),
@@ -142,7 +144,13 @@ async fn run_home_sends_only_the_typed_settings_and_get_and_flush_report_the_hom
     .run()
     .await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    let v = &out.json_lines()[0];
+    let lines = out.json_lines();
+    assert_eq!(
+        lines[0]["event"], "started",
+        "the id comes before the setup"
+    );
+    assert_eq!(lines[0]["microvmId"], "m-1");
+    let v = lines.last().unwrap();
     assert_eq!(
         (v["event"].as_str(), v["home"]["home_id"].as_str()),
         (Some("ready"), Some("crew"))
@@ -240,8 +248,10 @@ async fn run_home_without_the_home_image_says_how_to_build_it() {
     .await;
     assert_eq!(out.code, 6, "{}", out.stderr);
     assert!(
-        out.stderr
-            .contains("lbx image ensure image/home --name lambox-home"),
+        out.stderr.contains(
+            "lbx image ensure image/home --name lambox-home --privileged \
+             --build-role <BUILD_ROLE_ARN> --bucket <BUCKET>"
+        ),
         "{}",
         out.stderr
     );
@@ -265,4 +275,64 @@ async fn run_home_without_the_home_image_says_how_to_build_it() {
         "only for the default: {}",
         out.stderr
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_does_not_wait_for_a_daemon_that_does_not_answer() {
+    let vm = fake_vm::start_home().await;
+    vm.stall_home
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let cp = control_plane(vm.endpoint());
+    let started = std::time::Instant::now();
+    let out = lbx(&cp, &["get", "m-1"]).run().await;
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert!(out.stdout.starts_with("m-1"), "{}", out.stdout);
+    assert!(
+        out.stderr.contains("could not read the home of m-1"),
+        "{}",
+        out.stderr
+    );
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_during_the_home_setup_ends_run_and_the_id_is_on_stdout() {
+    let vm = fake_vm::start_home().await;
+    vm.stall_home
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let cp = control_plane(vm.endpoint());
+    let mut child = lbx(
+        &cp,
+        &[
+            "run",
+            "--home",
+            "crew",
+            "--home-fs",
+            "fs-1",
+            "--home-path",
+            "/h",
+        ],
+    )
+    .spawn();
+    for _ in 0..200 {
+        if !vm.requests("/v1/home").is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(
+        !vm.requests("/v1/home").is_empty(),
+        "the setup never started"
+    );
+    child.signal("TERM");
+    let mut stdout = child.take_stdout();
+    let (code, text) = tokio::task::spawn_blocking(move || {
+        let code = child.wait_code();
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut stdout, &mut text).unwrap();
+        (code, text)
+    })
+    .await
+    .unwrap();
+    assert_eq!((code, text.as_str()), (143, "m-1\n"));
 }
