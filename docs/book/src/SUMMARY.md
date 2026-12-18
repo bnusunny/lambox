@@ -18,6 +18,7 @@
 - [Coding agents](guides/agents.md)
 - [For coding agents: schema and llms.txt](guides/agent-files.md)
 - [An agent skill for lbx](guides/agent-skill.md)
+- [Benchmarking the agent skill](guides/skill-bench.md)
 - [SAM CLI plugin](guides/sam-plugin.md)
 
 # SDKs

@@ -12,11 +12,20 @@ name: e2e
 # beside them. The home job (the persistent home, on an S3 Files file system) follows the suites
 # and builds its own image; it is skipped with a notice until the repository variables
 # LAMBOX_E2E_HOME_FS, LAMBOX_E2E_HOME_AP and LAMBOX_E2E_HOME_ROLE_ARN are set (see
-# docs/design/E2E-HOME.md). cleanup runs last, whatever failed.
+# docs/design/E2E-HOME.md). The skill-bench job (Claude Code with and without the agent skill,
+# on Amazon Bedrock) follows them; it is skipped with a notice until the repository variable
+# LAMBOX_SKILL_BENCH_MODEL is set (docs/book/src/guides/skill-bench.md). cleanup runs last,
+# whatever failed.
 on:
   schedule:
     - cron: "17 9 * * *"
   workflow_dispatch:
+    inputs:
+      skill_bench:
+        description: "Skill benchmark tasks: core (the nightly subset), full, or off"
+        type: choice
+        options: [core, full, "off"]
+        default: core
 
 permissions:
   contents: read
@@ -250,10 +259,94 @@ jobs:
       - if: ${{ steps.want.outputs.run == 'true' && !cancelled() }}
         run: sdks/python/.venv/bin/python tools/e2e/python_sdk_home_e2e.py "$HOME_IMAGE"
 
+  # Layer B of the skill benchmark: Claude Code does tasks with this commit's lbx on real VMs
+  # from the suites' image, once with the agent skill and once without, and is scored on what
+  # happened. Claude Code reaches the model through Amazon Bedrock with this job's role
+  # (CLAUDE_CODE_USE_BEDROCK), so it needs no API key, but the role needs bedrock:InvokeModel
+  # (image/probe/iam/ci-e2e-bedrock-policy.json). Without LAMBOX_SKILL_BENCH_MODEL it only
+  # prints a notice. The nightly run is the core subset; workflow_dispatch can run the full suite.
+  skill-bench:
+    needs: [build-cli, image, suite, home]
+    if: ${{ always() && needs.image.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: aws-e2e
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      actions: read # the earlier runs' history artifact
+    env:
+      MODEL: ${{ vars.LAMBOX_SKILL_BENCH_MODEL }}
+      SUITE: ${{ inputs.skill_bench || 'core' }}
+      CLAUDE_CODE_VERSION: 2.1.352
+      LAMBOX_E2E_HOME_FS: ${{ vars.LAMBOX_E2E_HOME_FS }}
+      LAMBOX_E2E_HOME_AP: ${{ vars.LAMBOX_E2E_HOME_AP }}
+      LAMBOX_E2E_HOME_ROLE_ARN: ${{ vars.LAMBOX_E2E_HOME_ROLE_ARN }}
+    steps:
+      - id: want
+        run: |
+          if [ "$SUITE" = off ]; then
+            echo "skill benchmark off for this run"
+          elif [ -z "$MODEL" ]; then
+            echo "::notice title=skill benchmark skipped::set the repository variable LAMBOX_SKILL_BENCH_MODEL (a Bedrock model id) after giving the e2e role bedrock:InvokeModel (docs/book/src/guides/skill-bench.md)"
+          else
+            echo "run=true" >>"$GITHUB_OUTPUT"
+          fi
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/checkout@v4
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: cli
+          path: target/debug
+      - if: steps.want.outputs.run == 'true'
+        run: chmod +x target/debug/lbx
+      - if: steps.want.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - if: steps.want.outputs.run == 'true'
+        run: npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+      # The trend: history.jsonl from the newest earlier run on main that has one.
+      - if: steps.want.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p prev
+          for id in $(gh run list -R "$GITHUB_REPOSITORY" -w e2e.yml -b main -s completed -L 15 --json databaseId -q '.[].databaseId'); do
+            [ "$id" = "$GITHUB_RUN_ID" ] && continue
+            gh run download "$id" -R "$GITHUB_REPOSITORY" -n skill-bench -D prev 2>/dev/null && break
+          done
+          ls prev
+      - if: steps.want.outputs.run == 'true'
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.LAMBOX_E2E_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-duration-seconds: 3600
+      - if: steps.want.outputs.run == 'true'
+        env:
+          CLAUDE_CODE_USE_BEDROCK: "1"
+        run: |
+          extra=()
+          [ -f prev/history.jsonl ] && extra+=(--history prev/history.jsonl)
+          [ -n "$LAMBOX_E2E_HOME_FS" ] && extra+=(--home-image "$HOME_IMAGE")
+          python3 tools/skill-bench/agent_bench.py --image "$IMAGE" --image-has-app --suite "$SUITE" \
+            --model "$MODEL" --max-vms 40 --out skill-bench "${extra[@]}" --enforce
+      - if: always() && steps.want.outputs.run == 'true'
+        run: '[ -f skill-bench/summary.md ] && cat skill-bench/summary.md >> "$GITHUB_STEP_SUMMARY" || true'
+      - if: always() && steps.want.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: skill-bench
+          path: skill-bench/
+          retention-days: 90
+          if-no-files-found: ignore
+
   # Ends every VM started from a test image and deletes the suites' image. It waits for every
   # other job, so it never ends a VM a suite is still using.
   cleanup:
-    needs: [build-cli, image, suite, image-suite, home]
+    needs: [build-cli, image, suite, image-suite, home, skill-bench]
     if: ${{ always() && needs.build-cli.result == 'success' }}
     runs-on: ubuntu-latest
     environment: aws-e2e
