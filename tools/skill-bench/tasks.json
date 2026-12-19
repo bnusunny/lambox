@@ -99,7 +99,7 @@
           "t": "called",
           "cmd": "cp",
           "args_re": [
-            "^\\./data/input\\.txt$|^data/input\\.txt$",
+            "(^|/)data/input\\.txt$",
             ":/workspace"
           ],
           "label": "uploads with lbx cp"

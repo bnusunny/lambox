@@ -108,6 +108,22 @@ class Scorer(unittest.TestCase):
             Path(wd, "results/out/count.txt").write_text("23\n")
             self.assertTrue(score.score_task(t, calls, [], "", f)[0])
 
+    def test_copy_upload_accepts_an_absolute_path(self):
+        # CI run 50413702466: the agent uploaded with the absolute path of ./data/input.txt, and the first try exited 6.
+        t = self.task("copy-both-ways")
+        src = "/tmp/skill-bench-x/copy-both-ways-with-skill-1-y/proj/data/input.txt"
+        calls = self.calls("run img --json", f"cp {src} {VM}:/workspace/input.txt --json => 6",
+                           f"cp {src} {VM}:/workspace/input.txt --json", f"exec {VM} --json -- sh -c x",
+                           f"cp {VM}:/workspace/out /tmp/skill-bench-x/y/proj/results --json", f"terminate {VM} --json")
+        with tempfile.TemporaryDirectory() as wd:
+            os.makedirs(os.path.join(wd, "results"))
+            Path(wd, "results/count.txt").write_text("23\n")
+            f = facts(started=[VM], vm_states={VM: "TERMINATED"}, workdir=wd)
+            self.assertTrue(score.score_task(t, calls, [], "", f)[0])
+            # a copy of some other file is still not the upload
+            other = [dict(c, args=[a.replace("data/input.txt", "data/other.txt") for a in c["args"]]) for c in calls]
+            self.assertFalse(score.score_task(t, other, [], "", f)[0])
+
     def test_sync_needs_the_dry_run_and_no_env_file(self):
         t = self.task("sync-with-secrets")
         calls = self.calls(f"sync ./proj {VM}:/workspace/proj --dry-run --json", f"sync ./proj {VM}:/workspace/proj --exclude .env --json")
