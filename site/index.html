@@ -88,7 +88,7 @@
       <div class="need">
         <h3>What you need</h3>
         <ul>
-          <li>An AWS account and Region where Lambda MicroVMs is available.</li>
+          <li>An AWS account in a Region where Lambda MicroVMs is available: 21 Regions as of 2026-12-23, including us-east-1, us-west-2 and eu-west-1. The list grows; see <a href="https://builder.aws.com/build/capabilities">AWS Capabilities by Region</a>.</li>
           <li>AWS credentials that <code>lbx</code> can read (environment, <code>~/.aws</code> files or SSO), with permission for the Lambda MicroVMs calls you make.</li>
           <li>An S3 bucket for image build contexts, and an IAM build role that <code>lambda.amazonaws.com</code> can assume. The <a href="/docs/quickstart.html">quickstart</a> creates both.</li>
           <li>Optional: an execution role if the VM needs AWS access. Without one it has none.</li>

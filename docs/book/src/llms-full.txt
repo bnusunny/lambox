@@ -20,7 +20,7 @@ lbx terminate "$id"
 
 ## What you need
 
-- An AWS account and Region where Lambda MicroVMs is available.
+- An AWS account in a Region where Lambda MicroVMs is available: 21 Regions as of 2026-12-23, including us-east-1, us-west-2 and eu-west-1. The list grows; see [AWS Capabilities by Region](https://builder.aws.com/build/capabilities).
 - AWS credentials that `lbx` can read (environment, `~/.aws` files or SSO), with permission for the Lambda MicroVMs calls you make.
 - An S3 bucket for image build contexts, and an IAM build role that `lambda.amazonaws.com` can assume. The [quickstart](quickstart.md) creates both.
 - Optional: an execution role if the VM needs AWS access. Without one it has none.
