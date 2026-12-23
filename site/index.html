@@ -29,7 +29,7 @@
   "url": "https://lambox.awsguru.dev/",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "Linux, macOS, Windows",
-  "softwareVersion": "0.2.0",
+  "softwareVersion": "0.2.2",
   "license": "https://www.apache.org/licenses/LICENSE-2.0",
   "codeRepository": "https://github.com/bnusunny/lambox",
   "downloadUrl": "https://github.com/bnusunny/lambox/releases",
@@ -60,7 +60,7 @@
 <main id="main">
   <div class="wrap hero">
     <div>
-      <span class="eyebrow">lbx 0.2.0 &middot; Apache-2.0</span>
+      <span class="eyebrow">lbx 0.2.2 &middot; Apache-2.0</span>
       <h1>Work inside <span class="grad">AWS Lambda MicroVMs</span> like any Linux machine</h1>
       <p class="lead">lambox is a CLI, SDKs and an in-guest daemon for <a href="https://aws.amazon.com/lambda/">AWS Lambda MicroVMs</a>. Start a MicroVM from an image, then run commands, copy files, forward ports, open an SSH session, or hand it to a coding agent.</p>
       <ul class="cta">
@@ -85,6 +85,15 @@
       <h2 id="install-h">Install</h2>
       <p class="sub">The installer supports Linux, macOS and Windows (Git Bash) on x86_64 and arm64, verifies the download against the release's <code>SHA256SUMS</code>, and installs to <code>~/.local/bin</code> without root.</p>
       <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh</code></pre><button class="copy" type="button" hidden data-copy="curl -sSfL https://github.com/bnusunny/lambox/releases/latest/download/install.sh | sh" aria-label="Copy the install command">Copy</button></div>
+      <div class="need">
+        <h3>What you need</h3>
+        <ul>
+          <li>An AWS account and Region where Lambda MicroVMs is available.</li>
+          <li>AWS credentials that <code>lbx</code> can read (environment, <code>~/.aws</code> files or SSO), with permission for the Lambda MicroVMs calls you make.</li>
+          <li>An S3 bucket for image build contexts, and an IAM build role that <code>lambda.amazonaws.com</code> can assume. The <a href="/docs/quickstart.html">quickstart</a> creates both.</li>
+          <li>Optional: an execution role if the VM needs AWS access. Without one it has none.</li>
+        </ul>
+      </div>
       <p>Then follow the <a href="/docs/quickstart.html">quickstart</a>: build an image, start a VM, use it, end it. Other install options are in <a href="/docs/install.html">Install</a>; archives for each platform are on the <a href="https://github.com/bnusunny/lambox/releases">releases page</a>.</p>
       <h3>Install the agent skill</h3>
       <p class="note">The <a href="https://github.com/bnusunny/lambox/tree/main/skills/lambox"><code>lambox</code> skill</a> is an <a href="https://agentskills.io/specification">Agent Skills</a> directory. The agent loads it when you ask for work in a MicroVM.</p>
@@ -110,7 +119,7 @@
         <li><h3><code>lbx image</code></h3><p>Build and manage MicroVM images. The <a href="/docs/guides/base-image.html"><code>lambox-base</code></a> image has the daemon built in.</p></li>
         <li><h3><code>lbx agent run</code></h3><p>Start a VM, run a coding agent (Claude, Codex or Kiro) on a task in a fenced session, and save or push its changes.</p></li>
         <li><h3>JSON and exit codes</h3><p><code>--json</code> prints JSON lines on stdout and a JSON error object on stderr. Exit status 0 to 8 names the kind of failure.</p></li>
-        <li><h3>SDKs</h3><p><a href="/docs/sdks/rust.html">Rust</a>, <a href="/docs/sdks/python.html">Python</a> and <a href="/docs/sdks/node.html">Node.js</a>: the control plane and the daemon client. <code>lambox</code> 0.2.0 is on crates.io, PyPI and npm.</p></li>
+        <li><h3>SDKs</h3><p><a href="/docs/sdks/rust.html">Rust</a>, <a href="/docs/sdks/python.html">Python</a> and <a href="/docs/sdks/node.html">Node.js</a>: the control plane and the daemon client. <code>lambox</code> 0.2.2 is on crates.io, PyPI and npm.</p></li>
         <li><h3>SAM CLI plugin</h3><p><code>lbx</code> is also a <a href="/docs/guides/sam-plugin.html">plugin for the AWS SAM CLI</a>.</p></li>
         <li><h3>IAM-only access</h3><p>Access to a VM is the permission to call <code>CreateMicrovmAuthToken</code> on it. <code>lambox-init</code> holds no credential of its own. <a href="/docs/concepts/security.html">Access and security</a>.</p></li>
       </ul>
@@ -224,7 +233,7 @@ on exit status 3.</code></pre><button class="copy" type="button" hidden aria-lab
   <section class="alt" id="sdks" aria-labelledby="sdks-h">
     <div class="wrap">
       <h2 id="sdks-h">SDKs</h2>
-      <p class="sub">The same operations in three languages: the control plane and a client for <code>lambox-init</code>. Version 0.2.0 is on crates.io, PyPI and npm. The Rust crate API and the SDKs' internals are not yet stable; the <code>lbx</code> commands and protocol major version 1 are.</p>
+      <p class="sub">The same operations in three languages: the control plane and a client for <code>lambox-init</code>. Version 0.2.2 is on crates.io, PyPI and npm. The Rust crate API and the SDKs' internals are not yet stable; the <code>lbx</code> commands and protocol major version 1 are.</p>
       <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>cargo add lambox</code></pre><button class="copy" type="button" hidden data-copy="cargo add lambox" aria-label="Copy the cargo command">Copy</button></div>
       <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>pip install lambox</code></pre><button class="copy" type="button" hidden data-copy="pip install lambox" aria-label="Copy the pip command">Copy</button></div>
       <div class="cmd"><pre tabindex="0"><code><span class="p">$ </span>npm install lambox</code></pre><button class="copy" type="button" hidden data-copy="npm install lambox" aria-label="Copy the npm command">Copy</button></div>

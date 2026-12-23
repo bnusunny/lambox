@@ -138,6 +138,9 @@ th { color: var(--muted); font-weight: 600; }
 ul.links { list-style: none; padding: 0; margin: 0; display: grid; gap: .5rem; }
 ul.links li { border-left: 3px solid var(--accent2); padding-left: .75rem; }
 ul.links span { display: block; color: var(--muted); font-size: .9rem; }
+div.need { border: 1px solid var(--line); border-left: 3px solid var(--accent2); border-radius: 6px; padding: .5rem 1rem; margin: 1rem 0; }
+div.need h3 { margin: .25rem 0 .5rem; }
+div.need ul { margin: 0 0 .5rem; padding-left: 1.2rem; }
 p.note { color: var(--muted); font-size: .92rem; }
 
 footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; color: var(--muted); font-size: .92rem; }
