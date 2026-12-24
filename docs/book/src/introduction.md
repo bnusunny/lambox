@@ -10,6 +10,15 @@ lbx ssh "$id"                     # an interactive shell
 lbx terminate "$id"
 ```
 
+## What you need
+
+- An AWS account in a Region where Lambda MicroVMs is available: 21 Regions as of 2026-12-23, including us-east-1, us-west-2 and eu-west-1. The list grows; see [AWS Capabilities by Region](https://builder.aws.com/build/capabilities).
+- AWS credentials that `lbx` can read (environment, `~/.aws` files or SSO), with permission for the Lambda MicroVMs calls you make.
+- An S3 bucket for image build contexts, and an IAM build role that `lambda.amazonaws.com` can assume. The [quickstart](quickstart.md) creates both.
+- Optional: an execution role if the VM needs AWS access. Without one it has none.
+
+[Install lbx](install.md), then follow the [quickstart](quickstart.md).
+
 ## The parts
 
 | Part | What it is |
@@ -23,7 +32,7 @@ Every command works on any VM whose image runs `lambox-init`, from any machine, 
 
 ## Status
 
-lambox is at version 0.2.0. The CLI, the SDKs and the daemon are tested end to end against the service, and each release publishes the CLI for Linux, macOS and Windows plus the base image. The SDKs are on crates.io, PyPI and npm as `lambox`.
+lambox is at version 0.2.2. The CLI, the SDKs and the daemon are tested end to end against the service, and each release publishes the CLI for Linux, macOS and Windows plus the base image. The SDKs are on crates.io, PyPI and npm as `lambox`.
 
 - **Stable:** the `lbx` commands and their flags, and protocol major version 1 between the clients and `lambox-init`. A breaking change to either needs a new minor version before 1.0 and is called out in the changelog.
 - **Not yet stable:** the Rust crate API, the SDKs' internals, and the fields of the SAM CLI plugin context.
